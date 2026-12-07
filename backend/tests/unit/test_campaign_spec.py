@@ -122,7 +122,9 @@ def test_invalid_outcomes_are_explained(change, expected):
 
 
 def test_missing_keys_are_reported():
-    errors = validate_outcome({k: v for k, v in SAMPLE_OUTCOME.items() if k != "summary"}, admissions_spec().outcome)
+    errors = validate_outcome(
+        {k: v for k, v in SAMPLE_OUTCOME.items() if k != "summary"}, admissions_spec().outcome
+    )
     assert any("summary" in e for e in errors)
 
 
@@ -159,7 +161,10 @@ def test_a_complete_campaign_passes():
 
 
 def test_the_bare_template_fails_closed():
-    codes = {f.code for f in run_publish_checks(admissions_spec(), ready_context(approved_whatsapp_templates=frozenset()))}
+    codes = {
+        f.code
+        for f in run_publish_checks(admissions_spec(), ready_context(approved_whatsapp_templates=frozenset()))
+    }
     assert codes == {
         "institution_name_missing",
         "caller_id_missing",
@@ -177,7 +182,10 @@ def test_the_bare_template_fails_closed():
         ({"caller_ids": {CALLER: CallerIdInfo("140", False, True)}}, "caller_id_not_declared"),
         ({"caller_ids": {CALLER: CallerIdInfo("140", True, False)}}, "caller_id_inactive"),
         ({"knowledge_approved": False}, "knowledge_not_approved"),
-        ({"approved_whatsapp_templates": ALL_TEMPLATES - {("thank_you", "en-IN")}}, "whatsapp_template_not_approved"),
+        (
+            {"approved_whatsapp_templates": ALL_TEMPLATES - {("thank_you", "en-IN")}},
+            "whatsapp_template_not_approved",
+        ),
     ],
 )
 def test_each_readiness_gap_blocks_publishing(context_changes, code):

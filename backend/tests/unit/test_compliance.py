@@ -27,7 +27,12 @@ def test_default_rules_match_the_design():
     [
         {"window_start": time(8), "bands": [TimeBand(key="a", start=time(8), end=time(19))]},
         {"window_end": time(21, 30), "bands": [TimeBand(key="a", start=time(10), end=time(21, 30))]},
-        {"bands": [TimeBand(key="a", start=time(10), end=time(12)), TimeBand(key="b", start=time(13), end=time(19))]},
+        {
+            "bands": [
+                TimeBand(key="a", start=time(10), end=time(12)),
+                TimeBand(key="b", start=time(13), end=time(19)),
+            ]
+        },
         {"bands": [TimeBand(key="a", start=time(10), end=time(18))]},
         {"days": []},
         {"soft_wrap_seconds": 480, "hard_stop_seconds": 480},
@@ -146,14 +151,20 @@ def test_band_rotation_and_requested_callbacks():
 def test_every_block_is_reported_at_once():
     facts = dial_facts(opted_out=True, caller_id_declared=False, attempts_made=3)
     blocks = set(evaluate_dial(facts, ist(2026, 12, 8, 22, 0)).blocks)
-    assert {Block.OPTED_OUT, Block.CALLER_ID_NOT_DECLARED, Block.NO_ATTEMPTS_LEFT,
-            Block.OUTSIDE_LEGAL_WINDOW} <= blocks
+    assert {
+        Block.OPTED_OUT,
+        Block.CALLER_ID_NOT_DECLARED,
+        Block.NO_ATTEMPTS_LEFT,
+        Block.OUTSIDE_LEGAL_WINDOW,
+    } <= blocks
 
 
 def test_service_campaigns_need_an_existing_customer_not_an_enquiry():
     service = dict(campaign_type=CampaignType.SERVICE, caller_id_series="1600", dnd_categories=None)
     assert evaluate_dial(dial_facts(**service), NOW).blocks == (Block.NO_CONSENT,)
-    customer = dial_facts(**service, consent_bases=frozenset({ConsentBasis.EXISTING_CUSTOMER}), enquiry_at=None)
+    customer = dial_facts(
+        **service, consent_bases=frozenset({ConsentBasis.EXISTING_CUSTOMER}), enquiry_at=None
+    )
     assert evaluate_dial(customer, NOW).allowed
 
 
@@ -163,6 +174,8 @@ def test_callback_slots_must_fit_the_windows_and_the_enquiry_period():
     assert Block.OUTSIDE_CAMPAIGN_WINDOW in callback_blocks(facts, ist(2026, 12, 9, 20, 0), NOW)
     assert Block.OUTSIDE_LEGAL_WINDOW in callback_blocks(facts, ist(2026, 12, 9, 22, 0), NOW)
     assert Block.ENQUIRY_PERIOD_EXPIRED in callback_blocks(facts, ist(2026, 12, 14, 11, 0), NOW)
-    assert Block.OUTSIDE_CAMPAIGN_WINDOW in callback_blocks(facts, ist(2026, 12, 8, 10, 0), NOW)  # in the past
+    assert Block.OUTSIDE_CAMPAIGN_WINDOW in callback_blocks(
+        facts, ist(2026, 12, 8, 10, 0), NOW
+    )  # in the past
     # A callback is still allowed after the last regular attempt.
     assert callback_blocks(dial_facts(attempts_made=3), ist(2026, 12, 9, 17, 30), NOW) == []

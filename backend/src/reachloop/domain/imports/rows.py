@@ -105,7 +105,9 @@ def clean_rows(
             values[spec_field.key] = None
             if blank(raw):
                 if spec_field.required:
-                    errors.append(RowIssue(number, spec_field.key, "required", f"{spec_field.label} is empty."))
+                    errors.append(
+                        RowIssue(number, spec_field.key, "required", f"{spec_field.label} is empty.")
+                    )
                 continue
             try:
                 values[spec_field.key] = _parse(spec_field.type, raw, default_region)
@@ -122,7 +124,9 @@ def clean_rows(
         if enquiry_at is not None:
             if enquiry_at > now + FUTURE_TOLERANCE:
                 errors.append(RowIssue(number, "enquiry_date", "in_future", "Enquiry date is in the future."))
-            elif spec.campaign_type is CampaignType.PROMOTIONAL and now - enquiry_at >= ENQUIRY_CONTACT_PERIOD:
+            elif (
+                spec.campaign_type is CampaignType.PROMOTIONAL and now - enquiry_at >= ENQUIRY_CONTACT_PERIOD
+            ):
                 warnings.append(
                     RowIssue(
                         number,
@@ -137,7 +141,9 @@ def clean_rows(
         if dob_field and values.get(dob_field) is not None:
             dob = values[dob_field].date()
             if dob > now.date():
-                warnings.append(RowIssue(number, dob_field, "invalid", "Date of birth is in the future; ignored."))
+                warnings.append(
+                    RowIssue(number, dob_field, "invalid", "Date of birth is in the future; ignored.")
+                )
                 values[dob_field] = None
                 dob = None
 

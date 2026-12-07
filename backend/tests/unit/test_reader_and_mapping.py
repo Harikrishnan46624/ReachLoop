@@ -47,7 +47,9 @@ def test_cp1252_csv_from_excel_on_windows():
 
 
 def test_xlsx_with_duplicate_and_missing_headers():
-    data = xlsx([["Name", "Phone", None, "phone"], ["Ramesh", 9876543210, "x", "y"], [None, None, None, None]])
+    data = xlsx(
+        [["Name", "Phone", None, "phone"], ["Ramesh", 9876543210, "x", "y"], [None, None, None, None]]
+    )
     sheet = read_sheet(data, "list.xlsx", max_rows=10)
     assert sheet.headers == ["Name", "Phone", "Column 3", "phone (2)"]
     assert sheet.rows == [{"Name": "Ramesh", "Phone": 9876543210, "Column 3": "x", "phone (2)": "y"}]
@@ -116,6 +118,4 @@ def test_mapping_validation_reports_every_problem():
     assert "mapped to both" in text
     assert "not a column" in text
     assert "Enquiry date" in text  # required and unmapped
-    assert validate_mapping(
-        suggest_mapping(PRODUCT_DOC_HEADERS, fields), PRODUCT_DOC_HEADERS, fields
-    ) == []
+    assert validate_mapping(suggest_mapping(PRODUCT_DOC_HEADERS, fields), PRODUCT_DOC_HEADERS, fields) == []

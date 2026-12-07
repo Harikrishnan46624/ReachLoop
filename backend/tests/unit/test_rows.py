@@ -3,7 +3,18 @@ from reachloop.domain.imports.reader import Sheet
 from reachloop.domain.languages import Language
 from tests.factories import NOW, admissions_spec
 
-HEADERS = ["Parent", "Mobile", "Student", "Grade", "Source", "Enquiry date", "Language", "Area", "DOB", "Fees paid"]
+HEADERS = [
+    "Parent",
+    "Mobile",
+    "Student",
+    "Grade",
+    "Source",
+    "Enquiry date",
+    "Language",
+    "Area",
+    "DOB",
+    "Fees paid",
+]
 
 
 def sheet(*rows: list) -> Sheet:
@@ -22,8 +33,18 @@ def clean(data: Sheet, **kwargs):
     return clean_rows(data, mapping, spec, now=NOW, **kwargs)
 
 
-GOOD = ["Ramesh Nair", "+91 98765 43210", "Ananya", "Grade 6", "Website form", "06/12/2026", "Malayalam",
-        "Kakkanad", None, "no"]
+GOOD = [
+    "Ramesh Nair",
+    "+91 98765 43210",
+    "Ananya",
+    "Grade 6",
+    "Website form",
+    "06/12/2026",
+    "Malayalam",
+    "Kakkanad",
+    None,
+    "no",
+]
 
 
 def test_good_row_becomes_a_clean_contact():
@@ -35,8 +56,13 @@ def test_good_row_becomes_a_clean_contact():
     assert contact.enquiry_at.date().isoformat() == "2026-12-06"
     assert contact.language is Language.MALAYALAM
     assert contact.subject_is_minor is True
-    assert contact.fields == {"student_name": "Ananya", "grade": "Grade 6", "area": "Kakkanad", "notes": None,
-                              "student_dob": None}
+    assert contact.fields == {
+        "student_name": "Ananya",
+        "grade": "Grade 6",
+        "area": "Kakkanad",
+        "notes": None,
+        "student_dob": None,
+    }
 
 
 def test_rejections_name_row_and_field_without_repeating_values():

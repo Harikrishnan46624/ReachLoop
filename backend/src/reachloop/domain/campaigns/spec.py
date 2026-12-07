@@ -294,7 +294,9 @@ class CampaignSpec(_Model):
     @model_validator(mode="after")
     def _check(self) -> CampaignSpec:
         self._check_contact_fields()
-        missing_openings = [lang.value for lang in self.persona.languages if lang not in self.disclosure.opening]
+        missing_openings = [
+            lang.value for lang in self.persona.languages if lang not in self.disclosure.opening
+        ]
         if missing_openings:
             raise ValueError(f"no disclosure opening for {', '.join(missing_openings)}")
         if len(set(self.tools)) != len(self.tools):
@@ -339,7 +341,9 @@ class CampaignSpec(_Model):
             label = self.outcome.label(rule.when.outcome)
             if label is None and rule.when.outcome not in system:
                 raise ValueError(f"playbook rule for unknown outcome {rule.when.outcome!r}")
-            if rule.when.sub_label is not None and (label is None or rule.when.sub_label not in label.sub_labels):
+            if rule.when.sub_label is not None and (
+                label is None or rule.when.sub_label not in label.sub_labels
+            ):
                 raise ValueError(f"outcome {rule.when.outcome!r} has no sub-label {rule.when.sub_label!r}")
             for step in rule.steps:
                 if step.template is not None and step.template not in declared:

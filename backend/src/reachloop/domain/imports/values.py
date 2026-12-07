@@ -77,10 +77,36 @@ def parse_datetime(value: Any, tz: tzinfo) -> datetime:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=tz)
 
 
-_PRESCHOOL = {"nursery", "prenursery", "lkg", "ukg", "kg", "prekg", "jkg", "skg", "playgroup",
-              "playschool", "kindergarten", "pp1", "pp2", "preprimary"}
-_ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10,
-          "xi": 11, "xii": 12}
+_PRESCHOOL = {
+    "nursery",
+    "prenursery",
+    "lkg",
+    "ukg",
+    "kg",
+    "prekg",
+    "jkg",
+    "skg",
+    "playgroup",
+    "playschool",
+    "kindergarten",
+    "pp1",
+    "pp2",
+    "preprimary",
+}
+_ROMAN = {
+    "i": 1,
+    "ii": 2,
+    "iii": 3,
+    "iv": 4,
+    "v": 5,
+    "vi": 6,
+    "vii": 7,
+    "viii": 8,
+    "ix": 9,
+    "x": 10,
+    "xi": 11,
+    "xii": 12,
+}
 _GRADE = re.compile(r"^(?:grade|class|std|standard|gr)?\s*(\d{1,2}|[ivx]{1,4})(?:st|nd|rd|th)?$")
 
 

@@ -32,9 +32,9 @@ class Settings(BaseSettings):
     env: Literal["dev", "test", "prod"] = "dev"
 
     # The API connects as reachloop_app, which row-level security confines to one workspace.
-    database_url: str = "postgresql+asyncpg://reachloop_app:reachloop_app@localhost:5433/reachloop"
+    database_url: str = "postgresql+asyncpg://reachloop_app:reachloop_app@localhost:5434/reachloop"
     # Migrations and admin commands (creating workspaces, issuing keys) use the schema owner.
-    admin_database_url: str = "postgresql+asyncpg://reachloop:reachloop@localhost:5433/reachloop"
+    admin_database_url: str = "postgresql+asyncpg://reachloop:reachloop@localhost:5434/reachloop"
 
     phone_hash_key: SecretStr
     master_key: SecretStr

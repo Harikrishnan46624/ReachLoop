@@ -1,0 +1,170 @@
+"""Request and response bodies of the v1 API."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from reachloop.domain.campaigns.spec import TemplateCategory
+from reachloop.domain.compliance.rules import CallerIdSeries
+
+
+class _Out(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+# --- Templates -------------------------------------------------------------------------------
+
+
+class TemplateSummary(BaseModel):
+    key: str
+    version: str
+    title: str
+    description: str
+
+
+class TemplateDetail(TemplateSummary):
+    spec: dict[str, Any]
+
+
+# --- Campaigns -------------------------------------------------------------------------------
+
+
+class CampaignCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    template_key: str = "admissions"
+    template_version: str | None = None
+
+
+class DraftUpdate(BaseModel):
+    revision: int = Field(description="The draft_revision you edited; a stale value is rejected.")
+    changes: dict[str, Any] = Field(description="Top-level spec parts to replace, e.g. institution_name.")
+
+
+class CampaignSummary(_Out):
+    id: UUID
+    name: str
+    campaign_type: str
+    template_key: str
+    template_version: str
+    status: str
+    draft_revision: int
+    current_version: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class CampaignDetail(CampaignSummary):
+    draft_spec: dict[str, Any]
+
+
+class CampaignVersionOut(_Out):
+    id: UUID
+    campaign_id: UUID
+    version: int
+    spec: dict[str, Any]
+    spec_sha256: str
+    template_key: str
+    template_version: str
+    published_by: str
+    published_at: datetime
+
+
+# --- Contact imports -------------------------------------------------------------------------
+
+
+class FieldOut(BaseModel):
+    key: str
+    label: str
+    type: str
+    required: bool
+
+
+class ContactImportOut(_Out):
+    id: UUID
+    campaign_id: UUID
+    filename: str
+    status: str
+    row_count: int
+    headers: list[str]
+    suggested_mapping: dict[str, str | None]
+    mapping: dict[str, str | None] | None
+    report: dict[str, Any] | None
+    created_at: datetime
+    committed_at: datetime | None
+    fields: list[FieldOut] | None = None
+
+
+class ContactImportCommit(BaseModel):
+    mapping: dict[str, str | None] = Field(
+        description="Field key to column header; null leaves a field empty."
+    )
+    keep_unmapped_columns: bool = Field(
+        False, description="Keep columns that map to no field. Off by default to keep only what calls need."
+    )
+
+
+# --- Workspace, caller IDs, WhatsApp templates, opt-outs -------------------------------------
+
+
+class WorkspaceOut(_Out):
+    id: UUID
+    name: str
+    plan: str
+    regulated_entity: bool
+    a2p_declaration_ref: str | None
+
+
+class WorkspaceUpdate(BaseModel):
+    a2p_declaration_ref: str | None = Field(None, max_length=200)
+
+
+class CallerIdIn(BaseModel):
+    number: str = Field(max_length=30)
+    series: CallerIdSeries
+    trunk_ref: str | None = Field(None, max_length=100)
+    declaration_ref: str | None = Field(None, max_length=200)
+    declared_at: datetime | None = None
+
+
+class CallerIdOut(_Out):
+    id: UUID
+    number_e164: str
+    series: str
+    trunk_ref: str | None
+    declaration_ref: str | None
+    declared_at: datetime | None
+    status: str
+    created_at: datetime
+
+
+class WhatsAppTemplateIn(BaseModel):
+    category: TemplateCategory
+    status: Literal["pending", "approved", "rejected", "paused"]
+    provider_template_id: str | None = Field(None, max_length=100)
+
+
+class WhatsAppTemplateOut(_Out):
+    id: UUID
+    name: str
+    language: str
+    category: str
+    status: str
+    provider_template_id: str | None
+    updated_at: datetime
+
+
+class OptOutIn(BaseModel):
+    phone: str = Field(max_length=30)
+    source: Literal["call", "whatsapp", "sms", "email", "api"] = "api"
+    reason: str | None = Field(None, max_length=200)
+
+
+class OptOutOut(BaseModel):
+    id: UUID
+    source: str
+    created_at: datetime
+    created: bool = Field(description="False if the number was already opted out.")

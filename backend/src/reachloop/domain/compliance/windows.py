@@ -20,9 +20,7 @@ def legal_window_allows(start: datetime, max_duration: timedelta) -> bool:
     begin = to_ist(start)
     end = begin + max_duration
     return (
-        begin.time() >= LEGAL_WINDOW_START
-        and end.date() == begin.date()
-        and end.time() <= LEGAL_WINDOW_END
+        begin.time() >= LEGAL_WINDOW_START and end.date() == begin.date() and end.time() <= LEGAL_WINDOW_END
     )
 
 

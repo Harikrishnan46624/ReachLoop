@@ -27,7 +27,9 @@ class PublishContext:
     workspace_regulated: bool
     caller_ids: Mapping[UUID, CallerIdInfo]
     knowledge_approved: bool  # False when no knowledge set is attached
-    approved_whatsapp_templates: frozenset[tuple[str, str]] = field(default_factory=frozenset)  # (name, language)
+    approved_whatsapp_templates: frozenset[tuple[str, str]] = field(
+        default_factory=frozenset
+    )  # (name, language)
 
 
 @dataclass(frozen=True, slots=True)

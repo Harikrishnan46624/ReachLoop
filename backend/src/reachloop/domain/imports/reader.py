@@ -40,7 +40,9 @@ def read_sheet(data: bytes, filename: str, *, max_rows: int) -> Sheet:
     elif ext in (".xlsx", ".xlsm"):
         raw_rows = _excel_rows(data)
     elif ext == ".xls":
-        raise ImportFileError("unsupported_format", "Old .xls files are not supported; save as .xlsx or .csv.")
+        raise ImportFileError(
+            "unsupported_format", "Old .xls files are not supported; save as .xlsx or .csv."
+        )
     else:
         raise ImportFileError("unsupported_format", "Upload a .csv or .xlsx file.")
     return _to_sheet(raw_rows, max_rows=max_rows)
@@ -110,12 +112,16 @@ def _to_sheet(raw_rows: list[tuple[int, list[Any]]], *, max_rows: int) -> Sheet:
     if not data_rows:
         raise ImportFileError("empty", "The file has a header row but no contacts.")
     if len(data_rows) > max_rows:
-        raise ImportFileError("too_many_rows", f"The file has {len(data_rows)} rows; the limit is {max_rows}.")
+        raise ImportFileError(
+            "too_many_rows", f"The file has {len(data_rows)} rows; the limit is {max_rows}."
+        )
     rows: list[dict[str, Any]] = []
     numbers: list[int] = []
     width = len(headers)
     for number, cells in data_rows:
         padded = (list(cells) + [None] * width)[:width]
-        rows.append({h: (v.strip() if isinstance(v, str) else v) for h, v in zip(headers, padded, strict=True)})
+        rows.append(
+            {h: (v.strip() if isinstance(v, str) else v) for h, v in zip(headers, padded, strict=True)}
+        )
         numbers.append(number)
     return Sheet(headers=headers, rows=rows, row_numbers=numbers)
