@@ -1,0 +1,23 @@
+# Local development services. Production runs managed equivalents in the Mumbai region.
+# Redis, Temporal and object storage are added with the MVP-loop phase that first uses them.
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: reachloop
+      POSTGRES_PASSWORD: reachloop
+      POSTGRES_DB: reachloop
+      TZ: UTC
+    ports:
+      - "5433:5432"   # 5433 so it does not clash with a locally installed PostgreSQL
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reachloop -d reachloop"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:

@@ -221,3 +221,19 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- ReachLoop project rules ---
+
+# Local configuration and data (encrypted uploads in development)
+backend/var/
+var/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Office lock files
+~$*.docx
+~$*.xlsx

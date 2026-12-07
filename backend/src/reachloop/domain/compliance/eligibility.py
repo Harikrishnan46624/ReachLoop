@@ -1,0 +1,167 @@
+"""The check every dial must pass, run by the dialler just before it places a call.
+
+evaluate_dial collects every reason a call is blocked instead of stopping at the first,
+so dashboards can show why contacts are not being called.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+
+from reachloop.domain.compliance.calling_rules import CallingRules
+from reachloop.domain.compliance.rules import (
+    DND_MAX_AGE,
+    ENQUIRY_CONTACT_PERIOD,
+    REQUIRED_SERIES,
+    CampaignType,
+    ConsentBasis,
+    Sector,
+    dnd_blocks,
+)
+from reachloop.domain.compliance.windows import (
+    band_at,
+    campaign_window_allows,
+    legal_window_allows,
+    to_ist,
+)
+
+
+class Block(StrEnum):
+    CONTACT_INVALID = "contact_invalid"
+    OPTED_OUT = "opted_out"
+    CALLER_ID_SERIES_MISMATCH = "caller_id_series_mismatch"
+    CALLER_ID_NOT_DECLARED = "caller_id_not_declared"
+    DND_NOT_CHECKED = "dnd_not_checked"
+    DND_REGISTERED = "dnd_registered"
+    NO_CONSENT = "no_consent_or_enquiry"
+    ENQUIRY_PERIOD_EXPIRED = "enquiry_period_expired"
+    NO_ATTEMPTS_LEFT = "no_attempts_left"
+    OUTSIDE_LEGAL_WINDOW = "outside_legal_window"
+    OUTSIDE_CAMPAIGN_WINDOW = "outside_campaign_window"
+    BAND_ALREADY_TRIED = "band_already_tried"
+
+
+# Blocks that no amount of waiting will lift.
+PERMANENT_BLOCKS = frozenset(
+    {
+        Block.CONTACT_INVALID,
+        Block.OPTED_OUT,
+        Block.DND_REGISTERED,
+        Block.NO_CONSENT,
+        Block.ENQUIRY_PERIOD_EXPIRED,
+        Block.NO_ATTEMPTS_LEFT,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class DialFacts:
+    """Everything the rules need to know about one contact in one campaign."""
+
+    campaign_type: CampaignType
+    sector: Sector
+    calling: CallingRules
+    caller_id_series: str | None
+    caller_id_declared: bool
+    contact_invalid: bool
+    opted_out: bool
+    dnd_categories: frozenset[str] | None  # None: never scrubbed
+    dnd_checked_at: datetime | None
+    enquiry_at: datetime | None
+    consent_bases: frozenset[ConsentBasis]  # unexpired voice consents on record
+    attempts_made: int
+    tried_bands: frozenset[str]
+    is_requested_callback: bool = False  # the person named this time; band rotation does not apply
+
+
+@dataclass(frozen=True, slots=True)
+class DialDecision:
+    allowed: bool
+    blocks: tuple[Block, ...]
+    band: str | None
+
+    @property
+    def permanently_blocked(self) -> bool:
+        return any(block in PERMANENT_BLOCKS for block in self.blocks)
+
+
+def _consent_blocks(facts: DialFacts, now: datetime, until: datetime) -> list[Block]:
+    """Consent and enquiry checks for a call made between now and `until`."""
+    if facts.campaign_type is CampaignType.SERVICE:
+        if not facts.consent_bases & {ConsentBasis.EXISTING_CUSTOMER, ConsentBasis.EXPLICIT}:
+            return [Block.NO_CONSENT]
+        return []
+    if ConsentBasis.EXPLICIT in facts.consent_bases:
+        return []
+    if facts.enquiry_at is None or ConsentBasis.ENQUIRY not in facts.consent_bases:
+        return [Block.NO_CONSENT]
+    if until >= facts.enquiry_at + ENQUIRY_CONTACT_PERIOD:
+        return [Block.ENQUIRY_PERIOD_EXPIRED]
+    return []
+
+
+def _standing_blocks(facts: DialFacts, now: datetime) -> list[Block]:
+    """Checks that do not depend on the time of day."""
+    blocks: list[Block] = []
+    if facts.contact_invalid:
+        blocks.append(Block.CONTACT_INVALID)
+    if facts.opted_out:
+        blocks.append(Block.OPTED_OUT)
+    if facts.caller_id_series != REQUIRED_SERIES[facts.campaign_type].value:
+        blocks.append(Block.CALLER_ID_SERIES_MISMATCH)
+    if not facts.caller_id_declared:
+        blocks.append(Block.CALLER_ID_NOT_DECLARED)
+    if facts.campaign_type is CampaignType.PROMOTIONAL:
+        if (
+            facts.dnd_categories is None
+            or facts.dnd_checked_at is None
+            or now - facts.dnd_checked_at > DND_MAX_AGE
+        ):
+            blocks.append(Block.DND_NOT_CHECKED)
+        elif dnd_blocks(facts.dnd_categories, facts.sector):
+            blocks.append(Block.DND_REGISTERED)
+    if facts.attempts_made >= facts.calling.max_attempts:
+        blocks.append(Block.NO_ATTEMPTS_LEFT)
+    return blocks
+
+
+def evaluate_dial(facts: DialFacts, now: datetime) -> DialDecision:
+    now = to_ist(now)
+    blocks = _standing_blocks(facts, now)
+    # The whole call, up to its hard stop, must fall inside the enquiry period.
+    blocks += _consent_blocks(facts, now, now + facts.calling.hard_stop)
+
+    band = None
+    if not legal_window_allows(now, facts.calling.hard_stop):
+        blocks.append(Block.OUTSIDE_LEGAL_WINDOW)
+    if not campaign_window_allows(now, facts.calling):
+        blocks.append(Block.OUTSIDE_CAMPAIGN_WINDOW)
+    else:
+        current = band_at(now, facts.calling)
+        band = current.key if current else None
+        all_bands_tried = len(facts.tried_bands) >= len(facts.calling.bands)
+        if (
+            not facts.is_requested_callback
+            and band is not None
+            and band in facts.tried_bands
+            and not all_bands_tried
+        ):
+            blocks.append(Block.BAND_ALREADY_TRIED)
+
+    return DialDecision(allowed=not blocks, blocks=tuple(blocks), band=band)
+
+
+def callback_blocks(facts: DialFacts, slot: datetime, now: datetime) -> list[Block]:
+    """Checks for a callback time the person asked for, run before the agent confirms it."""
+    slot = to_ist(slot)
+    blocks = [b for b in _standing_blocks(facts, now) if b is not Block.NO_ATTEMPTS_LEFT]
+    if slot <= now:
+        blocks.append(Block.OUTSIDE_CAMPAIGN_WINDOW)
+    blocks += _consent_blocks(facts, now, slot + facts.calling.hard_stop)
+    if not legal_window_allows(slot, facts.calling.hard_stop):
+        blocks.append(Block.OUTSIDE_LEGAL_WINDOW)
+    if not campaign_window_allows(slot, facts.calling) and Block.OUTSIDE_CAMPAIGN_WINDOW not in blocks:
+        blocks.append(Block.OUTSIDE_CAMPAIGN_WINDOW)
+    return blocks
