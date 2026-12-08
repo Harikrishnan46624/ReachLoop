@@ -4,27 +4,40 @@ python -m reachloop.cli create-workspace --name "Greenfield Academy"
 python -m reachloop.cli create-api-key --workspace <id> --role campaign_manager --name "ops laptop"
 python -m reachloop.cli set-dnd --phone 9876543210 --categories all
 python -m reachloop.cli top-up --workspace <id> --amount 5000 --ref "invoice 2026-041"
+python -m reachloop.cli costs summary --campaign <id>
+python -m reachloop.cli costs journey --campaign <id> --contact <id>
+python -m reachloop.cli costs export --level steps --out steps.csv [--workspace <id>] [--campaign <id>]
 
 Credits are added here, by the platform operator after payment, and never through the API: a
-workspace's own key must not be able to grant itself credit.
+workspace's own key must not be able to grant itself credit. Cost to serve is read here too: vendor
+prices and margin are the platform's figures, not the workspace's.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import csv
+import json
+import sys
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from typing import Any
 
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.config import get_settings
 from reachloop.db.models import ROLES, DndEntry
 from reachloop.db.session import Database
 from reachloop.domain.phone import normalize_phone
 from reachloop.security.crypto import LocalKeyWrapper, keyed_hash
+from reachloop.services import cost_analysis
 from reachloop.services.billing import PAISA, balance, top_up
-from reachloop.services.common import Actor
+from reachloop.services.common import Actor, ServiceError
 from reachloop.services.workspaces import create_workspace, issue_api_key
 
 
@@ -102,6 +115,119 @@ async def _top_up(args: argparse.Namespace) -> None:
     print(f"credited INR {amount}; balance INR {total.quantize(PAISA)}")
 
 
+# --- Cost to serve ----------------------------------------------------------------------------
+
+EXPORTS = {
+    "lines": cost_analysis.LINE_COLUMNS,
+    "steps": cost_analysis.STEP_COLUMNS,
+    "journeys": cost_analysis.JOURNEY_COLUMNS,
+    "campaigns": cost_analysis.CAMPAIGN_COLUMNS,
+}
+
+
+@asynccontextmanager
+async def _reader(workspace: str | None) -> AsyncIterator[AsyncSession]:
+    """Inside one workspace when one is named; otherwise across workspaces, as the schema owner."""
+    db = Database(get_settings().admin_database_url, pool_size=1)
+    try:
+        if workspace:
+            async with db.tenant(uuid.UUID(workspace)) as session:
+                yield session
+        else:
+            async with db.unscoped() as session:
+                yield session
+    finally:
+        await db.dispose()
+
+
+def _print_json(value: Any) -> None:
+    print(json.dumps(value, indent=2, default=str, ensure_ascii=False))
+
+
+def _scope(args: argparse.Namespace) -> cost_analysis.Scope:
+    def when(text: str | None) -> datetime | None:
+        if text is None:
+            return None
+        moment = datetime.fromisoformat(text)
+        if moment.tzinfo is None:
+            raise SystemExit(f"{text!r} needs a time zone, e.g. 2026-12-01T00:00+05:30")
+        return moment
+
+    return cost_analysis.Scope(
+        workspace_id=uuid.UUID(args.workspace) if args.workspace else None,
+        campaign_id=uuid.UUID(args.campaign) if args.campaign else None,
+        since=when(args.since),
+        until=when(args.until),
+    )
+
+
+async def _costs_summary(args: argparse.Namespace) -> None:
+    async with _reader(args.workspace) as session:
+        _print_json(await cost_analysis.campaign_summary(session, uuid.UUID(args.campaign)))
+
+
+async def _costs_journey(args: argparse.Namespace) -> None:
+    async with _reader(args.workspace) as session:
+        _print_json(
+            await cost_analysis.journey_detail(session, uuid.UUID(args.campaign), uuid.UUID(args.contact))
+        )
+
+
+async def _costs_export(args: argparse.Namespace) -> None:
+    scope = _scope(args)
+    columns = EXPORTS[args.level]
+    # A command-line tool writing its own output: a blocking file is fine while rows stream in.
+    out = open(args.out, "w", newline="", encoding="utf-8") if args.out else sys.stdout  # noqa: SIM115, ASYNC230
+    try:
+        writer = csv.DictWriter(out, fieldnames=columns, extrasaction="ignore")
+        writer.writeheader()
+        count = 0
+        async with _reader(args.workspace) as session:
+            if args.level == "lines":
+                async for row in cost_analysis.iter_lines(session, scope):
+                    writer.writerow(row)
+                    count += 1
+            else:
+                reader = {
+                    "steps": cost_analysis.steps,
+                    "journeys": cost_analysis.journeys,
+                    "campaigns": cost_analysis.campaigns,
+                }[args.level]
+                rows = await reader(session, scope)
+                writer.writerows(rows)
+                count = len(rows)
+    finally:
+        if out is not sys.stdout:
+            out.close()
+    if args.out:
+        print(f"wrote {count} {args.level} to {args.out}")
+
+
+def _add_costs(commands: Any) -> None:
+    costs = commands.add_parser("costs", help="Cost to serve per line, step, journey and campaign")
+    which = costs.add_subparsers(dest="costs_command", required=True)
+
+    summary = which.add_parser("summary", help="One campaign: totals, unit costs, cost by kind and step")
+    summary.add_argument("--campaign", required=True)
+    summary.add_argument("--workspace", help="Read inside this workspace only")
+    summary.set_defaults(run=_costs_summary)
+
+    journey = which.add_parser("journey", help="One contact's journey in a campaign, step by step")
+    journey.add_argument("--campaign", required=True)
+    journey.add_argument("--contact", required=True)
+    journey.add_argument("--workspace", help="Read inside this workspace only")
+    journey.set_defaults(run=_costs_journey)
+
+    export = which.add_parser("export", help="CSV for analysis; no names or phone numbers")
+    export.add_argument("--level", choices=list(EXPORTS), default="steps")
+    export.add_argument("--out", help="File to write; standard output when left out")
+    export.add_argument("--workspace")
+    export.add_argument("--campaign")
+    export.add_argument("--since", help="ISO time with zone; lines and steps recorded at or after it")
+    export.add_argument("--until", help="ISO time with zone; lines and steps recorded before it")
+    export.set_defaults(run=_costs_export)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="reachloop")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -133,8 +259,15 @@ def main(argv: list[str] | None = None) -> None:
     credit.add_argument("--ref", required=True, help="Payment or invoice reference; each is credited once")
     credit.set_defaults(run=_top_up)
 
+    _add_costs(commands)
+
     args = parser.parse_args(argv)
-    asyncio.run(args.run(args))
+    try:
+        asyncio.run(args.run(args))
+    except ServiceError as exc:
+        raise SystemExit(str(exc)) from None
+    except ValueError as exc:  # a malformed id or time
+        raise SystemExit(f"invalid argument: {exc}") from None
 
 
 if __name__ == "__main__":

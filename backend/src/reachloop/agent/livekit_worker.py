@@ -12,7 +12,8 @@ URL in its metadata. The job
    checked before it is spoken: a figure that is not in the knowledge pack, the call context or
    a tool result is replaced with "a counsellor will confirm";
 4. wraps up at the soft limit, says goodbye and hangs up at the hard limit;
-5. reports one result with the transcript, the tool log, latency and usage.
+5. reports one result with the transcript, the tool log, latency and usage. Every result carries
+   usage, an unanswered dial too: the session and the SIP leg cost money while it rings.
 
 It holds no database credentials and no other call's data. It needs LIVEKIT_URL, LIVEKIT_API_KEY,
 LIVEKIT_API_SECRET and SARVAM_API_KEY (REACHLOOP_SARVAM_API_KEY also works), from the environment
@@ -26,6 +27,7 @@ import contextlib
 import json
 import logging
 import os
+import time
 from collections.abc import AsyncIterable
 from datetime import UTC, datetime
 from typing import Any
@@ -55,6 +57,7 @@ from reachloop.agent.behaviour import (
     StreamingGrounder,
     TranscriptRecorder,
     conversation_outcome,
+    usage_report,
 )
 from reachloop.agent.client import ControlPlane, ControlPlaneError
 from reachloop.agent.contract import AgentContext, CallResult, ToolSpec, UsageReport
@@ -128,6 +131,10 @@ class OutboundCall:
         self.answered_at: datetime | None = None
         self.amd_result: str | None = None
         self.latencies: list[float] = []
+        # Monotonic clock readings for the usage report: the agent's time in the room, and the SIP
+        # leg's time from the first dial.
+        self._session_started: float | None = None
+        self._dial_started: float | None = None
         self._stt: Any = None
         self._tts: Any = None
         self._finished = asyncio.Event()
@@ -182,6 +189,7 @@ class OutboundCall:
         self.recorder = TranscriptRecorder(c.attempt_id, _now(), c.opening_language)
 
         await self.ctx.connect()
+        self._session_started = time.monotonic()
         stt, model, tts = self._models()
         limits = c.limits
         self.session = AgentSession(
@@ -246,9 +254,14 @@ class OutboundCall:
         c = self.context
         if not c.sip_trunk_ids:
             logger.error("no SIP trunk configured")
-            await self._report(CallResult(system_outcome=SystemOutcome.PLATFORM_FAILURE, ended_at=_now()))
+            await self._report(
+                CallResult(
+                    system_outcome=SystemOutcome.PLATFORM_FAILURE, ended_at=_now(), usage=self._usage()
+                )
+            )
             return False
         last_status = 0
+        self._dial_started = time.monotonic()
         for trunk in c.sip_trunk_ids[:2]:  # the primary trunk, then the fallback on a trunk failure
             try:
                 await self.ctx.api.sip.create_sip_participant(
@@ -272,7 +285,12 @@ class OutboundCall:
                     break
         outcome = system_outcome_for_sip(last_status) if last_status else SystemOutcome.PLATFORM_FAILURE
         await self._report(
-            CallResult(system_outcome=outcome, ended_at=_now(), sip_status=last_status or None)
+            CallResult(
+                system_outcome=outcome,
+                ended_at=_now(),
+                sip_status=last_status or None,
+                usage=self._usage(),
+            )
         )
         self.ctx.shutdown("dial failed")
         return False
@@ -366,19 +384,16 @@ class OutboundCall:
     # --- The end ------------------------------------------------------------------------------
 
     def _usage(self) -> UsageReport:
-        report = UsageReport()
+        """What this dial used: model usage summed by the session, and time measured here."""
+        now = time.monotonic()
+        model_usage: list[Any] = []
         with contextlib.suppress(Exception):
-            for usage in self.session.usage.model_usage:
-                kind = getattr(usage, "type", "")
-                if kind == "llm_usage" or hasattr(usage, "input_cached_tokens"):
-                    report.llm_input_tokens += int(usage.input_tokens or 0)
-                    report.llm_cached_tokens += int(usage.input_cached_tokens or 0)
-                    report.llm_output_tokens += int(usage.output_tokens or 0)
-                elif hasattr(usage, "characters_count"):
-                    report.tts_characters += int(usage.characters_count or 0)
-                elif hasattr(usage, "audio_duration"):
-                    report.stt_seconds += float(usage.audio_duration or 0)
-        return report
+            model_usage = list(self.session.usage.model_usage)
+        return usage_report(
+            model_usage,
+            session_seconds=now - self._session_started if self._session_started is not None else 0,
+            sip_seconds=now - self._dial_started if self._dial_started is not None else 0,
+        )
 
     def _latency(self) -> dict[str, Any] | None:
         if not self.latencies:

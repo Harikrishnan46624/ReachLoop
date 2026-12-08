@@ -214,7 +214,7 @@ async def test_a_run_is_approved_then_the_agent_books_a_visit_and_the_call_is_bi
     )
     assert [entry.delta_inr for entry in ledger] == [Decimal("-12.50")]  # 150 s at ₹5 a minute
     usage = await rows(admin_db, workspace_id, UsageRecord, UsageRecord.source_id == ramesh_job.attempt_id)
-    assert {u.kind for u in usage} == {"voice:stt", "voice:tts", "llm:voice_agent"}
+    assert {u.kind for u in usage} == {"voice:stt", "voice:tts", "llm:voice_agent", "telephony:sip_trunk"}
     finished = await client.get(f"{base}/context", headers=agent)
     assert finished.status_code == 409 and finished.json()["error"]["code"] == "call_finished"
 

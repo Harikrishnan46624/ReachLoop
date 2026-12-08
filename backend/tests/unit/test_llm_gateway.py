@@ -29,6 +29,7 @@ ASK = [ChatMessage("user", "Label this call.")]
 
 TWO_PROVIDERS = parse_registry(
     """
+version: test
 providers:
   a: {kind: openai_compatible, base_url: "https://a.example/v1", api_key_setting: a_key}
   b: {kind: openai_compatible, base_url: "https://b.example/v1", api_key_setting: b_key}
@@ -82,12 +83,13 @@ def test_packaged_registry_prices_sarvam_105b():
 def test_registry_rejects_unknown_models_and_oversized_budgets():
     with pytest.raises(ValueError, match="unknown model"):
         parse_registry(
-            "providers: {}\nmodels: {}\nroutes: {r: {models: [x], timeout_seconds: 1, retries: 0, "
+            "version: test\nproviders: {}\nmodels: {}\nroutes: {r: {models: [x], timeout_seconds: 1, retries: 0, "
             "max_input_tokens: 1, max_output_tokens: 1, temperature: 0}}"
         )
     with pytest.raises(ValueError, match="exceeds the context"):
         parse_registry(
             """
+version: test
 providers: {a: {kind: openai_compatible, base_url: "https://a", api_key_setting: k}}
 models: {m: {provider: a, name: m, context_tokens: 100, price_inr_per_million: {input: 1, cached_input: 1, output: 1}}}
 routes: {r: {models: [m], timeout_seconds: 1, retries: 0, max_input_tokens: 90, max_output_tokens: 20, temperature: 0}}
@@ -155,6 +157,7 @@ async def test_a_slow_model_times_out_and_is_retried():
 
     registry = parse_registry(
         """
+version: test
 providers: {a: {kind: openai_compatible, base_url: "https://a", api_key_setting: k}}
 models: {m: {provider: a, name: m, context_tokens: 1000, price_inr_per_million: {input: 1, cached_input: 1, output: 1}}}
 routes: {call_analysis: {models: [m], timeout_seconds: 0.05, retries: 1, max_input_tokens: 500,

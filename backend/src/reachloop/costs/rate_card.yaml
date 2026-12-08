@@ -1,0 +1,43 @@
+# Rate card: what each vendor charges us per unit, in rupees before GST. Every usage line is
+# priced from it and names its version, so a later analysis knows which prices applied.
+#
+# Language-model token prices are not here: they sit with their models in llm/models.yaml.
+# Changing a price changes new usage lines only; give the card a new version when you do.
+#
+# Source: the technical design's cost model (7 Dec 2026), pilot setup: LiveKit Cloud and Sarvam
+# pay-as-you-go, at ₹93 to the dollar. Calls are not recorded yet, so recording ($0.005 a minute)
+# has no line.
+
+version: rates-2026-12-07-pilot
+
+# Speech-to-text, per minute of audio streamed.
+stt_inr_per_minute:
+  "saaras:v4": "0.49"
+
+# Text-to-speech, per 1,000 characters synthesised. Malayalam uses Bulbul v3.
+tts_inr_per_1000_characters:
+  "bulbul:v4-flash": "2.00"
+  "bulbul:v3": "3.00"
+
+# Per-minute lines of every dial, answered or not. Each key is the usage line's kind.
+# basis: the time a line is billed on
+#   session    the agent job's time in the room, ringing included
+#   sip        the SIP leg's time from the dial to hang-up, ringing included
+#   connected  answered to hang-up (a machine that answers counts)
+# billing_increment_seconds: each call's time is rounded up to whole increments; 1 bills per second.
+call_lines:
+  "livekit:agent_session": {inr_per_minute: "0.93", basis: session}       # $0.01 a minute
+  "livekit:sip": {inr_per_minute: "0.372", basis: sip}                     # $0.004 a minute
+  "livekit:noise_cancellation": {inr_per_minute: "0.1116", basis: sip}     # $0.0012 a minute
+  # Assumed until trunk quotes arrive; set the provider's pulse in billing_increment_seconds.
+  "telephony:sip_trunk": {inr_per_minute: "0.50", basis: connected, billing_increment_seconds: 1}
+
+# WhatsApp template messages, per message (Meta's India rates from 1 Oct 2026).
+whatsapp_inr_per_message:
+  utility: "0.115"
+  marketing: "0.8631"
+
+# Embeddings, per million tokens. A self-hosted model costs nothing per token: its server is an
+# infrastructure cost outside this card. Models not listed use "default".
+embedding_inr_per_million_tokens:
+  default: "0"

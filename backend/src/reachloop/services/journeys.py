@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.analysis.call_analyser import UNANALYSED, Analysis, CallAnalyser, placeholder_outcome
 from reachloop.channels.whatsapp import ChannelError, TemplateMessage, WhatsAppCredentials, WhatsAppSender
+from reachloop.costs.rates import rate_card
 from reachloop.db.models import (
     CallAttempt,
     ConsentRecord,
@@ -39,7 +40,6 @@ from reachloop.db.models import (
     OptOut,
     Outcome,
     Task,
-    UsageRecord,
     WhatsAppAccount,
     WhatsAppTemplateRecord,
 )
@@ -48,12 +48,14 @@ from reachloop.domain.campaigns.spec import NO_SUB_LABEL, CampaignSpec, Playbook
 from reachloop.domain.compliance.rules import IST
 from reachloop.domain.compliance.windows import next_band_start
 from reachloop.domain.followups import SendFacts, next_send_time, send_blocks
+from reachloop.llm.registry import model_registry
 from reachloop.llm.types import Attribution, ModelCall
 from reachloop.services.billing import charge
 from reachloop.services.calls import CallService, campaign_link, load_spec, masked_from_last4
 from reachloop.services.common import SYSTEM, Actor, KeyRing, audit
 from reachloop.services.followup_plans import enqueue_playbook
 from reachloop.services.opt_outs import block_phone_hash
+from reachloop.services.usage import CostOwner, message_line, model_call_lines
 
 logger = logging.getLogger("reachloop.journeys")
 
@@ -211,13 +213,13 @@ class JourneyRunner:
         )
         if analysis.status == "failed" and analysis.retryable and job.attempts < ANALYSIS_ATTEMPTS:
             async with self._d.db.tenant(job.workspace_id) as session:
-                _record_model_usage(session, job.workspace_id, attempt.id, analysis.calls)
+                _record_model_usage(session, job, attempt.id, analysis.calls)
             raise RetryLater(analysis.failure or "analysis failed")
 
         now = self._d.clock()
         async with self._d.db.tenant(job.workspace_id) as session:
             row = await self._job(session, job)
-            _record_model_usage(session, job.workspace_id, attempt.id, analysis.calls)
+            _record_model_usage(session, job, attempt.id, analysis.calls)
             outcome_id = await _insert_outcome(session, job, analysis)
             if outcome_id is None:
                 self._finish(row, "done", {"note": "outcome already recorded"})
@@ -448,13 +450,11 @@ class JourneyRunner:
             stored.status, stored.provider_message_id = "sent", receipt.provider_message_id
             stored.cost_inr, stored.sent_at = receipt.cost_inr, now
             session.add(
-                UsageRecord(
-                    workspace_id=job.workspace_id,
-                    source_type="message",
-                    source_id=message_id,
-                    kind=f"whatsapp:{declared.category.value}",
-                    quantity=Decimal(1),
+                message_line(
+                    CostOwner.job(job, source_type="message", source_id=message_id),
+                    declared.category,
                     cost_inr=receipt.cost_inr,
+                    card=rate_card(),
                 )
             )
             await charge(
@@ -509,26 +509,11 @@ async def _insert_outcome(session: AsyncSession, job: JourneyJob, analysis: Anal
 
 
 def _record_model_usage(
-    session: AsyncSession, workspace_id: uuid.UUID, attempt_id: uuid.UUID, calls: tuple[ModelCall, ...]
+    session: AsyncSession, job: JourneyJob, attempt_id: uuid.UUID, calls: tuple[ModelCall, ...]
 ) -> None:
-    # The usage ledger holds what was billed; failed requests show in logs and traces instead.
-    for call in calls:
-        if call.usage.input_tokens == 0 and call.usage.output_tokens == 0:
-            continue
-        session.add(
-            UsageRecord(
-                workspace_id=workspace_id,
-                source_type="call_attempt",
-                source_id=attempt_id,
-                kind="llm:call_analysis",
-                quantity=Decimal(1),
-                input_tokens=call.usage.input_tokens,
-                cached_tokens=call.usage.cached_tokens,
-                output_tokens=call.usage.output_tokens,
-                model=call.model,
-                cost_inr=call.cost_inr,
-            )
-        )
+    # The usage ledger holds what was billed; a request with no reply shows in logs and traces.
+    owner = CostOwner.job(job, source_type="call_attempt", source_id=attempt_id)
+    session.add_all(model_call_lines(owner, "llm:call_analysis", calls, model_registry()))
 
 
 async def _send_facts(

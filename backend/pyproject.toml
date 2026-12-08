@@ -54,7 +54,13 @@ reachloop-agent = "reachloop.agent.livekit_worker:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-reachloop = ["templates/**/*.yaml", "prompts/**/*.yaml", "llm/models.yaml", "agent/voices.yaml"]
+reachloop = [
+    "templates/**/*.yaml",
+    "prompts/**/*.yaml",
+    "llm/models.yaml",
+    "agent/voices.yaml",
+    "costs/rate_card.yaml",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

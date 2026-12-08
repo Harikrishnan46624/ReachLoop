@@ -7,7 +7,7 @@ Everything here is pure, so it is unit-tested; the LiveKit worker only wires it 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -19,7 +19,7 @@ from uuid import UUID
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from reachloop.agent.contract import VoiceSettings
+from reachloop.agent.contract import UsageReport, VoiceSettings
 from reachloop.domain.calls.results import SystemOutcome
 from reachloop.domain.calls.transcript import Speaker, ToolCall, Transcript, Turn
 from reachloop.domain.campaigns.spec import CampaignSpec, ToolName
@@ -284,3 +284,28 @@ def conversation_outcome(tool_calls: Sequence[ToolCall]) -> tuple[SystemOutcome,
     if callbacks and not booked:
         return SystemOutcome.CALL_BACK_LATER, datetime.fromisoformat(callbacks[-1].result["callback_at"])
     return SystemOutcome.CONNECTED, None
+
+
+def usage_report(model_usage: Iterable[Any], *, session_seconds: float, sip_seconds: float) -> UsageReport:
+    """Sum a session's per-model usage (LiveKit's model_usage entries) into the dial's report.
+
+    Text-to-speech characters are kept per voice model, as Malayalam's model costs more.
+    """
+    report = UsageReport(session_seconds=round(session_seconds, 1), sip_seconds=round(sip_seconds, 1))
+    for usage in model_usage:
+        kind = getattr(usage, "type", "")
+        model = str(getattr(usage, "model", "") or "")[:100]
+        if kind == "llm_usage":
+            report.llm_input_tokens += int(usage.input_tokens or 0)
+            report.llm_cached_tokens += int(usage.input_cached_tokens or 0)
+            report.llm_output_tokens += int(usage.output_tokens or 0)
+        elif kind == "tts_usage":
+            characters = int(usage.characters_count or 0)
+            report.tts_characters += characters
+            if model and characters:
+                by_model = report.tts_characters_by_model
+                by_model[model] = by_model.get(model, 0) + characters
+        elif kind == "stt_usage":
+            report.stt_seconds += float(usage.audio_duration or 0)
+            report.stt_model = model or report.stt_model
+    return report

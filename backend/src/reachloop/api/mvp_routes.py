@@ -60,6 +60,7 @@ from reachloop.knowledge.fact_sheet import FactSheet
 from reachloop.services import analytics, billing
 from reachloop.services.common import audit, conflict, invalid, not_found
 from reachloop.services.knowledge import FactSheetFailed
+from reachloop.services.usage import CostOwner
 from reachloop.services.whatsapp_accounts import account_credentials, apply_template_sync, connect_account
 
 router = APIRouter(prefix="/v1")
@@ -299,6 +300,13 @@ async def search_knowledge_set(set_id: UUID, body: SearchIn, ctx: Reader):
         if await session.get(KnowledgeSet, set_id) is None:
             raise not_found("Knowledge set")
         passages = await ctx.container.knowledge.search(session, set_id, body.query)
+        await ctx.container.knowledge.record_query_embedding(
+            session,
+            CostOwner.knowledge_set(ctx.workspace_id, set_id),
+            set_id,
+            body.query,
+            kind="embedding:knowledge_search",
+        )
     return [PassageOut(**vars(p)) for p in passages]
 
 

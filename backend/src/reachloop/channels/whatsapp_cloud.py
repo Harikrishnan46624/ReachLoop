@@ -21,11 +21,11 @@ from typing import Any
 import httpx
 
 from reachloop.channels.whatsapp import (
-    PRICE_INR,
     ChannelError,
     SendReceipt,
     TemplateMessage,
     WhatsAppCredentials,
+    price_inr,
 )
 from reachloop.domain.phone import mask_e164
 
@@ -114,7 +114,7 @@ class CloudApiWhatsAppSender:
         logger.info(
             "whatsapp sent to=%s template=%s id=%s", mask_e164(message.to_e164), message.template, message_id
         )
-        return SendReceipt(str(message_id), PRICE_INR[message.category])
+        return SendReceipt(str(message_id), price_inr(message.category))
 
     async def list_templates(self, waba_id: str, credentials: WhatsAppCredentials) -> list[ProviderTemplate]:
         """Every template on the business account with its status and named body variables."""

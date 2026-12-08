@@ -20,7 +20,7 @@ The roadmap in the technical design has four phases. Phases 1 and 2 are built, a
 | Analyser, playbook | Done: model gateway, versioned prompt, analyser with schema and evidence checks, review queue, playbook planner, journey worker |
 | Knowledge | Done: document upload (PDF, Word, Excel, CSV, text), chunking, embeddings, hybrid search, fact-sheet drafting with a figure check, human approval |
 | WhatsApp, tasks | Built: Cloud API adapter, template sync, signed webhooks, delivery statuses, inbound replies (STOP, call me back, free text), opt-in captured at import or on the call. Counsellor tasks done. Not yet connected to a real number |
-| Billing and reporting | Done: prepaid credits at ₹5 per connected minute, per-second billing, campaign funnel, CSV export |
+| Billing and reporting | Done: prepaid credits at ₹5 per connected minute, per-second billing, campaign funnel, CSV export; cost to serve recorded for every step and rolled up per journey and campaign |
 | Evaluation suite | Built: analyser (18 labelled calls), retrieval (20 questions) and conversation (8 situations × 3 languages) evaluations with release gates. Offline modes pass and run in CI; the live runs need a working Sarvam key |
 | Gate 2: evaluation passes, legal review | Open: needs the live evaluation runs, native-speaker review and the legal sign-off |
 
@@ -106,6 +106,30 @@ The dialler also sweeps attempts with no result after 10 minutes as platform fai
 3. Each playbook step is a row in `journey_jobs` with its own idempotency key. Steps send WhatsApp templates, create counsellor tasks, schedule recalls or stop calling.
 4. WhatsApp webhooks are checked against the app secret's signature and stored encrypted before processing, so a redelivered event changes nothing. Delivery statuses update the message. Replies are handled by rules with no model: STOP and its Hindi and Malayalam forms block the number everywhere, "call me back" books a callback, and any other text becomes a counsellor task.
 
+## Cost to serve
+
+Every vendor cost is a line in `usage_records`, written in the same transaction as the work it pays for. Each line names its journey (campaign and contact) and its step (the call attempt, the journey job, or both for an analysis):
+
+| Step | Lines |
+| --- | --- |
+| A dial, answered or not | Speech-to-text; text-to-speech per voice model; the in-call model; LiveKit agent session, SIP leg and noise cancellation (ringing included); the SIP trunk (answered time) |
+| A knowledge lookup during the call | The query's embedding |
+| `analyse_call` | Each billed model request, retries included |
+| A WhatsApp playbook step | The message |
+| Knowledge-set work (no journey) | Document embeddings, staff searches, fact-sheet drafting |
+
+Token prices sit in `llm/models.yaml`; every other price is in `costs/rate_card.yaml`, taken from the technical design's pilot cost model. Each line keeps its quantity, unit and the version of the price list that priced it, so it can be re-priced later, for example at self-hosted LiveKit rates. Give a price list a new version when a price changes.
+
+These are the platform's own figures (vendor prices and margin), so the workspace API does not expose them; the operator reads them with the CLI, as the schema owner:
+
+```powershell
+.venv\Scripts\python -m reachloop.cli costs summary --campaign <id>                   # totals, unit costs, cost by kind and by step
+.venv\Scripts\python -m reachloop.cli costs journey --campaign <id> --contact <id>    # one journey, step by step, line by line
+.venv\Scripts\python -m reachloop.cli costs export --level steps --out steps.csv      # lines, steps, journeys or campaigns
+```
+
+`--workspace`, `--campaign`, `--since` and `--until` narrow an export. Exports carry ids, never names or phone numbers. Each journey and campaign row puts the cost beside what the workspace was charged and the margin. The campaign's cost per connected minute (every line but WhatsApp, divided by answered minutes) is the design's cost-to-serve measure: about ₹3.85 in the pilot setup, with a target of ₹2.5 or less at scale.
+
 ## API
 
 | Area | Routes |
@@ -150,7 +174,8 @@ docker-compose.yml          PostgreSQL with pgvector for development
 infra/postgres/init.sql     Creates the restricted application role and the test database
 .github/workflows/ci.yml    Lint, migrations, tests and offline evaluations
 backend/
-  migrations/               Alembic: 0001 schema, 0002 row-level security, 0003 post-call loop, 0004 MVP loop
+  migrations/               Alembic: 0001 schema, 0002 row-level security, 0003 post-call loop, 0004 MVP loop,
+                            0005 journey costs
   evals/                    Datasets and gates: call_analysis/, retrieval/, conversations/
   src/reachloop/
     domain/                 Pure rules with no I/O, so every rule is unit-tested
@@ -166,12 +191,14 @@ backend/
     knowledge/              Document parsing, chunking, embeddings, hybrid search, fact sheets
     channels/               WhatsApp Cloud API adapter and the recording stand-in
     llm/                    Model registry (models.yaml), providers, gateway with retries and fallbacks
+    costs/                  The rate card (rate_card.yaml): vendor prices for everything but model tokens
     prompts/                Versioned prompts as YAML, one folder per prompt
     analysis/               The call analyser
     evals/                  Evaluation runners
     db/                     SQLAlchemy models and workspace-scoped sessions
     services/               Use cases: imports, campaigns, runs and the dialler, agent calls, calls,
-                            journeys, reviews, knowledge, WhatsApp, billing, analytics, opt-outs
+                            journeys, reviews, knowledge, WhatsApp, billing, analytics, opt-outs,
+                            usage lines and cost analysis
     api/                    FastAPI app: the v1 routes, the agent API and webhooks
     security/               Per-workspace data keys, field encryption, hashing, per-call agent tokens
     cli.py worker.py dialler.py   Admin commands; the journey worker; the dialler loop
@@ -231,6 +258,7 @@ backend/
 - **Idempotency-Key header:** not implemented generically. Imports, opt-outs, bookings, charges and agent results are idempotent by design.
 - **Tasks are workspace-wide:** they are not yet assigned to a counsellor.
 - **No web app in CI:** the checks cover the backend only.
+- **Cost lines are estimates until invoices arrive:** the SIP trunk rate is assumed (₹0.50 a minute) pending quotes, and LiveKit and trunk time is measured by the agent, not read from the vendors' bills. Reconcile both against the first invoices, then correct `costs/rate_card.yaml`.
 
 ## Next
 

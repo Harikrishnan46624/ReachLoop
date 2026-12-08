@@ -8,13 +8,15 @@ messages are all it knows about the workspace.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from reachloop.domain.calls.results import SystemOutcome
 from reachloop.domain.calls.transcript import Transcript
+
+ModelName = Annotated[str, Field(min_length=1, max_length=100)]
 
 
 class _Model(BaseModel):
@@ -103,11 +105,21 @@ class ToolResponse(_Model):
 
 
 class UsageReport(_Model):
-    stt_seconds: float = 0
-    tts_characters: int = 0
-    llm_input_tokens: int = 0
-    llm_cached_tokens: int = 0
-    llm_output_tokens: int = 0
+    """What one dial used, for the cost of its step. Sent on every result, answered or not."""
+
+    stt_seconds: float = Field(default=0, ge=0)
+    stt_model: ModelName | None = None
+    tts_characters: int = Field(default=0, ge=0)
+    # Characters per voice model: Malayalam speaks with a dearer model than English and Hindi.
+    tts_characters_by_model: dict[ModelName, Annotated[int, Field(ge=0)]] = Field(
+        default_factory=dict, max_length=10
+    )
+    llm_input_tokens: int = Field(default=0, ge=0)
+    llm_cached_tokens: int = Field(default=0, ge=0)
+    llm_output_tokens: int = Field(default=0, ge=0)
+    # The agent job's time in the room, and the SIP leg's time from the dial; both include ringing.
+    session_seconds: float = Field(default=0, ge=0, le=86_400)
+    sip_seconds: float = Field(default=0, ge=0, le=86_400)
 
 
 class CallResult(_Model):

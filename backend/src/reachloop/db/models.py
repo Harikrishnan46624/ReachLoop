@@ -827,20 +827,40 @@ class InboundEvent(Base):
 
 
 class UsageRecord(Base):
+    """What one piece of work cost us, before GST: the cost to serve, not what the workspace pays.
+
+    A line names its journey (campaign and contact) and its step: the call attempt, the journey
+    job, or both (an analysis belongs to the call it analyses). Sums per step, per journey and per
+    campaign come from these columns. `quantity` and `unit` let a line be re-priced at other rates,
+    and `price_version` names the price list that priced it. What the workspace is charged is in
+    the credit ledger. The ids are not foreign keys, so cost history outlives an erased contact.
+    """
+
     __tablename__ = "usage_records"
-    __table_args__ = (Index(None, "workspace_id", "created_at"),)
+    __table_args__ = (
+        Index(None, "workspace_id", "created_at"),
+        Index(None, "campaign_id", "contact_id"),
+        Index(None, "call_attempt_id"),
+        Index(None, "journey_job_id"),
+    )
 
     id: Mapped[uuid.UUID] = _id()
     workspace_id: Mapped[uuid.UUID] = _workspace()
     source_type: Mapped[str] = mapped_column(String(30))
     source_id: Mapped[uuid.UUID]
+    campaign_id: Mapped[uuid.UUID | None]
+    contact_id: Mapped[uuid.UUID | None]
+    call_attempt_id: Mapped[uuid.UUID | None]
+    journey_job_id: Mapped[uuid.UUID | None]
     kind: Mapped[str] = mapped_column(String(30))
     quantity: Mapped[Decimal]
+    unit: Mapped[str | None] = mapped_column(String(20))
     input_tokens: Mapped[int | None]
     cached_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
     model: Mapped[str | None] = mapped_column(String(100))
-    cost_inr: Mapped[Decimal]
+    cost_inr: Mapped[Decimal] = mapped_column(Numeric(16, 6))
+    price_version: Mapped[str | None] = mapped_column(String(60))
     created_at: Mapped[datetime] = _created()
 
 

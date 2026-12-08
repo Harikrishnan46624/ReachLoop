@@ -12,7 +12,6 @@ import time
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select, text
@@ -35,6 +34,7 @@ from reachloop.agent.contract import (
     LlmSettings,
     SttSettings,
     ToolResponse,
+    UsageReport,
 )
 from reachloop.agent.tools import (
     BookVisitArgs,
@@ -47,6 +47,7 @@ from reachloop.agent.tools import (
     tool_specs,
 )
 from reachloop.config import Settings
+from reachloop.costs.rates import rate_card
 from reachloop.db.models import (
     CallAttempt,
     CallerId,
@@ -56,7 +57,6 @@ from reachloop.db.models import (
     KnowledgeSet,
     Task,
     ToolInvocation,
-    UsageRecord,
     VisitBooking,
     VisitSlot,
 )
@@ -67,7 +67,6 @@ from reachloop.domain.compliance.eligibility import Block, callback_blocks
 from reachloop.domain.compliance.rules import IST
 from reachloop.domain.languages import Language
 from reachloop.llm.registry import model_registry
-from reachloop.llm.types import TokenUsage
 from reachloop.prompts import prompt_registry
 from reachloop.security.agent_tokens import issue_agent_token
 from reachloop.services.billing import call_charge, charge, voice_rate
@@ -76,6 +75,7 @@ from reachloop.services.common import Actor, KeyRing, audit, conflict, not_found
 from reachloop.services.dial_facts import load_dial_facts
 from reachloop.services.knowledge import KnowledgeService, knowledge_pack
 from reachloop.services.opt_outs import block_phone_hash
+from reachloop.services.usage import CostOwner, call_lines
 
 logger = logging.getLogger("reachloop.agent")
 
@@ -86,10 +86,9 @@ MAX_SLOTS = 3
 LOOKUP_EMBED_SECONDS = 0.8  # the query embedding; full-text search alone after that
 LOOKUP_STATEMENT_MS = 1000  # each search query in the database
 QUESTION_TASK_DUE = timedelta(hours=4)
-
-# Vendor prices per unit before GST, from the technical design's cost model (7 Dec 2026).
-STT_INR_PER_MINUTE = Decimal("0.49")
-TTS_INR_PER_1000_CHARS = {"bulbul:v4-flash": Decimal("2.00"), "bulbul:v3": Decimal("3.00")}
+# Prices characters the agent could not attribute to a voice model, when the campaign's own
+# voices cannot be read.
+DEFAULT_TTS_MODEL = "bulbul:v4-flash"
 
 _REFUSALS = {
     Block.OUTSIDE_LEGAL_WINDOW: "That time is outside the hours we may call (09:00 to 21:00).",
@@ -107,6 +106,18 @@ class ToolRefused(Exception):
 def spoken_time(moment: datetime) -> str:
     local = moment.astimezone(IST)
     return local.strftime("%A %d %B, %I:%M %p").replace(" 0", " ")
+
+
+def _primary_voice_model(spec: CampaignSpec) -> str:
+    """The text-to-speech model of the campaign's first language. Never raises: a cost lookup
+    must not stop a call's result from being recorded."""
+    try:
+        voices = voices_for(spec)
+    except LookupError:
+        return DEFAULT_TTS_MODEL
+    primary = voices.get(spec.persona.languages[0].value) if spec.persona.languages else None
+    voice = primary or next(iter(voices.values()), None)
+    return voice.model if voice else DEFAULT_TTS_MODEL
 
 
 class AgentCallService:
@@ -308,6 +319,14 @@ class AgentCallService:
             except DBAPIError as exc:
                 logger.warning("knowledge lookup failed: %s", type(exc.orig).__name__)
                 passages = []
+            # Outside the savepoint, so a cancelled search query does not undo the line.
+            await self._knowledge.record_query_embedding(
+                session,
+                CostOwner.call(attempt),
+                spec.knowledge.knowledge_set_id,
+                args.query,
+                kind="embedding:knowledge_query",
+            )
         if not passages:
             session.add(
                 Task(
@@ -519,9 +538,14 @@ class AgentCallService:
     async def report(
         self, session: AsyncSession, attempt_id: uuid.UUID, result: CallResult, *, now: datetime
     ) -> CallAttempt:
-        attempt = await session.scalar(select(CallAttempt).where(CallAttempt.id == attempt_id))
+        # Locked, so two copies of the same report cannot both see the attempt open and both
+        # record its usage.
+        attempt = await session.scalar(
+            select(CallAttempt).where(CallAttempt.id == attempt_id).with_for_update()
+        )
         if attempt is None:
             raise not_found("Call attempt")
+        first_report = attempt.system_outcome is None
         report = CallReport(
             system_outcome=result.system_outcome,
             ended_at=result.ended_at,
@@ -548,66 +572,20 @@ class AgentCallService:
             await charge(
                 session, attempt.workspace_id, amount=amount, reason="voice", ref=f"call:{attempt.id}"
             )
-        if result.usage is not None:
-            await self._record_usage(session, attempt, result)
+        if first_report and result.usage is not None:
+            await self._record_usage(session, attempt, result.usage)
         return attempt
 
-    async def _record_usage(self, session: AsyncSession, attempt: CallAttempt, result: CallResult) -> None:
-        usage = result.usage
-        assert usage is not None
-        known = await session.scalar(
-            select(UsageRecord.id).where(UsageRecord.source_id == attempt.id, UsageRecord.kind == "voice:stt")
+    async def _record_usage(self, session: AsyncSession, attempt: CallAttempt, usage: UsageReport) -> None:
+        """The dial's vendor lines, answered or not: speech, model, LiveKit and trunk time."""
+        _, spec = await load_spec(session, attempt.campaign_version_id)
+        session.add_all(
+            call_lines(
+                CostOwner.call(attempt),
+                usage,
+                connected_seconds=attempt.duration_seconds or 0,
+                fallback_tts_model=_primary_voice_model(spec),
+                card=rate_card(),
+                registry=model_registry(),
+            )
         )
-        if known is not None:
-            return  # the same report again
-        rows: list[UsageRecord] = []
-        if usage.stt_seconds:
-            rows.append(
-                UsageRecord(
-                    workspace_id=attempt.workspace_id,
-                    source_type="call_attempt",
-                    source_id=attempt.id,
-                    kind="voice:stt",
-                    quantity=Decimal(str(round(usage.stt_seconds, 1))),
-                    model="saaras:v4",
-                    cost_inr=(STT_INR_PER_MINUTE * Decimal(str(usage.stt_seconds)) / 60).quantize(
-                        Decimal("0.0001")
-                    ),
-                )
-            )
-        if usage.tts_characters:
-            rows.append(
-                UsageRecord(
-                    workspace_id=attempt.workspace_id,
-                    source_type="call_attempt",
-                    source_id=attempt.id,
-                    kind="voice:tts",
-                    quantity=Decimal(usage.tts_characters),
-                    model="bulbul",
-                    cost_inr=(
-                        TTS_INR_PER_1000_CHARS["bulbul:v4-flash"] * usage.tts_characters / 1000
-                    ).quantize(Decimal("0.0001")),
-                )
-            )
-        if usage.llm_input_tokens or usage.llm_output_tokens:
-            registry = model_registry()
-            model_key = registry.route("voice_agent").models[0]
-            cost = registry.cost(
-                model_key,
-                TokenUsage(usage.llm_input_tokens, usage.llm_cached_tokens, usage.llm_output_tokens),
-            )
-            rows.append(
-                UsageRecord(
-                    workspace_id=attempt.workspace_id,
-                    source_type="call_attempt",
-                    source_id=attempt.id,
-                    kind="llm:voice_agent",
-                    quantity=Decimal(usage.llm_input_tokens + usage.llm_output_tokens),
-                    input_tokens=usage.llm_input_tokens,
-                    cached_tokens=usage.llm_cached_tokens,
-                    output_tokens=usage.llm_output_tokens,
-                    model=registry.models[model_key].name,
-                    cost_inr=cost,
-                )
-            )
-        session.add_all(rows)

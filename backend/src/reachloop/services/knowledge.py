@@ -16,12 +16,12 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from decimal import Decimal
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from reachloop.db.models import KnowledgeChunk, KnowledgeDocument, KnowledgeSet, UsageRecord
+from reachloop.costs.rates import rate_card
+from reachloop.db.models import KnowledgeChunk, KnowledgeDocument, KnowledgeSet
 from reachloop.knowledge.chunking import Chunk, chunk_sections
 from reachloop.knowledge.embeddings import Embedder, EmbeddingError
 from reachloop.knowledge.fact_sheet import (
@@ -33,6 +33,8 @@ from reachloop.knowledge.fact_sheet import (
 )
 from reachloop.knowledge.parsing import DocumentError, parse_document
 from reachloop.knowledge.search import Passage, Reranker, hybrid_search
+from reachloop.llm.gateway import estimate_tokens
+from reachloop.llm.registry import model_registry
 from reachloop.llm.types import Attribution, BudgetExceeded, ModelCall, ModelError
 from reachloop.services.common import (
     Actor,
@@ -44,6 +46,7 @@ from reachloop.services.common import (
     not_found,
     object_context,
 )
+from reachloop.services.usage import CostOwner, embedding_line, model_call_lines
 from reachloop.storage.objects import ObjectStore
 
 logger = logging.getLogger(__name__)
@@ -61,6 +64,7 @@ class PreparedDocument:
     chunks: list[Chunk]
     vectors: list[list[float]]
     embedding_model: str
+    embedding_tokens: int  # estimated, as the embedding API's usage is not read
 
 
 @dataclass
@@ -156,8 +160,9 @@ class KnowledgeService:
             raise invalid(
                 "document_too_long", f"A document may give at most {MAX_CHUNKS_PER_DOCUMENT} passages."
             )
+        texts = [c.embedding_text() for c in chunks]
         try:
-            vectors = await self.embedder.embed([c.embedding_text() for c in chunks])
+            vectors = await self.embedder.embed(texts)
         except EmbeddingError as exc:
             raise ServiceError(
                 "embedding_unavailable", "The embedding service failed; try again.", status=503
@@ -170,6 +175,7 @@ class KnowledgeService:
             chunks=chunks,
             vectors=vectors,
             embedding_model=self.embedder.model,
+            embedding_tokens=sum(estimate_tokens(t) for t in texts),
         )
 
     async def store_document(
@@ -233,6 +239,15 @@ class KnowledgeService:
             for chunk, vector in zip(prepared.chunks, prepared.vectors, strict=True)
         )
         knowledge.embedding_model = prepared.embedding_model
+        session.add(
+            embedding_line(
+                CostOwner.knowledge_set(workspace_id, set_id),
+                "embedding:knowledge_ingest",
+                model=prepared.embedding_model,
+                tokens=prepared.embedding_tokens,
+                card=rate_card(),
+            )
+        )
         await session.flush()
         audit(
             session,
@@ -319,22 +334,8 @@ class KnowledgeService:
         self, session: AsyncSession, workspace_id: uuid.UUID, set_id: uuid.UUID, calls: Sequence[ModelCall]
     ) -> None:
         """Usage and cost of the fact-sheet model calls, including those of a failed generation."""
-        for call in calls:
-            if call.usage.input_tokens or call.usage.output_tokens:
-                session.add(
-                    UsageRecord(
-                        workspace_id=workspace_id,
-                        source_type="knowledge_set",
-                        source_id=set_id,
-                        kind="llm:fact_sheet",
-                        quantity=Decimal(call.usage.input_tokens + call.usage.output_tokens),
-                        input_tokens=call.usage.input_tokens,
-                        cached_tokens=call.usage.cached_tokens,
-                        output_tokens=call.usage.output_tokens,
-                        model=call.model,
-                        cost_inr=call.cost_inr,
-                    )
-                )
+        owner = CostOwner.knowledge_set(workspace_id, set_id)
+        session.add_all(model_call_lines(owner, "llm:fact_sheet", calls, model_registry()))
 
     async def store_extraction(
         self,
@@ -497,6 +498,20 @@ class KnowledgeService:
             limit=limit,
             reranker=self._reranker,
             embed_timeout=embed_timeout,
+        )
+
+    async def record_query_embedding(
+        self, session: AsyncSession, owner: CostOwner, set_id: uuid.UUID, query: str, *, kind: str
+    ) -> None:
+        """The cost of embedding a search query. Search embeds the query only when the set was
+        embedded with the same model; a timed-out request is counted, as the provider may bill it."""
+        knowledge = await session.get(KnowledgeSet, set_id)
+        if knowledge is None or knowledge.embedding_model != self.embedder.model:
+            return
+        session.add(
+            embedding_line(
+                owner, kind, model=self.embedder.model, tokens=estimate_tokens(query), card=rate_card()
+            )
         )
 
 

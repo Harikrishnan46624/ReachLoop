@@ -53,6 +53,7 @@ class Route(_Model):
 
 
 class ModelRegistry(_Model):
+    version: Key
     providers: dict[Key, ProviderSpec]
     models: dict[Key, ModelSpec]
     routes: dict[Key, Route]

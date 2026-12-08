@@ -14,16 +14,16 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Protocol
 
+from reachloop.costs.rates import rate_card
 from reachloop.domain.campaigns.spec import TemplateCategory
 from reachloop.domain.phone import mask_e164
 
 logger = logging.getLogger("reachloop.whatsapp")
 
-# Meta's India rates per delivered message, before GST (from 1 Oct 2026), as in the product document.
-PRICE_INR: dict[TemplateCategory, Decimal] = {
-    TemplateCategory.UTILITY: Decimal("0.115"),
-    TemplateCategory.MARKETING: Decimal("0.8631"),
-}
+
+def price_inr(category: TemplateCategory) -> Decimal:
+    """Meta's rate for one message of this category, before GST, from the rate card."""
+    return rate_card().whatsapp(category)
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,4 +82,4 @@ class RecordingWhatsAppSender:
             message.template,
             message.language,
         )
-        return SendReceipt(f"dev-{uuid.uuid4()}", PRICE_INR[message.category])
+        return SendReceipt(f"dev-{uuid.uuid4()}", price_inr(message.category))
