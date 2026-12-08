@@ -1,0 +1,546 @@
+// Types of the v1 API. They mirror backend/src/reachloop/api/schemas.py and mvp_schemas.py;
+// change them together. Decimals arrive as strings and timestamps as ISO 8601 strings.
+
+export type UUID = string;
+export type Timestamp = string;
+export type Money = string;
+
+export type Role = "owner" | "admin" | "campaign_manager" | "counsellor" | "reviewer" | "viewer";
+
+// --- Templates -----------------------------------------------------------------------------
+
+export interface TemplateSummary {
+  key: string;
+  version: string;
+  title: string;
+  description: string;
+}
+
+export interface TemplateDetail extends TemplateSummary {
+  spec: CampaignSpec;
+}
+
+// --- Campaign spec (domain/campaigns/spec.py) -----------------------------------------------
+
+export type LanguageCode =
+  "en-IN" | "hi-IN" | "ml-IN" | "ta-IN" | "te-IN" | "kn-IN" | "mr-IN" | "bn-IN" | "gu-IN" | "pa-IN" | "od-IN";
+
+export type FieldType = "string" | "phone" | "date" | "integer" | "language" | "boolean";
+
+export interface ContactField {
+  key: string;
+  label: string;
+  type: FieldType;
+  required: boolean;
+  synonyms: string[];
+  in_prompt: boolean;
+}
+
+export interface Audience {
+  subject_minor_default: boolean;
+  grade_field: string | null;
+  dob_field: string | null;
+  subject_name_field: string | null;
+}
+
+export interface Persona {
+  name: string;
+  default_language: LanguageCode;
+  languages: LanguageCode[];
+  voices: Partial<Record<LanguageCode, string>>;
+}
+
+export interface OutcomeLabel {
+  key: string;
+  label: string;
+  description: string;
+  signals: string[];
+  sub_labels: string[];
+}
+
+export interface OutcomeRef {
+  outcome: string;
+  sub_label: string | null;
+}
+
+export interface OutcomeRule {
+  when: OutcomeRef;
+  require_any: string[];
+  description: string;
+}
+
+export interface OutcomeSpec {
+  labels: OutcomeLabel[];
+  fields_schema: Record<string, unknown>;
+  next_actions: string[];
+  confidence_threshold: number;
+  summary_max_chars: number;
+  rules: OutcomeRule[];
+}
+
+export interface PlaybookStep {
+  action: string;
+  template: string | null;
+  anchor: "outcome" | "visit_slot";
+  offset_minutes: number;
+  task_due_minutes: number | null;
+}
+
+export interface PlaybookRule {
+  when: OutcomeRef;
+  steps: PlaybookStep[];
+}
+
+export interface SpecWhatsAppTemplate {
+  name: string;
+  category: "utility" | "marketing";
+  language: LanguageCode;
+  purpose: string;
+}
+
+export interface TimeBand {
+  key: string;
+  start: string;
+  end: string;
+}
+
+export type Weekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+
+export interface CallingRules {
+  window_start: string;
+  window_end: string;
+  days: Weekday[];
+  bands: TimeBand[];
+  max_attempts: number;
+  max_concurrent_calls: number;
+  soft_wrap_seconds: number;
+  hard_stop_seconds: number;
+}
+
+export interface CampaignSpec {
+  campaign_type: "promotional" | "service";
+  sector: string;
+  institution_name: string;
+  contact_fields: ContactField[];
+  audience: Audience;
+  goal: { description: string; success_definition: string };
+  persona: Persona;
+  disclosure: { opening: Partial<Record<LanguageCode, string>> };
+  script: { questions: string[]; guardrails: string[] };
+  knowledge: { knowledge_set_id: UUID | null; max_pack_tokens: number };
+  tools: string[];
+  outcome: OutcomeSpec;
+  playbook: PlaybookRule[];
+  whatsapp_templates: SpecWhatsAppTemplate[];
+  calling: CallingRules;
+  caller_id_ids: UUID[];
+}
+
+// --- Campaigns -----------------------------------------------------------------------------
+
+export type CampaignStatus = "draft" | "published" | "running" | "paused" | "completed" | "archived";
+
+export interface CampaignSummary {
+  id: UUID;
+  name: string;
+  campaign_type: string;
+  template_key: string;
+  template_version: string;
+  status: CampaignStatus;
+  draft_revision: number;
+  current_version: number | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface CampaignDetail extends CampaignSummary {
+  draft_spec: CampaignSpec;
+}
+
+export interface CampaignVersion {
+  id: UUID;
+  campaign_id: UUID;
+  version: number;
+  spec: CampaignSpec;
+  spec_sha256: string;
+  template_key: string;
+  template_version: string;
+  published_by: string;
+  published_at: Timestamp;
+}
+
+export interface Eligibility {
+  campaign_id: UUID;
+  spec_source: string;
+  evaluated_at: Timestamp;
+  open_contacts: number;
+  callable_now: number;
+  permanently_blocked: number;
+  waiting: number;
+  blocks: Record<string, number>;
+}
+
+export interface CampaignRun {
+  id: UUID;
+  campaign_id: UUID;
+  campaign_version_id: UUID;
+  status: "running" | "paused" | "completed" | "stopped";
+  started_by: string;
+  started_at: Timestamp;
+  paused_at: Timestamp | null;
+  pause_reason: string | null;
+  completed_at: Timestamp | null;
+}
+
+export interface Funnel {
+  campaign_id: UUID;
+  contacts: { total: number } & Record<string, number>;
+  calls: {
+    attempts: number;
+    contacts_reached: number;
+    reach_rate: number | null;
+    connected_minutes: number;
+    system_outcomes: Record<string, number>;
+  };
+  outcomes: Record<string, number>;
+  visits: { booked: number; visitors: number };
+  whatsapp: { messages: number; by_status: Record<string, number> };
+  spend_inr: { calls: Money; whatsapp: Money; total: Money; per_visit_booked: Money | null };
+}
+
+// --- Contact imports -----------------------------------------------------------------------
+
+export interface ImportField {
+  key: string;
+  label: string;
+  type: string;
+  required: boolean;
+}
+
+export interface ImportIssue {
+  row: number;
+  field: string | null;
+  code: string;
+  message: string;
+  severity: "error" | "duplicate" | "warning";
+}
+
+export interface ImportReport {
+  rows: number;
+  rejected: number;
+  duplicates_in_file: number;
+  enquiries_older_than_7_days: number;
+  issues: ImportIssue[];
+  issues_truncated: boolean;
+  [count: string]: number | boolean | ImportIssue[];
+}
+
+export interface ContactImport {
+  id: UUID;
+  campaign_id: UUID;
+  filename: string;
+  status: "uploaded" | "committed";
+  row_count: number;
+  headers: string[];
+  suggested_mapping: Record<string, string | null>;
+  mapping: Record<string, string | null> | null;
+  report: ImportReport | null;
+  created_at: Timestamp;
+  committed_at: Timestamp | null;
+  fields: ImportField[] | null;
+}
+
+// --- Workspace -----------------------------------------------------------------------------
+
+export interface Workspace {
+  id: UUID;
+  name: string;
+  plan: string;
+  regulated_entity: boolean;
+  a2p_declaration_ref: string | null;
+}
+
+export interface CallerId {
+  id: UUID;
+  number_e164: string;
+  series: "140" | "1600";
+  trunk_ref: string | null;
+  declaration_ref: string | null;
+  declared_at: Timestamp | null;
+  status: "active" | "suspended";
+  created_at: Timestamp;
+}
+
+export interface CallerIdIn {
+  number: string;
+  series: "140" | "1600";
+  trunk_ref?: string | null;
+  declaration_ref?: string | null;
+  declared_at?: Timestamp | null;
+}
+
+export type TemplateStatus = "pending" | "approved" | "rejected" | "paused";
+
+export interface WhatsAppTemplateRecord {
+  id: UUID;
+  name: string;
+  language: string;
+  category: "utility" | "marketing";
+  status: TemplateStatus;
+  provider_template_id: string | null;
+  updated_at: Timestamp;
+}
+
+export interface WhatsAppAccount {
+  id: UUID;
+  phone_number_id: string;
+  waba_id: string;
+  display_number: string;
+  status: "active" | "disabled";
+  updated_at: Timestamp;
+}
+
+export interface WhatsAppAccountIn {
+  phone_number_id: string;
+  waba_id: string;
+  display_number: string;
+  access_token: string;
+}
+
+export interface OptOutIn {
+  phone: string;
+  source: "call" | "whatsapp" | "sms" | "email" | "api";
+  reason?: string | null;
+}
+
+export interface OptOutOut {
+  id: UUID;
+  source: string;
+  created_at: Timestamp;
+  created: boolean;
+}
+
+// --- Calls, outcomes, review, tasks --------------------------------------------------------
+
+export interface Outcome {
+  id: UUID;
+  call_attempt_id: UUID;
+  label: string;
+  sub_label: string;
+  confidence: number;
+  language: string | null;
+  fields: Record<string, unknown>;
+  summary: string;
+  next_action: string;
+  validation_status: "valid" | "needs_review" | "reviewed";
+  model_id: string;
+  prompt_version: string;
+  analysis: Record<string, unknown>;
+  review_label: string | null;
+  review: Record<string, unknown> | null;
+  reviewed_by: string | null;
+  reviewed_at: Timestamp | null;
+  actioned_at: Timestamp | null;
+  created_at: Timestamp;
+}
+
+export interface Call {
+  id: UUID;
+  campaign_id: UUID;
+  campaign_version_id: UUID;
+  contact_id: UUID;
+  attempt_no: number;
+  band: string | null;
+  system_outcome: string | null;
+  sip_status: number | null;
+  amd_result: string | null;
+  started_at: Timestamp | null;
+  answered_at: Timestamp | null;
+  ended_at: Timestamp | null;
+  duration_seconds: number | null;
+  has_transcript: boolean;
+  outcome: Outcome | null;
+}
+
+export interface TranscriptTurn {
+  speaker: "agent" | "caller";
+  text: string;
+  language: string | null;
+  started_at: Timestamp | null;
+  ended_at: Timestamp | null;
+  interrupted: boolean;
+}
+
+export interface TranscriptToolCall {
+  name: string;
+  arguments: Record<string, unknown>;
+  ok: boolean;
+  result: Record<string, unknown> | null;
+  error: string | null;
+  at: Timestamp | null;
+}
+
+export interface Transcript {
+  schema_version: number;
+  call_attempt_id: UUID;
+  started_at: Timestamp;
+  ended_at: Timestamp;
+  opening_language: string;
+  end_reason: string | null;
+  turns: TranscriptTurn[];
+  tool_calls: TranscriptToolCall[];
+}
+
+export interface ReviewItem {
+  outcome: Outcome;
+  campaign_id: UUID;
+  contact_id: UUID;
+  attempt_no: number;
+}
+
+export interface ReviewIn {
+  outcome: string;
+  sub_label: string;
+  next_action: string;
+  fields?: Record<string, unknown> | null;
+  summary?: string | null;
+  language?: string | null;
+  note?: string | null;
+}
+
+export type TaskStatus = "open" | "acknowledged" | "done" | "cancelled";
+
+export interface Task {
+  id: UUID;
+  contact_id: UUID;
+  campaign_id: UUID | null;
+  outcome_id: UUID | null;
+  kind: "follow_up" | "review" | "question" | "reply";
+  reason: string;
+  status: TaskStatus;
+  due_at: Timestamp;
+  acknowledged_at: Timestamp | null;
+  acknowledged_by: string | null;
+  completed_at: Timestamp | null;
+  completed_by: string | null;
+  created_at: Timestamp;
+}
+
+// --- Knowledge -----------------------------------------------------------------------------
+
+export const FACT_CATEGORIES = [
+  "fees",
+  "payment",
+  "admissions",
+  "deadlines",
+  "programmes",
+  "transport",
+  "scholarships",
+  "facilities",
+  "timings",
+  "contacts",
+  "other",
+] as const;
+
+export type FactCategory = (typeof FACT_CATEGORIES)[number];
+
+export interface Fact {
+  category: FactCategory;
+  topic: string;
+  statement: string;
+  source_chunk_id?: UUID | null;
+  source?: string | null;
+}
+
+export interface FactSheet {
+  facts: Fact[];
+  generated?: {
+    prompt?: string;
+    model?: string;
+    dropped?: unknown[];
+    input_tokens?: number;
+    output_tokens?: number;
+    cost_inr?: Money;
+  } | null;
+  edited_by?: string;
+}
+
+export interface KnowledgeDocument {
+  id: UUID;
+  filename: string;
+  content_type: string | null;
+  size_bytes: number | null;
+  chunk_count: number;
+  created_at: Timestamp;
+}
+
+export interface KnowledgeSet {
+  id: UUID;
+  name: string;
+  version: number;
+  status: "draft" | "approved" | "retired";
+  embedding_model: string | null;
+  approved_by: string | null;
+  approved_at: Timestamp | null;
+  created_at: Timestamp;
+}
+
+export interface KnowledgeSetDetail extends KnowledgeSet {
+  fact_sheet: FactSheet | null;
+  documents: KnowledgeDocument[];
+}
+
+export interface Passage {
+  chunk_id: UUID;
+  document: string;
+  section: string | null;
+  content: string;
+  score: number;
+}
+
+// --- Visits --------------------------------------------------------------------------------
+
+export interface VisitSlot {
+  id: UUID;
+  campaign_id: UUID | null;
+  label: string;
+  starts_at: Timestamp;
+  ends_at: Timestamp;
+  capacity: number;
+  booked: number;
+  status: "open" | "closed";
+}
+
+export interface VisitSlotIn {
+  campaign_id?: UUID | null;
+  label: string;
+  starts_at: string;
+  ends_at: string;
+  capacity: number;
+}
+
+export interface VisitBooking {
+  id: UUID;
+  slot_id: UUID;
+  contact_id: UUID;
+  campaign_id: UUID | null;
+  call_attempt_id: UUID | null;
+  visitors: number;
+  status: "booked" | "cancelled";
+  created_at: Timestamp;
+}
+
+// --- Credits -------------------------------------------------------------------------------
+
+export interface CreditEntry {
+  delta_inr: Money;
+  reason: string;
+  ref: string | null;
+  created_at: Timestamp;
+}
+
+export interface Credits {
+  balance_inr: Money;
+  voice_rate_inr_per_minute: Money;
+  recent: CreditEntry[];
+}

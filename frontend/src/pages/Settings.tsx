@@ -1,0 +1,781 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Plus, RefreshCw, ShieldOff } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router";
+import { api } from "../api/endpoints";
+import { keys, useCallerIds, useCredits, useWhatsappAccount, useWhatsappTemplates, useWorkspace } from "../api/queries";
+import type { OptOutIn, TemplateStatus, WhatsAppTemplateRecord } from "../api/types";
+import { ErrorBox, useToast } from "../components/feedback";
+import {
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  ConfirmDialog,
+  Dialog,
+  EmptyState,
+  Field,
+  Input,
+  Notice,
+  PageHeader,
+  Select,
+  Spinner,
+  Stat,
+  StatusBadge,
+  Tabs,
+} from "../components/ui";
+import { formatDate, formatDateTime, formatInr, humanize } from "../lib/format";
+import { LANGUAGE_CODES, languageName } from "../lib/labels";
+
+type Tab = "compliance" | "whatsapp" | "opt-outs" | "credits";
+const TABS: { key: Tab; label: string }[] = [
+  { key: "compliance", label: "Compliance" },
+  { key: "whatsapp", label: "WhatsApp" },
+  { key: "opt-outs", label: "Opt-outs" },
+  { key: "credits", label: "Credits" },
+];
+
+// --- Compliance: A2P declaration and caller IDs -----------------------------------------------
+
+function A2pDeclaration() {
+  const workspace = useWorkspace();
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [value, setValue] = useState<string | null>(null);
+  const current = workspace.data?.a2p_declaration_ref ?? "";
+  const shown = value ?? current;
+  const save = useMutation({
+    mutationFn: () => api.updateWorkspace({ a2p_declaration_ref: shown.trim() || null }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(keys.workspace, updated);
+      setValue(null);
+      toast("A2P declaration saved.");
+    },
+  });
+  if (workspace.isLoading) return <Spinner />;
+  if (workspace.error) return <ErrorBox error={workspace.error} />;
+  const w = workspace.data!;
+  return (
+    <Card>
+      <CardHeader title="Workspace" />
+      <CardBody className="space-y-4">
+        <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-3">
+          <div>
+            <dt className="text-xs text-slate-500">Name</dt>
+            <dd className="font-medium">{w.name}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-slate-500">Plan</dt>
+            <dd className="capitalize">{w.plan}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-slate-500">Regulated entity</dt>
+            <dd>{w.regulated_entity ? "Yes: service campaigns allowed" : "No: promotional campaigns only"}</dd>
+          </div>
+        </dl>
+        <form
+          className="flex flex-wrap items-end gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save.mutate();
+          }}
+        >
+          <Field
+            label="A2P declaration reference"
+            htmlFor="a2p"
+            className="min-w-72 flex-1"
+            hint="The operator's reference for your registration as a sender of commercial calls. Publishing needs it."
+          >
+            <Input
+              id="a2p"
+              value={shown}
+              maxLength={200}
+              onChange={(e) => setValue(e.target.value)}
+              placeholder="A2P-2026-…"
+            />
+          </Field>
+          <Button type="submit" variant="primary" loading={save.isPending} disabled={shown === current}>
+            Save
+          </Button>
+        </form>
+        {save.error ? <ErrorBox error={save.error} /> : null}
+      </CardBody>
+    </Card>
+  );
+}
+
+function RegisterCallerId({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [number, setNumber] = useState("");
+  const [series, setSeries] = useState<"140" | "1600">("140");
+  const [trunk, setTrunk] = useState("");
+  const [declaration, setDeclaration] = useState("");
+  const [declaredOn, setDeclaredOn] = useState("");
+  const register = useMutation({
+    mutationFn: () =>
+      api.registerCallerId({
+        number: number.trim(),
+        series,
+        trunk_ref: trunk.trim() || null,
+        declaration_ref: declaration.trim() || null,
+        declared_at: declaredOn ? `${declaredOn}T00:00:00+05:30` : null,
+      }),
+    onSuccess: (caller) => {
+      queryClient.invalidateQueries({ queryKey: keys.callerIds });
+      toast(`${caller.number_e164} registered.`);
+      onClose();
+    },
+  });
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    register.mutate();
+  }
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Register a caller ID"
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="caller-id" variant="primary" loading={register.isPending}>
+            Register
+          </Button>
+        </>
+      }
+    >
+      <form id="caller-id" onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
+        <Field label="Number" htmlFor="caller-number" hint="As the operator allotted it.">
+          <Input
+            id="caller-number"
+            value={number}
+            maxLength={30}
+            onChange={(e) => setNumber(e.target.value)}
+            placeholder="140XXXXXXX"
+            required
+          />
+        </Field>
+        <Field label="Series" htmlFor="caller-series">
+          <Select id="caller-series" value={series} onChange={(e) => setSeries(e.target.value as "140" | "1600")}>
+            <option value="140">140 · promotional</option>
+            <option value="1600">1600 · service</option>
+          </Select>
+        </Field>
+        <Field label="Declaration reference" htmlFor="caller-declaration" hint="Needed before calls can use it.">
+          <Input
+            id="caller-declaration"
+            value={declaration}
+            maxLength={200}
+            onChange={(e) => setDeclaration(e.target.value)}
+          />
+        </Field>
+        <Field label="Declared on" htmlFor="caller-declared">
+          <Input id="caller-declared" type="date" value={declaredOn} onChange={(e) => setDeclaredOn(e.target.value)} />
+        </Field>
+        <Field
+          label="SIP trunk"
+          htmlFor="caller-trunk"
+          hint="Optional: which trunk carries it."
+          className="sm:col-span-2"
+        >
+          <Input id="caller-trunk" value={trunk} maxLength={100} onChange={(e) => setTrunk(e.target.value)} />
+        </Field>
+        {register.error ? <ErrorBox error={register.error} className="sm:col-span-2" /> : null}
+      </form>
+    </Dialog>
+  );
+}
+
+function CallerIds() {
+  const callerIds = useCallerIds();
+  const [open, setOpen] = useState(false);
+  return (
+    <Card>
+      <CardHeader
+        title="Caller IDs"
+        description="Numbers the agent calls from. Each must be declared with the operator; 140-series for promotional calls, 1600-series for service calls."
+        actions={
+          <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setOpen(true)}>
+            Register
+          </Button>
+        }
+      />
+      {callerIds.isLoading ? (
+        <Spinner />
+      ) : callerIds.error ? (
+        <CardBody>
+          <ErrorBox error={callerIds.error} />
+        </CardBody>
+      ) : callerIds.data?.length ? (
+        <div className="overflow-x-auto">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Number</th>
+                <th>Series</th>
+                <th>Declaration</th>
+                <th>Trunk</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {callerIds.data.map((c) => (
+                <tr key={c.id}>
+                  <td className="font-mono">{c.number_e164}</td>
+                  <td>
+                    <Badge>{c.series}</Badge>
+                  </td>
+                  <td>
+                    {c.declaration_ref ? (
+                      <>
+                        <span className="font-mono text-xs">{c.declaration_ref}</span>
+                        <div className="text-xs text-slate-500">{formatDate(c.declared_at)}</div>
+                      </>
+                    ) : (
+                      <Badge tone="amber">Not declared</Badge>
+                    )}
+                  </td>
+                  <td className="text-slate-600">{c.trunk_ref ?? "—"}</td>
+                  <td>
+                    <StatusBadge status={c.status} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <EmptyState title="No caller IDs">Register the numbers your SIP trunk provider allotted.</EmptyState>
+      )}
+      <RegisterCallerId key={String(open)} open={open} onClose={() => setOpen(false)} />
+    </Card>
+  );
+}
+
+// --- WhatsApp -------------------------------------------------------------------------------
+
+function WhatsAppAccount() {
+  const account = useWhatsappAccount();
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState({ phone_number_id: "", waba_id: "", display_number: "", access_token: "" });
+  const connect = useMutation({
+    mutationFn: () => api.connectWhatsappAccount({ ...form, display_number: form.display_number.trim() }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(keys.whatsappAccount, updated);
+      setEditing(false);
+      setForm({ phone_number_id: "", waba_id: "", display_number: "", access_token: "" });
+      toast("WhatsApp number connected.");
+    },
+  });
+  const set = (key: keyof typeof form) => (e: { target: { value: string } }) =>
+    setForm({ ...form, [key]: e.target.value });
+
+  if (account.isLoading) return <Spinner />;
+  if (account.error) return <ErrorBox error={account.error} />;
+  const a = account.data;
+  return (
+    <Card>
+      <CardHeader
+        title="WhatsApp Business number"
+        description="Follow-ups go out from this number through the WhatsApp Cloud API."
+        actions={
+          a &&
+          !editing && (
+            <Button size="sm" onClick={() => setEditing(true)}>
+              Replace
+            </Button>
+          )
+        }
+      />
+      <CardBody>
+        {a && !editing ? (
+          <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
+            <div>
+              <dt className="text-xs text-slate-500">Number</dt>
+              <dd className="font-medium">{a.display_number}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-slate-500">Phone number ID</dt>
+              <dd className="font-mono text-xs">{a.phone_number_id}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-slate-500">Business account ID</dt>
+              <dd className="font-mono text-xs">{a.waba_id}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-slate-500">Status</dt>
+              <dd>
+                <StatusBadge status={a.status} />
+              </dd>
+            </div>
+          </dl>
+        ) : (
+          <form
+            className="grid gap-4 sm:grid-cols-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              connect.mutate();
+            }}
+          >
+            <Field label="Display number" htmlFor="wa-display">
+              <Input
+                id="wa-display"
+                value={form.display_number}
+                minLength={8}
+                maxLength={20}
+                onChange={set("display_number")}
+                placeholder="+91 98xxx xxxxx"
+                required
+              />
+            </Field>
+            <Field label="Phone number ID" htmlFor="wa-phone-id" hint="From the WhatsApp Manager.">
+              <Input
+                id="wa-phone-id"
+                value={form.phone_number_id}
+                inputMode="numeric"
+                pattern="\d{5,40}"
+                onChange={set("phone_number_id")}
+                required
+              />
+            </Field>
+            <Field label="WhatsApp Business account ID" htmlFor="wa-waba">
+              <Input
+                id="wa-waba"
+                value={form.waba_id}
+                inputMode="numeric"
+                pattern="\d{5,40}"
+                onChange={set("waba_id")}
+                required
+              />
+            </Field>
+            <Field
+              label="Access token"
+              htmlFor="wa-token"
+              hint="A system-user token. It is stored encrypted and never shown again."
+            >
+              <Input
+                id="wa-token"
+                type="password"
+                autoComplete="off"
+                value={form.access_token}
+                minLength={20}
+                maxLength={1000}
+                onChange={set("access_token")}
+                required
+              />
+            </Field>
+            {connect.error ? <ErrorBox error={connect.error} className="sm:col-span-2" /> : null}
+            <div className="flex justify-end gap-2 sm:col-span-2">
+              {a && (
+                <Button onClick={() => setEditing(false)} disabled={connect.isPending}>
+                  Cancel
+                </Button>
+              )}
+              <Button type="submit" variant="primary" loading={connect.isPending}>
+                Connect
+              </Button>
+            </div>
+          </form>
+        )}
+      </CardBody>
+    </Card>
+  );
+}
+
+const TEMPLATE_STATUSES: TemplateStatus[] = ["pending", "approved", "rejected", "paused"];
+
+function TemplateStatusSelect({ template }: { template: WhatsAppTemplateRecord }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const update = useMutation({
+    mutationFn: (status: TemplateStatus) =>
+      api.putWhatsappTemplate(template.name, template.language, {
+        category: template.category,
+        status,
+        provider_template_id: template.provider_template_id,
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: keys.whatsappTemplates });
+      toast("Template status saved.");
+    },
+    onError: (error) => toast(error.message, "error"),
+  });
+  return (
+    <Select
+      aria-label={`Status of ${template.name}`}
+      className="w-32 py-1"
+      value={template.status}
+      disabled={update.isPending}
+      onChange={(e) => update.mutate(e.target.value as TemplateStatus)}
+    >
+      {TEMPLATE_STATUSES.map((s) => (
+        <option key={s} value={s}>
+          {humanize(s)}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+function AddTemplate({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [name, setName] = useState("");
+  const [language, setLanguage] = useState("en-IN");
+  const [category, setCategory] = useState<"utility" | "marketing">("utility");
+  const [status, setStatus] = useState<TemplateStatus>("pending");
+  const [providerId, setProviderId] = useState("");
+  const save = useMutation({
+    mutationFn: () =>
+      api.putWhatsappTemplate(name.trim(), language, {
+        category,
+        status,
+        provider_template_id: providerId.trim() || null,
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: keys.whatsappTemplates });
+      toast("Template recorded.");
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Record a WhatsApp template"
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="wa-template" variant="primary" loading={save.isPending}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form
+        id="wa-template"
+        className="grid gap-4 sm:grid-cols-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <Field
+          label="Template name"
+          htmlFor="tpl-name"
+          hint="Exactly as in the campaign playbook, e.g. visit_confirmation."
+        >
+          <Input
+            id="tpl-name"
+            value={name}
+            pattern="[a-z][a-z0-9_]{0,39}"
+            onChange={(e) => setName(e.target.value)}
+            required
+          />
+        </Field>
+        <Field label="Language" htmlFor="tpl-language">
+          <Select id="tpl-language" value={language} onChange={(e) => setLanguage(e.target.value)}>
+            {LANGUAGE_CODES.map((code) => (
+              <option key={code} value={code}>
+                {languageName(code)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Category" htmlFor="tpl-category" hint="Utility ₹0.115 a message, marketing ₹0.8631.">
+          <Select
+            id="tpl-category"
+            value={category}
+            onChange={(e) => setCategory(e.target.value as "utility" | "marketing")}
+          >
+            <option value="utility">Utility</option>
+            <option value="marketing">Marketing</option>
+          </Select>
+        </Field>
+        <Field label="Status at WhatsApp" htmlFor="tpl-status">
+          <Select id="tpl-status" value={status} onChange={(e) => setStatus(e.target.value as TemplateStatus)}>
+            {TEMPLATE_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {humanize(s)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Provider template ID" htmlFor="tpl-provider" className="sm:col-span-2">
+          <Input id="tpl-provider" value={providerId} maxLength={100} onChange={(e) => setProviderId(e.target.value)} />
+        </Field>
+        {save.error ? <ErrorBox error={save.error} className="sm:col-span-2" /> : null}
+      </form>
+    </Dialog>
+  );
+}
+
+function WhatsAppTemplates() {
+  const templates = useWhatsappTemplates();
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [adding, setAdding] = useState(false);
+  const sync = useMutation({
+    mutationFn: api.syncWhatsappTemplates,
+    onSuccess: (counts) => {
+      queryClient.invalidateQueries({ queryKey: keys.whatsappTemplates });
+      toast(`Synced: ${counts.added} added, ${counts.updated} updated, ${counts.skipped} skipped.`);
+    },
+  });
+  return (
+    <Card>
+      <CardHeader
+        title="Message templates"
+        description="WhatsApp must approve each template before the playbook can send it."
+        actions={
+          <>
+            <Button
+              size="sm"
+              icon={<RefreshCw className="size-3.5" />}
+              loading={sync.isPending}
+              onClick={() => sync.mutate()}
+            >
+              Sync from WhatsApp
+            </Button>
+            <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setAdding(true)}>
+              Record by hand
+            </Button>
+          </>
+        }
+      />
+      {sync.error ? (
+        <CardBody>
+          <ErrorBox error={sync.error} title="Sync failed" />
+        </CardBody>
+      ) : null}
+      {templates.isLoading ? (
+        <Spinner />
+      ) : templates.error ? (
+        <CardBody>
+          <ErrorBox error={templates.error} />
+        </CardBody>
+      ) : templates.data?.length ? (
+        <div className="overflow-x-auto">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Language</th>
+                <th>Category</th>
+                <th>Status</th>
+                <th>Updated</th>
+              </tr>
+            </thead>
+            <tbody>
+              {templates.data.map((t) => (
+                <tr key={t.id}>
+                  <td className="font-mono text-xs">{t.name}</td>
+                  <td>{languageName(t.language)}</td>
+                  <td>{humanize(t.category)}</td>
+                  <td>
+                    <TemplateStatusSelect template={t} />
+                  </td>
+                  <td className="text-slate-500">{formatDateTime(t.updated_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <EmptyState title="No templates recorded">
+          Sync them from WhatsApp, or record each template the campaign playbook names and set its status by hand.
+        </EmptyState>
+      )}
+      <AddTemplate key={String(adding)} open={adding} onClose={() => setAdding(false)} />
+    </Card>
+  );
+}
+
+// --- Opt-outs -------------------------------------------------------------------------------
+
+function OptOuts() {
+  const toast = useToast();
+  const [form, setForm] = useState<OptOutIn>({ phone: "", source: "call", reason: "" });
+  const [confirming, setConfirming] = useState(false);
+  const record = useMutation({
+    mutationFn: () =>
+      api.optOut({ phone: form.phone.trim(), source: form.source, reason: form.reason?.trim() || null }),
+    onSuccess: (result) => {
+      toast(result.created ? "Number blocked on every channel." : "This number was already opted out.");
+      setConfirming(false);
+      setForm({ phone: "", source: "call", reason: "" });
+    },
+    onError: () => setConfirming(false),
+  });
+  return (
+    <Card>
+      <CardHeader
+        title="Record an opt-out"
+        description="The agent and WhatsApp STOP record opt-outs on their own. Record here a request that reached you another way, such as by email or at the front desk."
+      />
+      <CardBody>
+        <form
+          className="grid gap-4 sm:grid-cols-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            record.reset();
+            setConfirming(true);
+          }}
+        >
+          <Field label="Phone number" htmlFor="opt-phone">
+            <Input
+              id="opt-phone"
+              value={form.phone}
+              maxLength={30}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+              placeholder="+91 98xxx xxxxx"
+              required
+            />
+          </Field>
+          <Field label="How they asked" htmlFor="opt-source">
+            <Select
+              id="opt-source"
+              value={form.source}
+              onChange={(e) => setForm({ ...form, source: e.target.value as OptOutIn["source"] })}
+            >
+              <option value="call">Phone call</option>
+              <option value="whatsapp">WhatsApp</option>
+              <option value="sms">SMS</option>
+              <option value="email">Email</option>
+              <option value="api">Other</option>
+            </Select>
+          </Field>
+          <Field label="Reason (optional)" htmlFor="opt-reason">
+            <Input
+              id="opt-reason"
+              value={form.reason ?? ""}
+              maxLength={200}
+              onChange={(e) => setForm({ ...form, reason: e.target.value })}
+            />
+          </Field>
+          {record.error ? <ErrorBox error={record.error} className="sm:col-span-3" /> : null}
+          <div className="sm:col-span-3">
+            <Button type="submit" variant="danger" icon={<ShieldOff className="size-4" />}>
+              Block this number
+            </Button>
+          </div>
+        </form>
+      </CardBody>
+      <ConfirmDialog
+        open={confirming}
+        title="Block this number everywhere?"
+        confirmLabel="Block number"
+        danger
+        loading={record.isPending}
+        onConfirm={() => record.mutate()}
+        onCancel={() => setConfirming(false)}
+      >
+        <p>
+          <span className="font-mono">{form.phone}</span> will never be called or messaged again by any campaign in this
+          workspace. An opt-out is permanent: it cannot be removed.
+        </p>
+      </ConfirmDialog>
+    </Card>
+  );
+}
+
+// --- Credits --------------------------------------------------------------------------------
+
+function Credits() {
+  const credits = useCredits();
+  if (credits.isLoading) return <Spinner />;
+  if (credits.error) return <ErrorBox error={credits.error} />;
+  const c = credits.data!;
+  const balance = Number(c.balance_inr);
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
+        <Stat label="Balance" value={formatInr(c.balance_inr)} tone={balance <= 0 ? "bad" : "default"} />
+        <Stat
+          label="Voice rate"
+          value={formatInr(c.voice_rate_inr_per_minute)}
+          hint={
+            balance > 0 && Number(c.voice_rate_inr_per_minute) > 0
+              ? `About ${Math.floor(balance / Number(c.voice_rate_inr_per_minute)).toLocaleString("en-IN")} minutes left`
+              : "per connected minute"
+          }
+        />
+      </div>
+      <Notice tone="blue">
+        Calling pauses itself when the balance runs low. To add credit after a payment, an admin runs the top-up
+        command.
+      </Notice>
+      <Card>
+        <CardHeader title="Recent entries" />
+        {c.recent.length ? (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>What</th>
+                <th>Reference</th>
+                <th className="text-right">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {c.recent.map((e, i) => {
+                const delta = Number(e.delta_inr);
+                return (
+                  <tr key={i}>
+                    <td className="text-slate-600">{formatDateTime(e.created_at)}</td>
+                    <td>{humanize(e.reason)}</td>
+                    <td className="font-mono text-xs text-slate-500">{e.ref ?? "—"}</td>
+                    <td
+                      className={`text-right font-medium tabular-nums ${delta > 0 ? "text-emerald-700" : "text-slate-900"}`}
+                    >
+                      {delta > 0 ? "+" : ""}
+                      {formatInr(e.delta_inr)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        ) : (
+          <EmptyState title="No entries yet" />
+        )}
+      </Card>
+    </div>
+  );
+}
+
+export function Settings() {
+  const [params, setParams] = useSearchParams();
+  const tab = (TABS.some((t) => t.key === params.get("tab")) ? params.get("tab") : "compliance") as Tab;
+  return (
+    <>
+      <PageHeader title="Settings" description="Most settings need the admin or owner role." />
+      <Tabs
+        tabs={TABS}
+        value={tab}
+        onChange={(key) => {
+          params.set("tab", key);
+          setParams(params, { replace: true });
+        }}
+      />
+      {tab === "compliance" && (
+        <div className="space-y-6">
+          <A2pDeclaration />
+          <CallerIds />
+        </div>
+      )}
+      {tab === "whatsapp" && (
+        <div className="space-y-6">
+          <WhatsAppAccount />
+          <WhatsAppTemplates />
+        </div>
+      )}
+      {tab === "opt-outs" && <OptOuts />}
+      {tab === "credits" && <Credits />}
+    </>
+  );
+}
