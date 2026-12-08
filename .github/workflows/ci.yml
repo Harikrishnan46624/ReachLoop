@@ -1,0 +1,85 @@
+# Backend checks on every push and pull request: lint, migrations, tests and the offline
+# evaluations. The live evaluations need a Sarvam key and spend money, so they run by hand
+# (see README, "Evaluations").
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: reachloop
+          POSTGRES_PASSWORD: reachloop
+          POSTGRES_DB: reachloop
+          TZ: UTC
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U reachloop -d reachloop"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      # Throwaway values for CI only; tests/conftest.py sets the same kind of keys locally.
+      REACHLOOP_ENV: test
+      REACHLOOP_PHONE_HASH_KEY: aGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGg=
+      REACHLOOP_MASTER_KEY: bW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW0=
+      REACHLOOP_DATABASE_URL: postgresql+asyncpg://reachloop_app:reachloop_app@localhost:5432/reachloop
+      REACHLOOP_ADMIN_DATABASE_URL: postgresql+asyncpg://reachloop:reachloop@localhost:5432/reachloop
+      REACHLOOP_TEST_DATABASE_URL: postgresql+asyncpg://reachloop_app:reachloop_app@localhost:5432/reachloop_test
+      REACHLOOP_TEST_ADMIN_DATABASE_URL: postgresql+asyncpg://reachloop:reachloop@localhost:5432/reachloop_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install
+        run: pip install -e ".[dev,agent]"
+
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Create the database roles
+        env:
+          PGPASSWORD: reachloop
+        run: psql -h localhost -U reachloop -d reachloop -v ON_ERROR_STOP=1 -f ../infra/postgres/init.sql
+
+      - name: Migrations match the models
+        run: |
+          alembic upgrade head
+          alembic check
+
+      - name: The agent worker imports
+        run: python -c "import reachloop.agent.livekit_worker"
+
+      - name: Tests (unit, integration, retrieval evaluation)
+        run: pytest -q
+
+      - name: Offline evaluations (datasets and harnesses)
+        run: |
+          python -m reachloop.evals.call_analysis --oracle
+          python -m reachloop.evals.conversations --oracle
