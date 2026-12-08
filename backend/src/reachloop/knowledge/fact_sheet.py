@@ -162,7 +162,11 @@ class FactSheetExtractor:
         extraction = Extraction(FactSheet(), prompt_ref=self.prompt.ref)
         seen: set[tuple[str, str]] = set()
         for batch in batches(passages):
-            raw_facts = await self._ask(institution_name, batch, attribution, extraction)
+            try:
+                raw_facts = await self._ask(institution_name, batch, attribution, extraction)
+            except ModelError as exc:
+                exc.calls = tuple(extraction.calls)  # earlier batches' calls too, so all are paid for
+                raise
             for raw in raw_facts:
                 fact, reason = check_fact(raw, batch)
                 if fact is None:

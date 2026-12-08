@@ -16,7 +16,7 @@ URL in its metadata. The job
 
 It holds no database credentials and no other call's data. It needs LIVEKIT_URL, LIVEKIT_API_KEY,
 LIVEKIT_API_SECRET and SARVAM_API_KEY (REACHLOOP_SARVAM_API_KEY also works), from the environment
-or backend/.env.
+or a .env file (see reachloop.config.ENV_FILES).
 """
 
 from __future__ import annotations

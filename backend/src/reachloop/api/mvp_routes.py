@@ -59,6 +59,7 @@ from reachloop.db.models import CreditEntry, KnowledgeSet, VisitBooking, VisitSl
 from reachloop.knowledge.fact_sheet import FactSheet
 from reachloop.services import analytics, billing
 from reachloop.services.common import audit, conflict, invalid, not_found
+from reachloop.services.knowledge import FactSheetFailed
 from reachloop.services.whatsapp_accounts import account_credentials, apply_template_sync, connect_account
 
 router = APIRouter(prefix="/v1")
@@ -235,7 +236,15 @@ async def generate_fact_sheet(set_id: UUID, body: FactSheetGenerate, ctx: Manage
         passages = await service.source_passages(session, set_id)
     if not passages:
         raise invalid("no_documents", "Upload documents before generating the fact sheet.")
-    extraction = await service.extract_fact_sheet(ctx.workspace_id, set_id, body.institution_name, passages)
+    try:
+        extraction = await service.extract_fact_sheet(
+            ctx.workspace_id, set_id, body.institution_name, passages
+        )
+    except FactSheetFailed as exc:
+        if exc.calls:
+            async with ctx.session() as session:
+                service.record_model_calls(session, ctx.workspace_id, set_id, exc.calls)
+        raise
     async with ctx.session() as session:
         await service.store_extraction(session, ctx.actor, ctx.workspace_id, set_id, extraction)
     return await _detail(ctx, set_id)
@@ -458,7 +467,7 @@ async def get_credits(ctx: Reader, limit: Annotated[int, Query(ge=1, le=200)] = 
             select(CreditEntry).order_by(CreditEntry.created_at.desc()).limit(limit)
         )
         return CreditsOut(
-            balance_inr=await billing.balance(session, ctx.workspace_id),
+            balance_inr=(await billing.balance(session, ctx.workspace_id)).quantize(billing.PAISA),
             voice_rate_inr_per_minute=await billing.voice_rate(session, ctx.workspace_id),
             recent=[CreditEntryOut.model_validate(e) for e in entries],
         )

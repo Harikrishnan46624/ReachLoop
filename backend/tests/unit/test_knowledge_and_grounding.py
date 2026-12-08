@@ -25,6 +25,7 @@ from reachloop.domain.calls.transcript import Speaker
 from reachloop.domain.campaigns.spec import ToolName
 from reachloop.domain.grounding import COUNSELLOR_WILL_CONFIRM, allowed_figures, figures, ground
 from reachloop.domain.languages import Language
+from reachloop.knowledge import fact_sheet as fact_sheet_module
 from reachloop.knowledge.chunking import MAX_TOKENS, chunk_sections
 from reachloop.knowledge.embeddings import HashingEmbedder
 from reachloop.knowledge.fact_sheet import (
@@ -37,7 +38,7 @@ from reachloop.knowledge.fact_sheet import (
 )
 from reachloop.knowledge.parsing import DocumentError, Section, parse_document
 from reachloop.knowledge.search import tsquery_terms
-from reachloop.llm.types import Attribution
+from reachloop.llm.types import Attribution, ModelUnavailable, ProviderError
 from reachloop.prompts import prompt_registry
 from tests.factories import NOW, admissions_spec, ist, scripted_gateway
 
@@ -184,6 +185,22 @@ async def test_extractor_repairs_a_bad_answer_once_and_keeps_only_grounded_facts
     assert [f.topic for f in extraction.sheet.facts] == ["Grade 6 tuition"]
     assert extraction.dropped[0]["topic"] == "Bus fee"
     assert len(provider.requests) == 2  # the first answer failed the schema and was repaired
+
+
+async def test_a_failed_generation_carries_every_model_call_for_billing(monkeypatch):
+    monkeypatch.setattr(fact_sheet_module, "batches", lambda passages: [[p] for p in passages])
+    first = {
+        "facts": [{"category": "fees", "topic": "Grade 6 tuition", "statement": "Rs 85,000", "source": 1}]
+    }
+    rejected = ProviderError("invalid_api_key_error", "HTTP 403", retryable=False, status=403)
+    gateway, _ = scripted_gateway(first, rejected)
+    extractor = FactSheetExtractor(gateway, prompt_registry().get("fact_sheet", "1.0.0"))
+    with pytest.raises(ModelUnavailable) as caught:
+        await extractor.extract(
+            "Greenfield Academy", PASSAGES, Attribution(uuid.uuid4(), "knowledge_set", None)
+        )
+    assert caught.value.calls[0].usage.input_tokens == 1000  # the first batch's call, which succeeded
+    assert len(caught.value.calls) >= 2
 
 
 def test_knowledge_pack_groups_by_category_within_its_budget():

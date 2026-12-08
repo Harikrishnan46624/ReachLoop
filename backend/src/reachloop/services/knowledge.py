@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import re
 import uuid
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
@@ -31,7 +33,7 @@ from reachloop.knowledge.fact_sheet import (
 )
 from reachloop.knowledge.parsing import DocumentError, parse_document
 from reachloop.knowledge.search import Passage, Reranker, hybrid_search
-from reachloop.llm.types import Attribution
+from reachloop.llm.types import Attribution, BudgetExceeded, ModelCall, ModelError
 from reachloop.services.common import (
     Actor,
     KeyRing,
@@ -43,6 +45,8 @@ from reachloop.services.common import (
     object_context,
 )
 from reachloop.storage.objects import ObjectStore
+
+logger = logging.getLogger(__name__)
 
 MAX_CHUNKS_PER_DOCUMENT = 2_000
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
@@ -57,6 +61,13 @@ class PreparedDocument:
     chunks: list[Chunk]
     vectors: list[list[float]]
     embedding_model: str
+
+
+@dataclass
+class FactSheetFailed(ServiceError):
+    """Generation failed; `calls` are the model calls already made, so their cost is still recorded."""
+
+    calls: tuple[ModelCall, ...] = field(default=())
 
 
 class KnowledgeService:
@@ -284,25 +295,31 @@ class KnowledgeService:
             raise ServiceError(
                 "fact_sheet_unavailable", "Fact sheet generation is not configured.", status=503
             )
-        return await self._extractor.extract(
-            institution_name, passages, Attribution(workspace_id, "knowledge_set", set_id)
-        )
+        try:
+            return await self._extractor.extract(
+                institution_name, passages, Attribution(workspace_id, "knowledge_set", set_id)
+            )
+        except BudgetExceeded as exc:
+            raise FactSheetFailed(
+                "documents_too_long",
+                "A document section is too long to draft facts from. Split the document and upload it again.",
+                status=422,
+                calls=exc.calls,
+            ) from exc
+        except ModelError as exc:
+            logger.warning("fact sheet generation failed for knowledge set %s: %s", set_id, exc)
+            raise FactSheetFailed(
+                "model_unavailable",
+                "The language model could not draft the fact sheet. Try again in a few minutes.",
+                status=503,
+                calls=exc.calls,
+            ) from exc
 
-    async def store_extraction(
-        self,
-        session: AsyncSession,
-        actor: Actor,
-        workspace_id: uuid.UUID,
-        set_id: uuid.UUID,
-        extraction: Extraction,
-    ) -> KnowledgeSet:
-        knowledge = await self.get_set(session, set_id, for_update=True)
-        self._require_draft(knowledge)
-        knowledge.fact_sheet = {
-            **extraction.sheet.model_dump(mode="json"),
-            "generated": extraction.record(),
-        }
-        for call in extraction.calls:
+    def record_model_calls(
+        self, session: AsyncSession, workspace_id: uuid.UUID, set_id: uuid.UUID, calls: Sequence[ModelCall]
+    ) -> None:
+        """Usage and cost of the fact-sheet model calls, including those of a failed generation."""
+        for call in calls:
             if call.usage.input_tokens or call.usage.output_tokens:
                 session.add(
                     UsageRecord(
@@ -318,6 +335,22 @@ class KnowledgeService:
                         cost_inr=call.cost_inr,
                     )
                 )
+
+    async def store_extraction(
+        self,
+        session: AsyncSession,
+        actor: Actor,
+        workspace_id: uuid.UUID,
+        set_id: uuid.UUID,
+        extraction: Extraction,
+    ) -> KnowledgeSet:
+        knowledge = await self.get_set(session, set_id, for_update=True)
+        self._require_draft(knowledge)
+        knowledge.fact_sheet = {
+            **extraction.sheet.model_dump(mode="json"),
+            "generated": extraction.record(),
+        }
+        self.record_model_calls(session, workspace_id, set_id, extraction.calls)
         audit(
             session,
             workspace_id,

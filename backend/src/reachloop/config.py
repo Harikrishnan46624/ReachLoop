@@ -1,4 +1,4 @@
-"""Runtime settings, read from REACHLOOP_* environment variables or backend/.env."""
+"""Runtime settings, read from REACHLOOP_* environment variables or a .env file (see ENV_FILES)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,11 @@ from typing import Literal
 from dotenv import dotenv_values
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Settings files, later ones overriding earlier ones: the repository root, backend/, then the
+# folder the process starts in. Files that do not exist are skipped.
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+ENV_FILES: tuple[Path, ...] = (_BACKEND_DIR.parent / ".env", _BACKEND_DIR / ".env", Path(".env"))
 
 # Variables the LiveKit and Sarvam SDKs read from the process environment themselves.
 VENDOR_ENV = (
@@ -41,7 +46,7 @@ class Settings(BaseSettings):
     # An empty value (NAME=) means "not set": an empty webhook secret must never count as a secret.
     model_config = SettingsConfigDict(
         env_prefix="REACHLOOP_",
-        env_file=".env",
+        env_file=ENV_FILES,
         env_file_encoding="utf-8",
         env_ignore_empty=True,
         extra="ignore",
@@ -140,15 +145,17 @@ def get_settings() -> Settings:
     return Settings()  # type: ignore[call-arg]  # keys come from the environment
 
 
-def export_vendor_env(env_file: str | Path = ".env") -> None:
+def export_vendor_env(env_file: str | Path | None = None) -> None:
     """Put the vendor SDKs' variables into the process environment, for the dialler and agent worker.
 
-    Settings reads backend/.env itself, but the LiveKit and Sarvam SDKs read only the process
+    Settings reads the .env files itself, but the LiveKit and Sarvam SDKs read only the process
     environment. This copies their variables from the same file without overriding anything already
     set, and lets REACHLOOP_SARVAM_API_KEY stand in for the SDK's SARVAM_API_KEY.
     """
-    path = Path(env_file)
-    values = {k: v for k, v in dotenv_values(path).items() if v} if path.is_file() else {}
+    values: dict[str, str] = {}
+    for path in ENV_FILES if env_file is None else (Path(env_file),):
+        if path.is_file():
+            values.update({k: v for k, v in dotenv_values(path).items() if v})
     for name in VENDOR_ENV:
         if not os.environ.get(name) and values.get(name):
             os.environ[name] = values[name]

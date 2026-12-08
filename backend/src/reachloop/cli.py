@@ -23,7 +23,7 @@ from reachloop.db.models import ROLES, DndEntry
 from reachloop.db.session import Database
 from reachloop.domain.phone import normalize_phone
 from reachloop.security.crypto import LocalKeyWrapper, keyed_hash
-from reachloop.services.billing import balance, top_up
+from reachloop.services.billing import PAISA, balance, top_up
 from reachloop.services.common import Actor
 from reachloop.services.workspaces import create_workspace, issue_api_key
 
@@ -99,7 +99,7 @@ async def _top_up(args: argparse.Namespace) -> None:
             total = await balance(session, workspace_id)
     finally:
         await db.dispose()
-    print(f"credited INR {amount}; balance INR {total}")
+    print(f"credited INR {amount}; balance INR {total.quantize(PAISA)}")
 
 
 def main(argv: list[str] | None = None) -> None:

@@ -40,6 +40,7 @@ from reachloop.db.models import (
 )
 from reachloop.domain.calls.results import SystemOutcome
 from reachloop.knowledge.fact_sheet import FactSheetExtractor
+from reachloop.llm.types import ProviderError
 from reachloop.prompts import prompt_registry
 from reachloop.services.billing import charge, top_up
 from reachloop.services.calls import FAILURE_RETRY_DELAY
@@ -526,6 +527,19 @@ async def test_a_knowledge_set_is_built_checked_approved_and_searched(
             {"category": "transport", "topic": "Bus fee", "statement": "Rs 2,000 per month", "source": 1},
         ]
     }
+    rejected = ProviderError("invalid_api_key_error", "HTTP 403", retryable=False, status=403)
+    broken, _ = scripted_gateway(rejected)
+    monkeypatch.setattr(
+        app_container.knowledge,
+        "_extractor",
+        FactSheetExtractor(broken, prompt_registry().get("fact_sheet", "1.0.0")),
+    )
+    failed = await client.post(
+        f"{base}/fact-sheet/generate", json={"institution_name": "Knowledge School"}, headers=h
+    )
+    assert failed.status_code == 503, failed.text
+    assert failed.json()["error"]["code"] == "model_unavailable"
+
     gateway, _ = scripted_gateway(facts)
     extractor = FactSheetExtractor(gateway, prompt_registry().get("fact_sheet", "1.0.0"))
     monkeypatch.setattr(app_container.knowledge, "_extractor", extractor)
@@ -571,6 +585,6 @@ async def test_audit_and_counts_stay_inside_the_workspace(client, new_workspace)
     created = (await client.post("/v1/knowledge-sets", json={"name": "Private"}, headers=auth(first))).json()
     other = await client.get(f"/v1/knowledge-sets/{created['id']}", headers=auth(second))
     assert other.status_code == 404
-    assert (await client.get("/v1/credits", headers=auth(second))).json()["balance_inr"] == "0"
+    assert (await client.get("/v1/credits", headers=auth(second))).json()["balance_inr"] == "0.00"
     count = await client.get("/v1/visit-slots", headers=auth(second))
     assert count.json() == []

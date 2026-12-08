@@ -40,11 +40,11 @@ You need Docker and Python 3.12.
 
 ```powershell
 docker compose up -d postgres          # PostgreSQL 16 with pgvector, on port 5434
+copy .env.example .env                 # fill in the two required keys; everything else is optional
 
 cd backend
 py -3.12 -m venv .venv
 .venv\Scripts\pip install -e ".[dev,agent]"   # "agent" adds the LiveKit and Sarvam SDKs
-copy .env.example .env                 # fill in the two required keys; everything else is optional
 .venv\Scripts\alembic upgrade head
 .venv\Scripts\python -m reachloop.cli create-workspace --name "Greenfield Academy"
 .venv\Scripts\python -m reachloop.cli top-up --workspace <id> --amount 500 --ref dev-1
@@ -61,7 +61,7 @@ Then run each process in its own terminal:
 
 `create-workspace` prints an owner API key, shown only once. Open http://127.0.0.1:8000/docs and authorise with `Bearer <key>`. Credit can only be added with the `top-up` command, after payment; no API key can add credit to its own workspace.
 
-Each process runs safely with no vendor settings. With no Sarvam key, every analysis falls back to human review after its retries. With `REACHLOOP_WHATSAPP_MODE=recording`, the worker records messages instead of sending them. With no LiveKit variables, the dialler records its jobs and places no call. The dialler and the agent read `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and the Sarvam key from the environment or from `backend/.env`. The API, the worker and the dialler refuse to start with `REACHLOOP_ENV=prod` until production key management and object storage exist.
+Each process runs safely with no vendor settings. With no Sarvam key, every analysis falls back to human review after its retries. With `REACHLOOP_WHATSAPP_MODE=recording`, the worker records messages instead of sending them. With no LiveKit variables, the dialler records its jobs and places no call. The dialler and the agent read `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and the Sarvam key from the environment or from `.env`. Settings come from the environment first, then from `.env` at the repository root or in `backend/` (the one in `backend/` wins where both set a value). The API, the worker and the dialler refuse to start with `REACHLOOP_ENV=prod` until production key management and object storage exist.
 
 ## A campaign end to end
 
@@ -125,7 +125,7 @@ The dialler also sweeps attempts with no result after 10 minutes as platform fai
 
 ```powershell
 cd backend
-.venv\Scripts\pytest                   # 306 tests
+.venv\Scripts\pytest                   # 310 tests
 .venv\Scripts\ruff check .
 .venv\Scripts\ruff format --check .
 .venv\Scripts\alembic check            # the migrations match the models
