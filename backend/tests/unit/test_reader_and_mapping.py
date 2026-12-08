@@ -90,6 +90,7 @@ def test_product_doc_headers_map_to_every_field():
         "area": "Area",
         "notes": "Notes",
         "student_dob": None,
+        "whatsapp_opt_in": None,
     }
 
 

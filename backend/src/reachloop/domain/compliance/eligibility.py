@@ -122,7 +122,8 @@ def _standing_blocks(facts: DialFacts, now: datetime) -> list[Block]:
             blocks.append(Block.DND_NOT_CHECKED)
         elif dnd_blocks(facts.dnd_categories, facts.sector):
             blocks.append(Block.DND_REGISTERED)
-    if facts.attempts_made >= facts.calling.max_attempts:
+    # A time the person asked for is honoured even after the last unanswered retry.
+    if facts.attempts_made >= facts.calling.max_attempts and not facts.is_requested_callback:
         blocks.append(Block.NO_ATTEMPTS_LEFT)
     return blocks
 

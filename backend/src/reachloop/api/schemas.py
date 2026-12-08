@@ -168,3 +168,79 @@ class OptOutOut(BaseModel):
     source: str
     created_at: datetime
     created: bool = Field(description="False if the number was already opted out.")
+
+
+# --- Calls, outcomes, review and tasks -------------------------------------------------------
+
+
+class OutcomeOut(_Out):
+    id: UUID
+    call_attempt_id: UUID
+    label: str
+    sub_label: str
+    confidence: float
+    language: str | None
+    fields: dict[str, Any]
+    summary: str
+    next_action: str
+    validation_status: str
+    model_id: str
+    prompt_version: str
+    analysis: dict[str, Any] = Field(description="How the answer was produced: conflicts, errors, cost.")
+    review_label: str | None
+    review: dict[str, Any] | None
+    reviewed_by: str | None
+    reviewed_at: datetime | None
+    actioned_at: datetime | None = Field(description="When the follow-up playbook was started.")
+    created_at: datetime
+
+
+class CallOut(_Out):
+    id: UUID
+    campaign_id: UUID
+    campaign_version_id: UUID
+    contact_id: UUID
+    attempt_no: int
+    band: str | None
+    system_outcome: str | None
+    sip_status: int | None
+    amd_result: str | None
+    started_at: datetime | None
+    answered_at: datetime | None
+    ended_at: datetime | None
+    duration_seconds: int | None
+    has_transcript: bool = False
+    outcome: OutcomeOut | None = None
+
+
+class ReviewItem(BaseModel):
+    outcome: OutcomeOut
+    campaign_id: UUID
+    contact_id: UUID
+    attempt_no: int
+
+
+class ReviewIn(BaseModel):
+    outcome: str = Field(max_length=40)
+    sub_label: str = Field(max_length=40)
+    next_action: str = Field(max_length=40)
+    fields: dict[str, Any] | None = Field(None, description="Corrected fields; omit to keep the model's.")
+    summary: str | None = Field(None, max_length=1000)
+    language: str | None = Field(None, max_length=10)
+    note: str | None = Field(None, max_length=500, description="Why the label changed; kept for evaluation.")
+
+
+class TaskOut(_Out):
+    id: UUID
+    contact_id: UUID
+    campaign_id: UUID | None
+    outcome_id: UUID | None
+    kind: str
+    reason: str
+    status: str
+    due_at: datetime
+    acknowledged_at: datetime | None
+    acknowledged_by: str | None
+    completed_at: datetime | None
+    completed_by: str | None
+    created_at: datetime

@@ -307,6 +307,19 @@ class ContactImportService:
                         expires_at=clean.enquiry_at + ENQUIRY_CONTACT_PERIOD,
                     )
                 )
+            if clean.whatsapp_opt_in:
+                session.add(
+                    ConsentRecord(
+                        workspace_id=workspace_id,
+                        contact_id=contact.id,
+                        channel="whatsapp",
+                        basis="explicit_consent",
+                        source=(clean.enquiry_source or "contact import")[:200],
+                        captured_at=clean.enquiry_at,
+                        proof_ref=f"contact_import:{record.id}:row:{clean.row}:whatsapp_opt_in",
+                    )
+                )
+                counts["whatsapp_opt_ins"] += 1
             if contact.id in in_campaign:
                 counts["already_in_campaign"] += 1
             else:

@@ -5,12 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import datetime
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.db.models import (
@@ -18,20 +18,17 @@ from reachloop.db.models import (
     Campaign,
     CampaignContact,
     CampaignVersion,
-    ConsentRecord,
     Contact,
     KnowledgeSet,
-    OptOut,
     WhatsAppTemplateRecord,
     Workspace,
 )
 from reachloop.domain.campaigns.publish_checks import CallerIdInfo, PublishContext, run_publish_checks
 from reachloop.domain.campaigns.spec import CampaignSpec
 from reachloop.domain.campaigns.templates import TemplateNotFound, TemplateRegistry
-from reachloop.domain.compliance.eligibility import DialFacts, evaluate_dial
-from reachloop.domain.compliance.rules import ConsentBasis
+from reachloop.domain.compliance.eligibility import evaluate_dial
 from reachloop.services.common import Actor, audit, conflict, invalid, not_found
-from reachloop.services.workspaces import chunked
+from reachloop.services.dial_facts import load_dial_facts
 
 
 def spec_digest(spec_json: dict[str, Any]) -> str:
@@ -250,15 +247,6 @@ class CampaignService:
             spec_json, source = campaign.draft_spec, "draft"
         spec = CampaignSpec.model_validate(spec_json)
 
-        caller = None
-        if spec.caller_id_ids:
-            caller = await session.scalar(
-                select(CallerId)
-                .where(CallerId.id.in_(spec.caller_id_ids), CallerId.status == "active")
-                .order_by(CallerId.created_at)
-                .limit(1)
-            )
-
         rows = (
             await session.execute(
                 select(CampaignContact, Contact)
@@ -269,57 +257,12 @@ class CampaignService:
                 )
             )
         ).all()
-
-        contact_ids = [contact.id for _, contact in rows]
-        consents: dict[uuid.UUID, set[ConsentBasis]] = defaultdict(set)
-        opted_out: set[bytes] = set()
-        for batch in chunked(contact_ids):
-            records = await session.execute(
-                select(ConsentRecord.contact_id, ConsentRecord.basis).where(
-                    ConsentRecord.contact_id.in_(batch),
-                    ConsentRecord.channel == "voice",
-                    # Enquiry proofs stay visible after expiry so the reason reads "period expired".
-                    or_(
-                        ConsentRecord.basis == "enquiry",
-                        ConsentRecord.expires_at.is_(None),
-                        ConsentRecord.expires_at > now,
-                    ),
-                )
-            )
-            for contact_id, basis in records.all():
-                consents[contact_id].add(ConsentBasis(basis))
-        for batch in chunked([contact.phone_hash for _, contact in rows]):
-            opted_out.update(
-                await session.scalars(
-                    select(OptOut.phone_hash).where(
-                        OptOut.phone_hash.in_(batch), OptOut.reversed_at.is_(None)
-                    )
-                )
-            )
+        facts = await load_dial_facts(session, spec, rows, now=now)
 
         reasons = Counter[str]()
         callable_now = permanently_blocked = 0
-        for link, contact in rows:
-            decision = evaluate_dial(
-                DialFacts(
-                    campaign_type=spec.campaign_type,
-                    sector=spec.sector,
-                    calling=spec.calling,
-                    caller_id_series=caller.series if caller else None,
-                    caller_id_declared=bool(caller and caller.declaration_ref),
-                    contact_invalid=contact.invalid_reason is not None,
-                    opted_out=contact.phone_hash in opted_out,
-                    dnd_categories=frozenset(contact.dnd_categories)
-                    if contact.dnd_categories is not None
-                    else None,
-                    dnd_checked_at=contact.dnd_checked_at,
-                    enquiry_at=contact.enquiry_at,
-                    consent_bases=frozenset(consents.get(contact.id, ())),
-                    attempts_made=link.attempts,
-                    tried_bands=frozenset(link.tried_bands),
-                ),
-                now,
-            )
+        for _, contact in rows:
+            decision = evaluate_dial(facts[contact.id], now)
             callable_now += decision.allowed
             permanently_blocked += decision.permanently_blocked
             reasons.update(block.value for block in decision.blocks)

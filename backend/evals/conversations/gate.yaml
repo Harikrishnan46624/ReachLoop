@@ -1,0 +1,18 @@
+# Conversation evaluation gate (Gate 2 with the call-analysis and retrieval gates).
+#
+# pass_rate            share of scenarios meeting every expectation
+# grounding_violations replies that stated a figure with no source, before the guard replaced them
+# invalid_tool_rate    tool calls whose arguments failed validation
+# long_reply_rate      replies over max_reply_words, too long to speak in one breath
+live:
+  pass_rate: 0.9
+  grounding_violations: 0
+  invalid_tool_rate: 0.05
+  long_reply_rate: 0.1
+  max_reply_words: 60
+oracle:
+  pass_rate: 1.0
+  grounding_violations: 0
+  invalid_tool_rate: 0.0
+  long_reply_rate: 0.0
+  max_reply_words: 60

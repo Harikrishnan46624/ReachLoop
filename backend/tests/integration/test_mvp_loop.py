@@ -1,0 +1,576 @@
+"""The MVP loop end to end: run approval, the dialler, the agent API and its tools, billing,
+WhatsApp webhooks, knowledge sets and campaign results.
+
+Runs against the test database as the restricted application role. Voice calls are not placed:
+the dialler's dispatcher records jobs, and the test plays the agent through the agent API with
+the job's token. The clock is Tue 8 Dec 2026, 11:00 IST.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import uuid
+from datetime import timedelta
+from decimal import Decimal
+
+import httpx
+import pytest
+from pydantic import SecretStr
+from sqlalchemy import select, update
+
+from reachloop.channels.whatsapp_cloud import CloudApiWhatsAppSender
+from reachloop.db.models import (
+    AuditEvent,
+    CallAttempt,
+    Campaign,
+    CampaignContact,
+    CampaignRun,
+    ConsentRecord,
+    CreditEntry,
+    JourneyJob,
+    Message,
+    OptOut,
+    Task,
+    ToolInvocation,
+    UsageRecord,
+    VisitSlot,
+    WhatsAppTemplateRecord,
+)
+from reachloop.domain.calls.results import SystemOutcome
+from reachloop.knowledge.fact_sheet import FactSheetExtractor
+from reachloop.prompts import prompt_registry
+from reachloop.services.billing import charge, top_up
+from reachloop.services.calls import FAILURE_RETRY_DELAY
+from reachloop.services.common import SYSTEM
+from reachloop.services.dialler import Dialler, RecordingDispatcher
+from tests.factories import NOW, ist, make_transcript, scripted_gateway
+from tests.integration.conftest import auth
+from tests.integration.test_post_call_loop import Clock, ready_campaign
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+async def campaign(client, admin_db, new_workspace):
+    ready = await ready_campaign(client, admin_db, new_workspace)
+    yield ready
+    # The journey worker takes due jobs from every workspace; leave none behind for other tests.
+    async with admin_db.tenant(ready[0]) as session:
+        await session.execute(
+            update(JourneyJob)
+            .where(JourneyJob.workspace_id == ready[0], JourneyJob.status.in_(("scheduled", "running")))
+            .values(status="skipped")
+        )
+
+
+@pytest.fixture
+def make_dialler(settings, app_container):
+    def make(*, fail: bool = False, clock: Clock | None = None) -> tuple[Dialler, RecordingDispatcher]:
+        dispatcher = RecordingDispatcher(fail=fail)
+        dialler = Dialler(
+            settings.model_copy(update={"dial_starts_per_tick": 50}),
+            app_container.db,
+            app_container.calls,
+            app_container.agent_calls,
+            dispatcher,
+            clock or Clock(NOW),
+        )
+        return dialler, dispatcher
+
+    return make
+
+
+async def credit(admin_db, workspace_id: uuid.UUID, amount: str, ref: str) -> None:
+    async with admin_db.tenant(workspace_id) as session:
+        await top_up(session, SYSTEM, workspace_id, amount=Decimal(amount), ref=ref)
+
+
+async def rows(admin_db, workspace_id, model, *where):
+    # The admin role owns the tables, so row-level security does not confine it: filter explicitly.
+    async with admin_db.tenant(workspace_id) as session:
+        return list(await session.scalars(select(model).where(model.workspace_id == workspace_id, *where)))
+
+
+def ours(dispatcher: RecordingDispatcher, workspace_id: uuid.UUID):
+    return [job for job in dispatcher.jobs if job.workspace_id == workspace_id]
+
+
+# --- Runs, the dialler and the agent API -------------------------------------------------------
+
+
+async def test_a_run_is_approved_then_the_agent_books_a_visit_and_the_call_is_billed(
+    campaign, client, admin_db, make_dialler
+):
+    workspace_id, key, campaign_id, contacts = campaign
+    h = auth(key)
+
+    refused = await client.post(f"/v1/campaigns/{campaign_id}/runs", headers=h)
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "credits_low"
+    await credit(admin_db, workspace_id, "1000", "invoice-1")
+    started = await client.post(f"/v1/campaigns/{campaign_id}/runs", headers=h)
+    assert started.status_code == 201, started.text
+    assert started.json()["started_by"].startswith("api_key:")
+    again = await client.post(f"/v1/campaigns/{campaign_id}/runs", headers=h)
+    assert again.json()["error"]["code"] == "run_active"
+
+    dialler, dispatcher = make_dialler()
+    await dialler.tick()
+    jobs = ours(dispatcher, workspace_id)
+    assert len(jobs) == 5
+    attempts = {a.id: a for a in await rows(admin_db, workspace_id, CallAttempt)}
+    first_two = {attempts[job.attempt_id].contact_id for job in jobs[:2]}
+    assert first_two == {contacts["Suresh Kumar"], contacts["Joseph Thomas"]}  # newest enquiries first
+    await dialler.tick()
+    assert len(ours(dispatcher, workspace_id)) == 5  # everyone is in a call
+
+    ramesh_job = next(j for j in jobs if attempts[j.attempt_id].contact_id == contacts["Ramesh Nair"])
+    other_job = next(j for j in jobs if j is not ramesh_job)
+    agent = {"Authorization": f"Bearer {ramesh_job.token}"}
+    base = f"/v1/agent/attempts/{ramesh_job.attempt_id}"
+
+    assert (await client.get(f"{base}/context")).status_code == 401
+    assert (
+        await client.get(f"{base}/context", headers={"Authorization": "Bearer agt.x.y"})
+    ).status_code == 401
+    wrong = await client.get(f"{base}/context", headers={"Authorization": f"Bearer {other_job.token}"})
+    assert wrong.status_code == 403
+    context = (await client.get(f"{base}/context", headers=agent)).json()
+    assert context["call_to"] == "+919810000001"
+    assert "Greenfield Academy" in context["opening_text"] and "{" not in context["opening_text"]
+    assert {"book_visit", "mark_do_not_call", "end_call", "record_whatsapp_opt_in"} <= {
+        t["name"] for t in context["tools"]
+    }
+    assert context["caller_number"] == "+911401234567"
+
+    slot = await client.post(
+        "/v1/visit-slots",
+        json={
+            "starts_at": ist(2026, 12, 12, 10, 30).isoformat(),
+            "ends_at": ist(2026, 12, 12, 11, 30).isoformat(),
+            "capacity": 4,
+        },
+        headers=h,
+    )
+    assert slot.status_code == 201, slot.text
+    slot_id = slot.json()["id"]
+
+    async def tool(name: str, arguments: dict) -> dict:
+        response = await client.post(f"{base}/tools/{name}", json={"arguments": arguments}, headers=agent)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    early = await tool("book_visit", {"slot_id": slot_id, "visitors": 2})
+    assert not early["ok"] and "list_visit_slots" in early["error"]
+    listed = await tool("list_visit_slots", {"from_date": "2026-12-10", "to_date": "2026-12-13"})
+    assert listed["ok"] and listed["result"]["slots"][0]["slot_id"] == slot_id
+    assert "Saturday 12 December" in listed["result"]["slots"][0]["spoken"]
+    booked = await tool("book_visit", {"slot_id": slot_id, "visitors": 2})
+    assert booked["ok"] and booked["result"]["starts_at"].startswith("2026-12-12T10:30")
+    assert (await tool("book_visit", {"slot_id": slot_id, "visitors": 2}))["ok"]  # the same booking again
+    too_late = await tool("schedule_callback", {"date": "2026-12-08", "time": "22:00"})
+    assert not too_late["ok"] and "09:00 to 21:00" in too_late["error"]
+    unknown = await tool("transfer_call", {})
+    assert not unknown["ok"] and "not available" in unknown["error"]
+    malformed = await tool("book_visit", {"slot_id": slot_id})
+    assert not malformed["ok"] and "Invalid arguments" in malformed["error"]
+    lookup = await tool("lookup_knowledge", {"query": "hostel fees for grade 6"})
+    assert lookup["ok"] and lookup["result"]["answer_found"] is False
+    assert (await tool("record_whatsapp_opt_in", {}))["ok"]
+
+    [stored_slot] = await rows(admin_db, workspace_id, VisitSlot)
+    assert stored_slot.booked == 2
+    [question] = await rows(admin_db, workspace_id, Task, Task.kind == "question")
+    assert "hostel fees" in question.reason
+    consents = await rows(
+        admin_db, workspace_id, ConsentRecord, ConsentRecord.proof_ref.like("call_attempt:%")
+    )
+    assert [c.channel for c in consents] == ["whatsapp"]
+    invocations = await rows(
+        admin_db, workspace_id, ToolInvocation, ToolInvocation.call_attempt_id == ramesh_job.attempt_id
+    )
+    assert len(invocations) == 9 and sum(i.ok for i in invocations) == 5
+
+    result = {
+        "system_outcome": "connected",
+        "answered_at": (NOW + timedelta(seconds=10)).isoformat(),
+        "ended_at": (NOW + timedelta(seconds=160)).isoformat(),
+        "amd_result": "human",
+        "transcript": make_transcript(ramesh_job.attempt_id).model_dump(mode="json"),
+        "usage": {
+            "stt_seconds": 150,
+            "tts_characters": 1200,
+            "llm_input_tokens": 9000,
+            "llm_output_tokens": 400,
+        },
+    }
+    for _ in range(2):  # a repeated report changes nothing
+        reported = await client.post(f"{base}/result", json=result, headers=agent)
+        assert reported.status_code == 200, reported.text
+    ledger = await rows(
+        admin_db, workspace_id, CreditEntry, CreditEntry.ref == f"call:{ramesh_job.attempt_id}"
+    )
+    assert [entry.delta_inr for entry in ledger] == [Decimal("-12.50")]  # 150 s at ₹5 a minute
+    usage = await rows(admin_db, workspace_id, UsageRecord, UsageRecord.source_id == ramesh_job.attempt_id)
+    assert {u.kind for u in usage} == {"voice:stt", "voice:tts", "llm:voice_agent"}
+    finished = await client.get(f"{base}/context", headers=agent)
+    assert finished.status_code == 409 and finished.json()["error"]["code"] == "call_finished"
+
+    funnel = (await client.get(f"/v1/campaigns/{campaign_id}/analytics", headers=h)).json()
+    assert funnel["contacts"]["total"] == 5 and funnel["visits"] == {"booked": 1, "visitors": 2}
+    assert funnel["calls"]["system_outcomes"]["connected"] == 1 and funnel["spend_inr"]["calls"] == "12.50"
+    assert funnel["spend_inr"]["per_visit_booked"] == "12.50"
+    export = await client.get(f"/v1/campaigns/{campaign_id}/export.csv", headers=h)
+    assert export.status_code == 200 and export.headers["content-type"].startswith("text/csv")
+    lines = export.text.splitlines()
+    assert lines[0].startswith("contact_name,phone,status") and len(lines) == 6
+    assert "******0001" in export.text and "9810000001" not in export.text
+    assert await rows(admin_db, workspace_id, AuditEvent, AuditEvent.action == "campaign.exported")
+
+    stopped = await client.post(f"/v1/campaigns/{campaign_id}/runs/current/stop", headers=h)
+    assert stopped.json()["status"] == "stopped"
+
+
+async def test_the_dialler_recovers_lost_calls_and_pauses_when_credits_run_out(
+    campaign, client, admin_db, app_container, make_dialler
+):
+    workspace_id, key, campaign_id, contacts = campaign
+    h = auth(key)
+    await credit(admin_db, workspace_id, "100", "invoice-2")
+    assert (await client.post(f"/v1/campaigns/{campaign_id}/runs", headers=h)).status_code == 201
+
+    # An attempt opened an hour ago never reported: its agent died.
+    async with app_container.db.tenant(workspace_id) as session:
+        lost = await app_container.calls.open_attempt(
+            session,
+            workspace_id,
+            campaign_id=uuid.UUID(campaign_id),
+            contact_id=contacts["Leela Menon"],
+            now=NOW - timedelta(hours=1),
+        )
+    dialler, dispatcher = make_dialler(fail=True)
+    report = await dialler.tick()
+    assert report.stale >= 1
+    [swept] = await rows(admin_db, workspace_id, CallAttempt, CallAttempt.id == lost.id)
+    assert swept.system_outcome == SystemOutcome.PLATFORM_FAILURE.value
+
+    # Leela's lost call waits out the retry delay. Dispatch failed for the other four, so each
+    # attempt is closed as our failure, without using one of their attempts.
+    failed = await rows(admin_db, workspace_id, CallAttempt, CallAttempt.id != lost.id)
+    assert len(failed) == 4 and {a.system_outcome for a in failed} == {"platform_failure"}
+    links = await rows(admin_db, workspace_id, CampaignContact)
+    assert {(link.status, link.attempts, link.next_eligible_at) for link in links} == {
+        ("pending", 0, NOW + FAILURE_RETRY_DELAY)
+    }
+    assert ours(dispatcher, workspace_id) == []
+
+    async with admin_db.tenant(workspace_id) as session:
+        await charge(session, workspace_id, amount=Decimal("80"), reason="test", ref="test:drain")
+    await dialler.tick()
+    [run] = await rows(admin_db, workspace_id, CampaignRun)
+    assert (run.status, run.pause_reason) == ("paused", "credits_exhausted")
+    [stored] = await rows(admin_db, workspace_id, Campaign)
+    assert stored.status == "paused"
+
+    resumed = await client.post(f"/v1/campaigns/{campaign_id}/runs/current/resume", headers=h)
+    assert resumed.json()["error"]["code"] == "credits_low"
+    await credit(admin_db, workspace_id, "500", "invoice-3")
+    resumed = await client.post(f"/v1/campaigns/{campaign_id}/runs/current/resume", headers=h)
+    assert resumed.status_code == 200 and resumed.json()["status"] == "running"
+    later_dialler, later = make_dialler(clock=Clock(NOW + timedelta(minutes=5)))
+    await later_dialler.tick()
+    assert len(ours(later, workspace_id)) == 5
+    balance = (await client.get("/v1/credits", headers=h)).json()
+    assert Decimal(balance["balance_inr"]) == Decimal("520")
+    assert (await client.post(f"/v1/campaigns/{campaign_id}/runs/current/stop", headers=h)).status_code == 200
+
+
+# --- WhatsApp ------------------------------------------------------------------------------------
+
+
+def signed(body: dict, secret: bytes = b"app-secret") -> tuple[bytes, dict[str, str]]:
+    raw = json.dumps(body).encode()
+    signature = "sha256=" + hmac.new(secret, raw, hashlib.sha256).hexdigest()
+    return raw, {"X-Hub-Signature-256": signature, "content-type": "application/json"}
+
+
+def delivery(phone_number_id: str, *, statuses=(), messages=()) -> dict:
+    return {
+        "object": "whatsapp_business_account",
+        "entry": [
+            {
+                "id": "2000001",
+                "changes": [
+                    {
+                        "field": "messages",
+                        "value": {
+                            "metadata": {"phone_number_id": phone_number_id},
+                            "statuses": list(statuses),
+                            "messages": list(messages),
+                        },
+                    }
+                ],
+            }
+        ],
+    }
+
+
+async def test_empty_webhook_secrets_never_authenticate(client, app_container, settings, monkeypatch):
+    monkeypatch.setattr(
+        app_container,
+        "settings",
+        settings.model_copy(
+            update={"whatsapp_app_secret": SecretStr(""), "whatsapp_verify_token": SecretStr("")}
+        ),
+    )
+    body = b'{"object": "whatsapp_business_account", "entry": []}'
+    forged = "sha256=" + hmac.new(b"", body, hashlib.sha256).hexdigest()
+    posted = await client.post(
+        "/v1/webhooks/whatsapp",
+        content=body,
+        headers={"content-type": "application/json", "X-Hub-Signature-256": forged},
+    )
+    assert posted.status_code == 503
+    verified = await client.get(
+        "/v1/webhooks/whatsapp",
+        params={"hub.mode": "subscribe", "hub.verify_token": "", "hub.challenge": "42"},
+    )
+    assert verified.status_code == 403
+
+
+async def test_whatsapp_webhooks_update_messages_and_act_on_replies(
+    campaign, client, admin_db, app_container, settings, monkeypatch
+):
+    workspace_id, key, campaign_id, contacts = campaign
+    h = auth(key)
+    monkeypatch.setattr(
+        app_container,
+        "settings",
+        settings.model_copy(
+            update={
+                "whatsapp_app_secret": SecretStr("app-secret"),
+                "whatsapp_verify_token": SecretStr("verify-me"),
+            }
+        ),
+    )
+    phone_number_id = str(uuid.uuid4().int)[:15]
+    account = await client.put(
+        "/v1/whatsapp-account",
+        json={
+            "phone_number_id": phone_number_id,
+            "waba_id": "2000001",
+            "display_number": "+91 98100 00000",
+            "access_token": "EAAG" + "x" * 40,
+        },
+        headers=h,
+    )
+    assert account.status_code == 200, account.text
+    assert "access_token" not in account.json()
+
+    challenge = await client.get(
+        "/v1/webhooks/whatsapp",
+        params={"hub.mode": "subscribe", "hub.verify_token": "verify-me", "hub.challenge": "42"},
+    )
+    assert (challenge.status_code, challenge.text) == (200, "42")
+    refused = await client.get(
+        "/v1/webhooks/whatsapp",
+        params={"hub.mode": "subscribe", "hub.verify_token": "nope", "hub.challenge": "42"},
+    )
+    assert refused.status_code == 403
+
+    async with admin_db.tenant(workspace_id) as session:
+        session.add(
+            Message(
+                workspace_id=workspace_id,
+                contact_id=contacts["Ramesh Nair"],
+                campaign_id=uuid.UUID(campaign_id),
+                channel="whatsapp",
+                template_name="visit_confirmation",
+                provider_message_id="wamid.OUT1",
+                status="sent",
+                idempotency_key="test:out1",
+                sent_at=NOW,
+            )
+        )
+
+    payload = delivery(
+        phone_number_id,
+        statuses=[
+            {"id": "wamid.OUT1", "status": "delivered", "timestamp": "1765172000"},
+            {"id": "wamid.OUT1", "status": "read", "timestamp": "1765172100"},
+        ],
+        messages=[
+            {
+                "id": "wamid.IN1",
+                "from": "919810000002",
+                "timestamp": "1765172200",
+                "type": "text",
+                "text": {"body": "STOP"},
+            },
+            {
+                "id": "wamid.IN2",
+                "from": "919810000001",
+                "timestamp": "1765172300",
+                "type": "button",
+                "button": {"text": "Call me back", "payload": "call_me_back"},
+                "context": {"id": "wamid.OUT1"},
+            },
+            {
+                "id": "wamid.IN3",
+                "from": "919810000005",
+                "timestamp": "1765172400",
+                "type": "text",
+                "text": {"body": "Is there a bus to Vyttila?"},
+            },
+            {
+                "id": "wamid.IN4",
+                "from": "919999999999",
+                "timestamp": "1765172500",
+                "type": "text",
+                "text": {"body": "hello"},
+            },
+        ],
+    )
+    raw, headers = signed(payload)
+    assert (
+        await client.post("/v1/webhooks/whatsapp", content=raw, headers={"content-type": "application/json"})
+    ).status_code == 401
+    received = await client.post("/v1/webhooks/whatsapp", content=raw, headers=headers)
+    assert received.json() == {"stored": 6, "duplicates": 0, "unknown_number": 0}
+    again = await client.post("/v1/webhooks/whatsapp", content=raw, headers=headers)
+    assert again.json() == {"stored": 0, "duplicates": 6, "unknown_number": 0}
+    stranger, stranger_headers = signed(
+        delivery("999", messages=[payload["entry"][0]["changes"][0]["value"]["messages"][0]])
+    )
+    assert (await client.post("/v1/webhooks/whatsapp", content=stranger, headers=stranger_headers)).json()[
+        "unknown_number"
+    ] == 1
+
+    [message] = await rows(admin_db, workspace_id, Message)
+    assert message.status == "replied" and message.read_at is not None and message.delivered_at is not None
+    [opt_out] = await rows(admin_db, workspace_id, OptOut)
+    assert opt_out.source == "whatsapp"
+    [ramesh] = await rows(
+        admin_db, workspace_id, CampaignContact, CampaignContact.contact_id == contacts["Ramesh Nair"]
+    )
+    assert ramesh.status == "pending" and ramesh.callback_at is not None and ramesh.callback_at >= NOW
+    voice = await rows(
+        admin_db, workspace_id, ConsentRecord, ConsentRecord.proof_ref == "whatsapp_message:wamid.IN2"
+    )
+    assert [(c.channel, c.basis) for c in voice] == [("voice", "explicit_consent")]
+    replies = await rows(admin_db, workspace_id, Task, Task.kind == "reply")
+    assert len(replies) == 1 and "Vyttila" in replies[0].reason
+
+    # Template sync reads approval status and the approved body's variables.
+    templates = {
+        "data": [
+            {
+                "name": "visit_confirmation",
+                "language": "en",
+                "status": "APPROVED",
+                "category": "UTILITY",
+                "id": "111",
+                "components": [{"type": "BODY", "text": "Hi {{contact_name}}, see you on {{visit_time}}."}],
+            },
+            {"name": "otp_login", "language": "en", "status": "APPROVED", "category": "AUTHENTICATION"},
+        ]
+    }
+    cloud = CloudApiWhatsAppSender(
+        client=httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=templates)))
+    )
+    monkeypatch.setattr(app_container, "whatsapp_cloud", cloud)
+    synced = await client.post("/v1/whatsapp-templates/sync", headers=h)
+    assert synced.json() == {"added": 0, "updated": 1, "skipped": 1}
+    [record] = await rows(
+        admin_db, workspace_id, WhatsAppTemplateRecord, WhatsAppTemplateRecord.name == "visit_confirmation"
+    )
+    assert record.body_parameters == ["contact_name", "visit_time"] and record.provider_template_id == "111"
+
+
+# --- Knowledge -----------------------------------------------------------------------------------
+
+FEES = b"""# Fees 2027-28
+Grade 6 tuition is Rs 85,000 per year, payable in two instalments.
+
+# Transport
+School buses run from Kakkanad, Aluva and Vyttila.
+"""
+
+
+async def test_a_knowledge_set_is_built_checked_approved_and_searched(
+    client, app_container, new_workspace, monkeypatch
+):
+    _, key = await new_workspace(name="Knowledge School")
+    h = auth(key)
+    created = (await client.post("/v1/knowledge-sets", json={"name": "Admissions 2027"}, headers=h)).json()
+    base = f"/v1/knowledge-sets/{created['id']}"
+    upload = await client.post(
+        f"{base}/documents", files={"file": ("fees.md", FEES, "text/markdown")}, headers=h
+    )
+    assert upload.status_code == 201, upload.text
+    assert upload.json()["chunk_count"] >= 1
+    duplicate = await client.post(
+        f"{base}/documents", files={"file": ("copy.md", FEES, "text/markdown")}, headers=h
+    )
+    assert duplicate.json()["error"]["code"] == "document_exists"
+
+    facts = {
+        "facts": [
+            {
+                "category": "fees",
+                "topic": "Grade 6 tuition",
+                "statement": "Rs 85,000 per year in two instalments",
+                "source": 1,
+            },
+            {"category": "transport", "topic": "Bus fee", "statement": "Rs 2,000 per month", "source": 1},
+        ]
+    }
+    gateway, _ = scripted_gateway(facts)
+    extractor = FactSheetExtractor(gateway, prompt_registry().get("fact_sheet", "1.0.0"))
+    monkeypatch.setattr(app_container.knowledge, "_extractor", extractor)
+    generated = await client.post(
+        f"{base}/fact-sheet/generate", json={"institution_name": "Knowledge School"}, headers=h
+    )
+    assert generated.status_code == 200, generated.text
+    sheet = generated.json()["fact_sheet"]
+    assert [f["topic"] for f in sheet["facts"]] == ["Grade 6 tuition"]  # the invented bus fee was dropped
+    assert sheet["generated"]["dropped"][0]["topic"] == "Bus fee"
+
+    edited = sheet["facts"] + [
+        {
+            "category": "transport",
+            "topic": "Bus routes",
+            "statement": "Buses run from Kakkanad, Aluva and Vyttila",
+        }
+    ]
+    assert (await client.put(f"{base}/fact-sheet", json={"facts": edited}, headers=h)).status_code == 200
+    passages = (
+        await client.post(f"{base}/search", json={"query": "What is the tuition for grade 6?"}, headers=h)
+    ).json()
+    assert passages and "85,000" in passages[0]["content"]
+
+    approved = (await client.post(f"{base}/approve", headers=h)).json()
+    assert approved["status"] == "approved" and approved["approved_by"].startswith("api_key:")
+    locked = await client.post(
+        f"{base}/documents", files={"file": ("more.md", b"# More\nText", "text/markdown")}, headers=h
+    )
+    assert locked.json()["error"]["code"] == "knowledge_set_not_draft"
+    revised = await client.post(f"{base}/revise", headers=h)
+    assert (
+        revised.status_code == 201 and revised.json()["version"] == 2 and revised.json()["status"] == "draft"
+    )
+    detail = (await client.get(f"/v1/knowledge-sets/{revised.json()['id']}", headers=h)).json()
+    assert [d["filename"] for d in detail["documents"]] == ["fees.md"]
+    assert len(detail["fact_sheet"]["facts"]) == 2
+
+
+async def test_audit_and_counts_stay_inside_the_workspace(client, new_workspace):
+    _, first = await new_workspace(name="First")
+    _, second = await new_workspace(name="Second")
+    created = (await client.post("/v1/knowledge-sets", json={"name": "Private"}, headers=auth(first))).json()
+    other = await client.get(f"/v1/knowledge-sets/{created['id']}", headers=auth(second))
+    assert other.status_code == 404
+    assert (await client.get("/v1/credits", headers=auth(second))).json()["balance_inr"] == "0"
+    count = await client.get("/v1/visit-slots", headers=auth(second))
+    assert count.json() == []

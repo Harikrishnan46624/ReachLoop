@@ -13,13 +13,20 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from reachloop.channels.whatsapp_cloud import CloudApiWhatsAppSender
 from reachloop.config import Settings
 from reachloop.db.session import Database
 from reachloop.domain.campaigns.templates import TemplateRegistry
+from reachloop.security.agent_tokens import AgentClaims, InvalidAgentToken, verify_agent_token
 from reachloop.security.crypto import API_KEY_PREFIX, hash_api_key
+from reachloop.services.agent_calls import AgentCallService
+from reachloop.services.calls import CallService
 from reachloop.services.campaigns import CampaignService
 from reachloop.services.common import Actor, KeyRing
 from reachloop.services.contact_imports import ContactImportService
+from reachloop.services.dialler import RunService
+from reachloop.services.inbound import WhatsAppInbox
+from reachloop.services.knowledge import KnowledgeService
 
 
 @dataclass
@@ -30,6 +37,13 @@ class Container:
     templates: TemplateRegistry
     campaigns: CampaignService
     imports: ContactImportService
+    calls: CallService
+    knowledge: KnowledgeService
+    agent_calls: AgentCallService
+    runs: RunService
+    inbox: WhatsAppInbox
+    # The Cloud API client for template sync; None while WhatsApp runs in recording mode.
+    whatsapp_cloud: CloudApiWhatsAppSender | None = None
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
 
 
@@ -100,6 +114,10 @@ ALL_ROLES = ("owner", "admin", "campaign_manager", "counsellor", "reviewer", "vi
 ADMIN = ("owner", "admin")
 MANAGE_CAMPAIGNS = ("owner", "admin", "campaign_manager")
 RECORD_OPT_OUTS = ("owner", "admin", "campaign_manager", "counsellor")
+REVIEW_OUTCOMES = ("owner", "admin", "campaign_manager", "reviewer")
+WORK_TASKS = ("owner", "admin", "campaign_manager", "counsellor")
+# Transcripts hold what parents said; reading one is audited.
+READ_TRANSCRIPTS = ("owner", "admin", "campaign_manager", "reviewer", "counsellor")
 
 
 def require(*roles: str) -> Callable[..., Coroutine[Any, Any, RequestContext]]:
@@ -112,3 +130,42 @@ def require(*roles: str) -> Callable[..., Coroutine[Any, Any, RequestContext]]:
         return RequestContext(principal, c)
 
     return dependency
+
+
+# --- The voice agent ----------------------------------------------------------------------------
+
+_AGENT_UNAUTHORIZED = HTTPException(
+    status.HTTP_401_UNAUTHORIZED, "A valid agent token is required.", headers={"WWW-Authenticate": "Bearer"}
+)
+
+
+@dataclass(frozen=True)
+class AgentRequest:
+    """A request from the agent job holding one call attempt's token."""
+
+    claims: AgentClaims
+    container: Container
+
+    def session(self) -> AbstractAsyncContextManager[AsyncSession]:
+        return self.container.db.tenant(self.claims.workspace_id)
+
+    def now(self) -> datetime:
+        return self.container.clock()
+
+
+async def authenticate_agent(
+    attempt_id: UUID,
+    c: Annotated[Container, Depends(container)],
+    authorization: Annotated[str | None, Header()] = None,
+) -> AgentRequest:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise _AGENT_UNAUTHORIZED
+    try:
+        claims = verify_agent_token(
+            c.settings.agent_token_key_bytes, authorization.removeprefix("Bearer ").strip(), now=c.clock()
+        )
+    except InvalidAgentToken:
+        raise _AGENT_UNAUTHORIZED from None
+    if claims.attempt_id != attempt_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This token is for another call attempt.")
+    return AgentRequest(claims, c)

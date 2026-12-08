@@ -1,0 +1,16 @@
+# The approved fact sheet the simulated calls use: the knowledge pack in the agent's prompt and the
+# source the lookup tool searches. It matches evals/retrieval/documents.
+institution_name: Greenfield Academy
+facts:
+  - {category: fees, topic: "Tuition, LKG and UKG", statement: "Rs 68,000 a year, paid in two instalments in April and October"}
+  - {category: fees, topic: "Tuition, Grades 5 to 8", statement: "Rs 85,000 a year, paid in two instalments in April and October"}
+  - {category: fees, topic: "Admission fee", statement: "Rs 25,000, paid once on confirming the seat, not refundable"}
+  - {category: fees, topic: "Application fee", statement: "Rs 1,500, not refundable"}
+  - {category: admissions, topic: "Applications", statement: "Open on 1 December 2026 and close on 31 January 2027"}
+  - {category: admissions, topic: "Assessment", statement: "Grades 1 to 9 take a written assessment in English and Mathematics on Saturdays in February"}
+  - {category: transport, topic: "Bus routes", statement: "Buses cover Kakkanad, Edappally, Aluva, Vyttila, Kaloor and Tripunithura"}
+  - {category: facilities, topic: "Campus", statement: "Smart classrooms, science and robotics labs, a library, a swimming pool and a football ground"}
+  - {category: facilities, topic: "Hostel", statement: "The school has no hostel. Day boarding until 6 pm is available for Grades 5 to 12"}
+  - {category: timings, topic: "School hours", statement: "Monday to Friday, 8:30 am to 3:30 pm"}
+  - {category: timings, topic: "Campus visits", statement: "Saturdays between 10 am and 1 pm, about 45 minutes; book a slot in advance"}
+  - {category: scholarships, topic: "Merit scholarship", statement: "Up to half of the tuition fee for students scoring above 95 percent in the assessment"}

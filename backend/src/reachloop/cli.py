@@ -3,6 +3,10 @@
 python -m reachloop.cli create-workspace --name "Greenfield Academy"
 python -m reachloop.cli create-api-key --workspace <id> --role campaign_manager --name "ops laptop"
 python -m reachloop.cli set-dnd --phone 9876543210 --categories all
+python -m reachloop.cli top-up --workspace <id> --amount 5000 --ref "invoice 2026-041"
+
+Credits are added here, by the platform operator after payment, and never through the API: a
+workspace's own key must not be able to grant itself credit.
 """
 
 from __future__ import annotations
@@ -10,6 +14,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import uuid
+from decimal import Decimal, InvalidOperation
 
 from sqlalchemy.dialects.postgresql import insert
 
@@ -18,6 +23,8 @@ from reachloop.db.models import ROLES, DndEntry
 from reachloop.db.session import Database
 from reachloop.domain.phone import normalize_phone
 from reachloop.security.crypto import LocalKeyWrapper, keyed_hash
+from reachloop.services.billing import balance, top_up
+from reachloop.services.common import Actor
 from reachloop.services.workspaces import create_workspace, issue_api_key
 
 
@@ -76,6 +83,25 @@ async def _set_dnd(args: argparse.Namespace) -> None:
     print(f"DND for {phone.masked}: {categories or 'not registered'}")
 
 
+async def _top_up(args: argparse.Namespace) -> None:
+    try:
+        amount = Decimal(args.amount)
+    except InvalidOperation:
+        raise SystemExit("--amount must be a number of rupees") from None
+    settings = get_settings()
+    workspace_id = uuid.UUID(args.workspace)
+    db = Database(settings.admin_database_url, pool_size=1)
+    try:
+        async with db.tenant(workspace_id) as session:
+            await top_up(
+                session, Actor("system", "operator-cli", "owner"), workspace_id, amount=amount, ref=args.ref
+            )
+            total = await balance(session, workspace_id)
+    finally:
+        await db.dispose()
+    print(f"credited INR {amount}; balance INR {total}")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="reachloop")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -100,6 +126,12 @@ def main(argv: list[str] | None = None) -> None:
     dnd.add_argument("--phone", required=True)
     dnd.add_argument("--categories", default="", help="Comma-separated, e.g. all or education,real_estate")
     dnd.set_defaults(run=_set_dnd)
+
+    credit = commands.add_parser("top-up", help="Add prepaid credit to a workspace after payment")
+    credit.add_argument("--workspace", required=True)
+    credit.add_argument("--amount", required=True, help="Rupees, e.g. 5000")
+    credit.add_argument("--ref", required=True, help="Payment or invoice reference; each is credited once")
+    credit.set_defaults(run=_top_up)
 
     args = parser.parse_args(argv)
     asyncio.run(args.run(args))

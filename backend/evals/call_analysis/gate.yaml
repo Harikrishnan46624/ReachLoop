@@ -1,0 +1,8 @@
+# Release gate for the call analyser (technical design, "Evaluation layers").
+# A run fails if it misses an absolute target or falls further than allowed from baseline.json.
+
+min_label_accuracy: 0.90       # the pilot target: 90% agreement with a human reviewer
+min_schema_valid_rate: 1.0     # every answer must fit the outcome schema after at most one repair
+max_failure_rate: 0.0          # no case may end without an answer
+max_label_accuracy_drop: 0.01  # "a release fails if label accuracy drops more than 1 point"
+max_field_match_drop: 0.02

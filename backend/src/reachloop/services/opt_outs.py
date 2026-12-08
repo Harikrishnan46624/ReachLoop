@@ -31,8 +31,30 @@ async def record_opt_out(
         normalized = normalize_phone(phone, default_region)
     except PhoneError as exc:
         raise invalid(f"phone_{exc.code}", str(exc)) from exc
-    phone_hash = keyed_hash(normalized.e164, hash_key)
+    return await block_phone_hash(
+        session,
+        actor,
+        workspace_id,
+        phone_hash=keyed_hash(normalized.e164, hash_key),
+        masked=normalized.masked,
+        source=source,
+        reason=reason,
+        now=now,
+    )
 
+
+async def block_phone_hash(
+    session: AsyncSession,
+    actor: Actor,
+    workspace_id: uuid.UUID,
+    *,
+    phone_hash: bytes,
+    masked: str,
+    source: str,
+    reason: str | None,
+    now: datetime,
+) -> tuple[OptOut, bool]:
+    """Block a number known by its hash, as the agent's do-not-call tool and the playbook do."""
     current = await session.scalar(
         select(OptOut).where(OptOut.phone_hash == phone_hash, OptOut.reversed_at.is_(None)).with_for_update()
     )
@@ -65,6 +87,6 @@ async def record_opt_out(
         target_type="opt_out",
         target_id=opt_out.id,
         reason=reason,
-        data={"source": source, "phone": normalized.masked},
+        data={"source": source, "phone": masked},
     )
     return opt_out, True

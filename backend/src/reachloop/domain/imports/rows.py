@@ -18,6 +18,7 @@ from reachloop.domain.imports.values import (
     MAX_TEXT,
     blank,
     infer_subject_minor,
+    parse_boolean,
     parse_datetime,
     parse_integer,
     parse_text,
@@ -47,6 +48,7 @@ class CleanContact:
     language: Language | None
     subject_is_minor: bool
     fields: dict[str, Any]  # template-specific fields, JSON-ready
+    whatsapp_opt_in: bool = False  # the file says the person agreed to WhatsApp messages
 
 
 @dataclass(slots=True)
@@ -67,6 +69,8 @@ def _parse(field_type: FieldType, raw: Any, default_region: str) -> Any:
             return parse_integer(raw)
         case FieldType.LANGUAGE:
             return parse_language(raw)
+        case FieldType.BOOLEAN:
+            return parse_boolean(raw)
         case FieldType.STRING:
             return parse_text(raw)
 
@@ -187,6 +191,7 @@ def clean_rows(
                     dob=dob, grade=grade, default=spec.audience.subject_minor_default, today=now.date()
                 ),
                 fields=extra_fields,
+                whatsapp_opt_in=values.get("whatsapp_opt_in") is True,
             )
         )
         result.warnings.extend(warnings)

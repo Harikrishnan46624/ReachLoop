@@ -39,6 +39,7 @@ class FieldType(StrEnum):
     DATE = "date"
     INTEGER = "integer"
     LANGUAGE = "language"
+    BOOLEAN = "boolean"
 
 
 # Fields every campaign has. The importer and the dialler rely on these keys.
@@ -48,6 +49,8 @@ CORE_FIELDS: dict[str, FieldType] = {
     "enquiry_date": FieldType.DATE,
     "enquiry_source": FieldType.STRING,
     "preferred_language": FieldType.LANGUAGE,
+    # Yes in this column is recorded as WhatsApp opt-in, with the import row as proof.
+    "whatsapp_opt_in": FieldType.BOOLEAN,
 }
 MANDATORY_FIELDS = ("phone", "contact_name", "enquiry_date")
 
@@ -68,6 +71,8 @@ class Audience(_Model):
     subject_minor_default: bool = False
     grade_field: Key | None = None
     dob_field: Key | None = None
+    # The field naming the person the call is about (the student), for the opening line.
+    subject_name_field: Key | None = None
 
 
 # --- 2. Goal and script ----------------------------------------------------------------------
@@ -135,6 +140,7 @@ class ToolName(StrEnum):
     SWITCH_LANGUAGE = "switch_language"
     MARK_DO_NOT_CALL = "mark_do_not_call"
     END_CALL = "end_call"
+    RECORD_WHATSAPP_OPT_IN = "record_whatsapp_opt_in"
 
 
 # Opting out and ending the call must always be possible.
@@ -155,6 +161,28 @@ class OutcomeLabel(_Model):
 NO_SUB_LABEL = "none"
 
 
+class OutcomeRef(_Model):
+    """An outcome, optionally narrowed to one sub-label."""
+
+    outcome: Key
+    sub_label: Key | None = None
+
+
+# Evidence an outcome can require: a successful tool call, or a field the analyser filled in.
+Evidence = Annotated[str, Field(pattern=r"^(tool:[a-z_]+|field:[a-z][a-z0-9_]{0,39})$")]
+
+
+class OutcomeRule(_Model):
+    """The analyser's answer is rejected unless the call shows at least one piece of evidence.
+
+    Example: a hot lead needs a booked visit or an application request.
+    """
+
+    when: OutcomeRef
+    require_any: tuple[Evidence, ...] = Field(min_length=1)
+    description: ShortText
+
+
 class OutcomeSpec(_Model):
     labels: tuple[OutcomeLabel, ...] = Field(min_length=2)
     # JSON Schema of the "fields" object the analyser extracts from each call.
@@ -162,6 +190,7 @@ class OutcomeSpec(_Model):
     next_actions: tuple[Key, ...] = Field(min_length=1)
     confidence_threshold: float = Field(0.75, ge=0.5, le=0.99)
     summary_max_chars: int = Field(400, ge=100, le=1000)
+    rules: tuple[OutcomeRule, ...] = ()
 
     @model_validator(mode="after")
     def _check(self) -> OutcomeSpec:
@@ -171,7 +200,33 @@ class OutcomeSpec(_Model):
         if any(NO_SUB_LABEL in label.sub_labels for label in self.labels):
             raise ValueError(f"sub-label {NO_SUB_LABEL!r} is reserved for labels without sub-labels")
         _check_strict_object_schema(self.fields_schema, "fields_schema")
+        self._check_rules()
         return self
+
+    def _check_rules(self) -> None:
+        fields = set(self.fields_schema.get("properties", {}))
+        seen: set[tuple[str, str | None]] = set()
+        for rule in self.rules:
+            ref = (rule.when.outcome, rule.when.sub_label)
+            if ref in seen:
+                raise ValueError(f"two outcome rules for {ref}")
+            seen.add(ref)
+            label = self.label(rule.when.outcome)
+            if label is None:
+                raise ValueError(f"outcome rule for unknown outcome {rule.when.outcome!r}")
+            if rule.when.sub_label is not None and rule.when.sub_label not in label.sub_labels:
+                raise ValueError(f"outcome {label.key!r} has no sub-label {rule.when.sub_label!r}")
+            for evidence in rule.require_any:
+                kind, _, name = evidence.partition(":")
+                if kind == "field" and name not in fields:
+                    raise ValueError(f"outcome rule needs unknown field {name!r}")
+
+    def rules_for(self, outcome: str, sub_label: str) -> list[OutcomeRule]:
+        return [
+            rule
+            for rule in self.rules
+            if rule.when.outcome == outcome and rule.when.sub_label in (None, sub_label)
+        ]
 
     def sub_label_values(self) -> set[str]:
         values = {NO_SUB_LABEL}
@@ -240,9 +295,7 @@ class PlaybookStep(_Model):
         return self
 
 
-class PlaybookTrigger(_Model):
-    outcome: Key
-    sub_label: Key | None = None
+PlaybookTrigger = OutcomeRef
 
 
 class PlaybookRule(_Model):
@@ -304,6 +357,11 @@ class CampaignSpec(_Model):
         missing_tools = REQUIRED_TOOLS - set(self.tools)
         if missing_tools:
             raise ValueError(f"tools {sorted(t.value for t in missing_tools)} are required")
+        for rule in self.outcome.rules:
+            for evidence in rule.require_any:
+                kind, _, name = evidence.partition(":")
+                if kind == "tool" and name not in {t.value for t in self.tools}:
+                    raise ValueError(f"outcome rule needs tool {name!r}, which the campaign does not offer")
         self._check_playbook()
         if len(set(self.caller_id_ids)) != len(self.caller_id_ids):
             raise ValueError("caller IDs repeat")
@@ -321,7 +379,7 @@ class CampaignSpec(_Model):
                 raise ValueError(f"contact field {key!r} must have type {CORE_FIELDS[key].value}")
             if key not in CORE_FIELDS and field.type is FieldType.PHONE:
                 raise ValueError("only the phone field may have type phone")
-        for ref in (self.audience.grade_field, self.audience.dob_field):
+        for ref in (self.audience.grade_field, self.audience.dob_field, self.audience.subject_name_field):
             if ref is not None and ref not in by_key:
                 raise ValueError(f"audience refers to unknown contact field {ref!r}")
         if self.audience.dob_field and by_key[self.audience.dob_field].type is not FieldType.DATE:

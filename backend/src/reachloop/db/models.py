@@ -188,6 +188,8 @@ class WhatsAppTemplateRecord(Base):
     category: Mapped[str] = mapped_column(String(20))
     status: Mapped[str] = mapped_column(String(20), server_default="pending")
     provider_template_id: Mapped[str | None] = mapped_column(String(100))
+    # Named variables in the approved body, from the provider. None: not synced yet.
+    body_parameters: Mapped[list[str] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -379,7 +381,48 @@ class CampaignContact(Base):
     tried_bands: Mapped[list[str]] = mapped_column(ARRAY(String(24)), server_default=text("'{}'"))
     last_attempt_at: Mapped[datetime | None]
     next_eligible_at: Mapped[datetime | None]
+    # A time the person asked to be called at. Band rotation does not apply to it.
+    callback_at: Mapped[datetime | None]
     final_outcome: Mapped[str | None] = mapped_column(String(40))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+RUN_STATUSES = ("running", "paused", "completed", "stopped")
+
+
+class CampaignRun(Base):
+    """One period of calling for a campaign. Starting the first run is a human approval step.
+
+    At most one run per campaign is running or paused. The dialler finds running campaigns
+    across workspaces only through dialler_runs(); RLS is enabled but not forced, as on
+    journey_jobs, so that function's owner can see them.
+    """
+
+    __tablename__ = "campaign_runs"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "id"),
+        _tenant_fk(["campaign_id"], "campaigns"),
+        _tenant_fk(["campaign_version_id"], "campaign_versions", ondelete="RESTRICT"),
+        CheckConstraint(_one_of("status", RUN_STATUSES), name="status"),
+        Index(
+            "uq_campaign_runs_active",
+            "campaign_id",
+            unique=True,
+            postgresql_where=text("status IN ('running', 'paused')"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    campaign_id: Mapped[uuid.UUID]
+    campaign_version_id: Mapped[uuid.UUID]
+    status: Mapped[str] = mapped_column(String(20), server_default="running")
+    started_by: Mapped[str] = mapped_column(String(100))
+    started_at: Mapped[datetime]
+    paused_at: Mapped[datetime | None]
+    pause_reason: Mapped[str | None] = mapped_column(String(200))
+    completed_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -400,6 +443,8 @@ class KnowledgeSet(Base):
     version: Mapped[int] = mapped_column(server_default=text("1"))
     status: Mapped[str] = mapped_column(String(20), server_default="draft")
     fact_sheet: Mapped[dict[str, Any] | None]
+    # The model that embedded the chunks; queries must be embedded with the same one.
+    embedding_model: Mapped[str | None] = mapped_column(String(100))
     approved_by: Mapped[str | None] = mapped_column(String(100))
     approved_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = _created()
@@ -409,6 +454,7 @@ class KnowledgeDocument(Base):
     __tablename__ = "knowledge_documents"
     __table_args__ = (
         UniqueConstraint("workspace_id", "id"),
+        UniqueConstraint("knowledge_set_id", "sha256"),
         _tenant_fk(["knowledge_set_id"], "knowledge_sets"),
     )
 
@@ -418,6 +464,9 @@ class KnowledgeDocument(Base):
     filename: Mapped[str] = mapped_column(String(255))
     object_key: Mapped[str] = mapped_column(String(300))
     sha256: Mapped[str] = mapped_column(String(64))
+    content_type: Mapped[str | None] = mapped_column(String(100))
+    size_bytes: Mapped[int | None]
+    chunk_count: Mapped[int] = mapped_column(server_default=text("0"))
     created_at: Mapped[datetime] = _created()
 
 
@@ -512,6 +561,7 @@ class Outcome(Base):
             _one_of("validation_status", ("valid", "needs_review", "reviewed")), name="validation"
         ),
         CheckConstraint("confidence >= 0 AND confidence <= 1", name="confidence"),
+        Index(None, "workspace_id", "validation_status", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = _id()
@@ -520,15 +570,23 @@ class Outcome(Base):
     label: Mapped[str] = mapped_column(String(40))
     sub_label: Mapped[str] = mapped_column(String(40))
     confidence: Mapped[Decimal] = mapped_column(Numeric(4, 3))
+    language: Mapped[str | None] = mapped_column(String(10))
     fields: Mapped[dict[str, Any]]
     summary: Mapped[str] = mapped_column(Text)
     next_action: Mapped[str] = mapped_column(String(40))
     validation_status: Mapped[str] = mapped_column(String(20))
     model_id: Mapped[str] = mapped_column(String(100))
     prompt_version: Mapped[str] = mapped_column(String(40))
+    # How the answer was produced: prompt hash, model confidence, conflicts, validation errors, cost.
+    analysis: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     reviewed_by: Mapped[str | None] = mapped_column(String(100))
     reviewed_at: Mapped[datetime | None]
     review_label: Mapped[str | None] = mapped_column(String(40))
+    # The reviewer's corrected outcome. The model's answer stays in the columns above, so each
+    # correction is a labelled example for the evaluation dataset.
+    review: Mapped[dict[str, Any] | None]
+    # When the playbook was planned for this outcome. It runs once: on a valid answer, or after review.
+    actioned_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = _created()
 
 
@@ -551,18 +609,29 @@ class Message(Base):
     channel: Mapped[str] = mapped_column(String(20))
     template_name: Mapped[str] = mapped_column(String(100))
     provider_message_id: Mapped[str | None] = mapped_column(String(200))
+    template_language: Mapped[str | None] = mapped_column(String(10))
     status: Mapped[str] = mapped_column(String(20), server_default="queued")
     cost_inr: Mapped[Decimal | None]
     idempotency_key: Mapped[str] = mapped_column(String(200))
+    error: Mapped[str | None] = mapped_column(String(200))
+    sent_at: Mapped[datetime | None]
+    delivered_at: Mapped[datetime | None]
+    read_at: Mapped[datetime | None]
+    replied_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
+
+
+TASK_KINDS = ("follow_up", "review", "question", "reply")
 
 
 class Task(Base):
     __tablename__ = "tasks"
     __table_args__ = (
         _tenant_fk(["contact_id"], "contacts"),
+        _tenant_fk(["outcome_id"], "outcomes"),
         CheckConstraint(_one_of("status", ("open", "acknowledged", "done", "cancelled")), name="status"),
+        CheckConstraint(_one_of("kind", TASK_KINDS), name="kind"),
         Index(None, "workspace_id", "status", "due_at"),
     )
 
@@ -572,10 +641,185 @@ class Task(Base):
     campaign_id: Mapped[uuid.UUID | None]
     outcome_id: Mapped[uuid.UUID | None]
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    kind: Mapped[str] = mapped_column(String(20), server_default="follow_up")
     reason: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(20), server_default="open")
     due_at: Mapped[datetime]
     acknowledged_at: Mapped[datetime | None]
+    acknowledged_by: Mapped[str | None] = mapped_column(String(100))
+    completed_at: Mapped[datetime | None]
+    completed_by: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = _created()
+
+
+JOB_KINDS = ("analyse_call", "playbook_step")
+JOB_STATUSES = ("scheduled", "running", "done", "skipped", "failed")
+
+
+class JourneyJob(Base):
+    """One durable step of a contact's journey: analysing a call, or one playbook step.
+
+    Workers claim due jobs through claim_journey_jobs() and run each inside its workspace.
+    The idempotency key makes planning a step twice harmless. The design's Temporal journey
+    workflow will drive the same steps; until then this table is the queue and the retry store.
+    """
+
+    __tablename__ = "journey_jobs"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "idempotency_key"),
+        _tenant_fk(["contact_id"], "contacts"),
+        _tenant_fk(["campaign_id"], "campaigns"),
+        _tenant_fk(["campaign_version_id"], "campaign_versions", ondelete="RESTRICT"),
+        _tenant_fk(["call_attempt_id"], "call_attempts"),
+        _tenant_fk(["outcome_id"], "outcomes"),
+        CheckConstraint(_one_of("kind", JOB_KINDS), name="kind"),
+        CheckConstraint(_one_of("status", JOB_STATUSES), name="status"),
+        Index("ix_journey_jobs_due", "run_at", postgresql_where=text("status IN ('scheduled', 'running')")),
+        Index(None, "contact_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    contact_id: Mapped[uuid.UUID]
+    campaign_id: Mapped[uuid.UUID]
+    campaign_version_id: Mapped[uuid.UUID]
+    call_attempt_id: Mapped[uuid.UUID | None]
+    outcome_id: Mapped[uuid.UUID | None]
+    kind: Mapped[str] = mapped_column(String(30))
+    # For playbook steps: the trigger, the step index, its action and its parameters.
+    step: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    idempotency_key: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(20), server_default="scheduled")
+    run_at: Mapped[datetime]
+    attempts: Mapped[int] = mapped_column(server_default=text("0"))
+    locked_until: Mapped[datetime | None]
+    last_error: Mapped[str | None] = mapped_column(String(500))
+    result: Mapped[dict[str, Any] | None]
+    finished_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+# --- Visits and the agent's tool calls -------------------------------------------------------
+
+
+class VisitSlot(Base):
+    """A campus visit time the institution offers. The agent lists and books these."""
+
+    __tablename__ = "visit_slots"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "id"),
+        _tenant_fk(["campaign_id"], "campaigns"),
+        CheckConstraint("ends_at > starts_at", name="times"),
+        CheckConstraint("capacity >= 1 AND booked >= 0 AND booked <= capacity", name="capacity"),
+        CheckConstraint(_one_of("status", ("open", "closed")), name="status"),
+        Index(None, "workspace_id", "starts_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    campaign_id: Mapped[uuid.UUID | None]  # None: offered to every campaign in the workspace
+    label: Mapped[str] = mapped_column(String(100), server_default="Campus visit")
+    starts_at: Mapped[datetime]
+    ends_at: Mapped[datetime]
+    capacity: Mapped[int] = mapped_column(server_default=text("10"))  # visitors, not families
+    booked: Mapped[int] = mapped_column(server_default=text("0"))
+    status: Mapped[str] = mapped_column(String(20), server_default="open")
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class VisitBooking(Base):
+    """A visit booked during a call. One per call attempt, so a repeated tool call books once."""
+
+    __tablename__ = "visit_bookings"
+    __table_args__ = (
+        UniqueConstraint("call_attempt_id"),
+        _tenant_fk(["slot_id"], "visit_slots", ondelete="RESTRICT"),
+        _tenant_fk(["contact_id"], "contacts"),
+        _tenant_fk(["call_attempt_id"], "call_attempts"),
+        CheckConstraint("visitors >= 1 AND visitors <= 10", name="visitors"),
+        CheckConstraint(_one_of("status", ("booked", "cancelled")), name="status"),
+        Index(None, "slot_id"),
+        Index(None, "contact_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    slot_id: Mapped[uuid.UUID]
+    contact_id: Mapped[uuid.UUID]
+    campaign_id: Mapped[uuid.UUID | None]
+    call_attempt_id: Mapped[uuid.UUID | None]
+    visitors: Mapped[int]
+    status: Mapped[str] = mapped_column(String(20), server_default="booked")
+    created_at: Mapped[datetime] = _created()
+
+
+class ToolInvocation(Base):
+    """Every tool call the agent made, valid or not, in order. Append-only."""
+
+    __tablename__ = "tool_invocations"
+    __table_args__ = (
+        _tenant_fk(["call_attempt_id"], "call_attempts"),
+        Index(None, "call_attempt_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    call_attempt_id: Mapped[uuid.UUID]
+    name: Mapped[str] = mapped_column(String(40))
+    arguments: Mapped[dict[str, Any]]
+    ok: Mapped[bool]
+    result: Mapped[dict[str, Any] | None]
+    error: Mapped[str | None] = mapped_column(String(500))
+    latency_ms: Mapped[int]
+    created_at: Mapped[datetime] = _created()
+
+
+# --- WhatsApp provider account and inbound events --------------------------------------------
+
+
+class WhatsAppAccount(Base):
+    """A workspace's WhatsApp Business number at the provider. The access token is encrypted."""
+
+    __tablename__ = "whatsapp_accounts"
+    __table_args__ = (
+        UniqueConstraint("workspace_id"),
+        UniqueConstraint("phone_number_id"),
+        CheckConstraint(_one_of("status", ("active", "disabled")), name="status"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    phone_number_id: Mapped[str] = mapped_column(String(40))
+    waba_id: Mapped[str] = mapped_column(String(40))
+    display_number: Mapped[str] = mapped_column(String(20))
+    access_token_ciphertext: Mapped[bytes]
+    status: Mapped[str] = mapped_column(String(20), server_default="active")
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class InboundEvent(Base):
+    """A webhook event, stored before it is processed. The raw payload is encrypted: it holds
+    phone numbers and message text."""
+
+    __tablename__ = "inbound_events"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "provider", "external_id"),
+        CheckConstraint(_one_of("provider", ("whatsapp",)), name="provider"),
+        CheckConstraint(_one_of("kind", ("status", "message")), name="kind"),
+        Index(None, "workspace_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    provider: Mapped[str] = mapped_column(String(20))
+    kind: Mapped[str] = mapped_column(String(20))
+    external_id: Mapped[str] = mapped_column(String(200))
+    payload_ciphertext: Mapped[bytes]
+    processed_at: Mapped[datetime | None]
+    result: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime] = _created()
 
 
@@ -601,10 +845,23 @@ class UsageRecord(Base):
 
 
 class CreditEntry(Base):
-    """Prepaid credit ledger. The balance is the sum of deltas; rows are never edited."""
+    """Prepaid credit ledger. The balance is the sum of deltas; rows are never edited.
+
+    A charge carries the ref of what it pays for (call:<attempt id>, message:<id>), so the same
+    thing is never charged twice.
+    """
 
     __tablename__ = "credit_ledger"
-    __table_args__ = (Index(None, "workspace_id", "created_at"),)
+    __table_args__ = (
+        Index(None, "workspace_id", "created_at"),
+        Index(
+            "uq_credit_ledger_ref",
+            "workspace_id",
+            "ref",
+            unique=True,
+            postgresql_where=text("ref IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = _id()
     workspace_id: Mapped[uuid.UUID] = _workspace()

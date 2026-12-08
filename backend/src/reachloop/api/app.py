@@ -9,15 +9,25 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from reachloop import __version__
+from reachloop.api.agent_routes import router as agent_router
 from reachloop.api.deps import Container
+from reachloop.api.mvp_routes import router as mvp_router
+from reachloop.api.post_call_routes import router as post_call_router
 from reachloop.api.routes import router
+from reachloop.channels.whatsapp_cloud import CloudApiWhatsAppSender
 from reachloop.config import Settings, get_settings
 from reachloop.db.session import Database
 from reachloop.domain.campaigns.templates import template_registry
+from reachloop.runtime import build_embedder, build_fact_sheet_extractor, build_gateway, build_reranker
 from reachloop.security.crypto import LocalKeyWrapper
+from reachloop.services.agent_calls import AgentCallService
+from reachloop.services.calls import CallService
 from reachloop.services.campaigns import CampaignService
 from reachloop.services.common import KeyRing, ServiceError
 from reachloop.services.contact_imports import ContactImportService
+from reachloop.services.dialler import RunService
+from reachloop.services.inbound import WhatsAppInbox
+from reachloop.services.knowledge import KnowledgeService
 from reachloop.services.workspaces import TableDndRegistry
 from reachloop.storage.objects import LocalObjectStore
 
@@ -29,15 +39,40 @@ def build_container(settings: Settings) -> Container:
         raise RuntimeError("Production key management and object storage are not configured yet.")
     keyring = KeyRing(LocalKeyWrapper(settings.master_key_bytes))
     templates = template_registry()
+    store = LocalObjectStore(settings.object_dir)
+    db = Database(settings.database_url)
+    calls = CallService(keyring, store)
+    knowledge = KnowledgeService(
+        keyring,
+        store,
+        build_embedder(settings),
+        build_fact_sheet_extractor(settings, build_gateway(settings)),
+        reranker=build_reranker(settings),
+        max_upload_bytes=settings.max_upload_bytes,
+    )
+    cloud = (
+        CloudApiWhatsAppSender(graph_url=settings.whatsapp_graph_url, version=settings.whatsapp_graph_version)
+        if settings.whatsapp_mode == "cloud_api"
+        else None
+    )
     return Container(
         settings=settings,
-        db=Database(settings.database_url),
+        db=db,
         keyring=keyring,
         templates=templates,
         campaigns=CampaignService(templates),
-        imports=ContactImportService(
-            settings, keyring, LocalObjectStore(settings.object_dir), TableDndRegistry()
+        imports=ContactImportService(settings, keyring, store, TableDndRegistry()),
+        calls=calls,
+        knowledge=knowledge,
+        agent_calls=AgentCallService(settings, keyring, calls, knowledge, templates),
+        runs=RunService(settings),
+        inbox=WhatsAppInbox(
+            db,
+            keyring,
+            phone_hash_key=settings.phone_hash_key_bytes,
+            default_region=settings.default_phone_region,
         ),
+        whatsapp_cloud=cloud,
     )
 
 
@@ -64,4 +99,7 @@ def create_app(settings: Settings | None = None, container: Container | None = N
         return {"status": "ok", "version": __version__}
 
     app.include_router(router)
+    app.include_router(post_call_router)
+    app.include_router(mvp_router)
+    app.include_router(agent_router)
     return app

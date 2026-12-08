@@ -1,0 +1,20 @@
+{"id": "apply_deadline", "question": "When do applications close for next year?", "expect": "close on 31 January 2027"}
+{"id": "application_fee", "question": "application fee amount", "expect": "application fee is Rs 1,500"}
+{"id": "lkg_age", "question": "minimum age for LKG admission", "expect": "3 years and 6 months"}
+{"id": "entrance_test", "question": "is there an entrance test for grade 3", "expect": "written assessment in English and Mathematics"}
+{"id": "grade11_cutoff", "question": "marks needed for grade 11 science", "expect": "at least 75"}
+{"id": "documents", "question": "which documents do we need for admission", "expect": "Birth certificate"}
+{"id": "fee_grade6", "question": "tuition fee for grade 6", "expect": "85,000"}
+{"id": "fee_lkg", "question": "LKG annual fees", "expect": "68,000"}
+{"id": "fee_science", "question": "grade 11 science tuition", "expect": "1,10,000"}
+{"id": "admission_fee", "question": "one time admission fee", "expect": "Rs 25,000"}
+{"id": "instalments", "question": "can fees be paid in instalments", "expect": "two instalments"}
+{"id": "sibling", "question": "discount for the second child sibling", "expect": "10 percent sibling concession"}
+{"id": "bus_route", "question": "does the school bus come to Aluva", "expect": "Aluva"}
+{"id": "bus_fee", "question": "monthly transport charge for grade 2", "expect": "2,400"}
+{"id": "timings", "question": "what are the school hours", "expect": "8:30 am to 3:30 pm"}
+{"id": "visit_days", "question": "when can we visit the campus", "expect": "Saturdays between 10 am and 1 pm"}
+{"id": "swimming", "question": "is there a swimming pool", "expect": "swimming pool"}
+{"id": "scholarship", "question": "merit scholarship details", "expect": "50 percent of the tuition"}
+{"id": "hostel", "question": "hostel facility for boarders", "expect": "does not have a hostel"}
+{"id": "contact", "question": "admissions office phone number", "expect": "0484 200 1234"}

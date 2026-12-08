@@ -21,6 +21,7 @@ SAMPLE_OUTCOME = {
         "visitors": 2,
         "questions": ["fees", "transport"],
         "objection": None,
+        "application_requested": False,
     },
     "summary": "Father keen. Campus visit booked Saturday 10:30 with mother. Asked about fees and the Kakkanad bus.",
     "next_action": "send_visit_confirmation",
@@ -36,8 +37,11 @@ def spec_dict() -> dict:
 
 def test_admissions_template_is_registered():
     template = template_registry().get("admissions")
-    assert template.meta.version == "1.0.0"
-    assert template_registry().get("admissions", "1.0.0") is template
+    assert template.meta.version == "1.2.0"
+    assert template_registry().get("admissions", "1.2.0") is template
+    assert template_registry().get("admissions", "1.1.0").spec.outcome.rules
+    # Older versions stay loadable: published campaigns keep pointing at them.
+    assert template_registry().get("admissions", "1.0.0").spec.outcome.rules == ()
     with pytest.raises(TemplateNotFound):
         template_registry().get("admissions", "9.9.9")
     with pytest.raises(TemplateNotFound):

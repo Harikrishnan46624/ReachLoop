@@ -1,0 +1,62 @@
+# Model registry: providers, models, prices and the route each purpose takes.
+#
+# Changing a model id, price or route is a release: it runs the analyser regression
+# evaluation first (python -m reachloop.evals.call_analysis), as the technical design requires.
+#
+# Prices are rupees per million tokens, before GST, from Sarvam's pricing page on 8 Dec 2026.
+# Sarvam marks them introductory "through the end of 2026"; update them when that ends.
+
+providers:
+  sarvam:
+    kind: openai_compatible
+    base_url: https://api.sarvam.ai/v1
+    # Sarvam's reference lists both headers; sending both is accepted.
+    auth_headers: [authorization, api-subscription-key]
+    api_key_setting: sarvam_api_key
+
+models:
+  sarvam-105b:
+    provider: sarvam
+    name: sarvam-105b
+    context_tokens: 128000
+    reasoning_effort: low
+    price_inr_per_million: {input: "10", cached_input: "0.25", output: "25"}
+    introductory_price_until: 2026-12-31
+
+  sarvam-105b-conversations:
+    provider: sarvam
+    name: sarvam-105b-conversations
+    context_tokens: 32000
+    reasoning_effort: null  # the conversations model ignores reasoning levels
+    price_inr_per_million: {input: "10", cached_input: "0.25", output: "25"}
+    introductory_price_until: 2026-12-31
+
+# A route lists models in order: the first is primary, the rest are fallbacks.
+# A second provider joins call_analysis once one is contracted.
+routes:
+  call_analysis:
+    models: [sarvam-105b]
+    timeout_seconds: 60
+    retries: 3
+    max_input_tokens: 40000
+    max_output_tokens: 2000
+    temperature: 0.2
+
+  # Extracts the fact sheet from an institution's documents; people review it before use.
+  fact_sheet:
+    models: [sarvam-105b]
+    timeout_seconds: 120
+    retries: 3
+    max_input_tokens: 40000
+    max_output_tokens: 6000
+    temperature: 0.1
+
+  # The in-call model, used here by text-mode conversation simulations. Live calls reach it
+  # through the LiveKit Sarvam plugin with the same budgets (technical design, "Model gateway").
+  voice_agent:
+    models: [sarvam-105b-conversations]
+    timeout_seconds: 8
+    retries: 1
+    max_input_tokens: 12000
+    max_output_tokens: 150
+    temperature: 0.4

@@ -1,0 +1,96 @@
+"""The dialler process: places calls for running campaigns.
+
+    python -m reachloop.dialler
+
+It connects as the restricted application role and finds running campaigns only through the
+dialler_runs() function. With LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET set it
+dispatches voice agent jobs to LiveKit; without them it records the jobs and starts none, so a
+development machine never places a real call by accident.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+from collections.abc import Callable
+from datetime import UTC, datetime
+
+from reachloop.config import Settings, export_vendor_env, get_settings
+from reachloop.db.session import Database
+from reachloop.domain.campaigns.templates import template_registry
+from reachloop.runtime import build_embedder, build_fact_sheet_extractor, build_gateway, build_reranker
+from reachloop.security.crypto import LocalKeyWrapper
+from reachloop.services.agent_calls import AgentCallService
+from reachloop.services.calls import CallService
+from reachloop.services.common import KeyRing
+from reachloop.services.dialler import Dialler, Dispatcher, LiveKitDispatcher, RecordingDispatcher
+from reachloop.services.knowledge import KnowledgeService
+from reachloop.storage.objects import LocalObjectStore
+
+logger = logging.getLogger("reachloop.dialler")
+
+
+def build_dispatcher(settings: Settings) -> Dispatcher:
+    if all(os.environ.get(name) for name in ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")):
+        return LiveKitDispatcher(agent_name=settings.agent_name, api_url=settings.public_api_url)
+    if settings.env == "prod":
+        raise RuntimeError("LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET are required in production.")
+    logger.warning("LiveKit is not configured: dial jobs are recorded and no call is placed")
+    return RecordingDispatcher()
+
+
+def build_dialler(
+    settings: Settings,
+    *,
+    db: Database,
+    dispatcher: Dispatcher,
+    clock: Callable[[], datetime] | None = None,
+) -> Dialler:
+    if settings.env == "prod":
+        raise RuntimeError("Production key management and object storage are not configured yet.")
+    keyring = KeyRing(LocalKeyWrapper(settings.master_key_bytes))
+    store = LocalObjectStore(settings.object_dir)
+    calls = CallService(keyring, store)
+    knowledge = KnowledgeService(
+        keyring,
+        store,
+        build_embedder(settings),
+        build_fact_sheet_extractor(settings, build_gateway(settings)),
+        reranker=build_reranker(settings),
+    )
+    agent_calls = AgentCallService(settings, keyring, calls, knowledge, template_registry())
+    return Dialler(settings, db, calls, agent_calls, dispatcher, clock or (lambda: datetime.now(UTC)))
+
+
+async def serve(settings: Settings, stop: asyncio.Event) -> None:
+    db = Database(settings.database_url)
+    dispatcher = build_dispatcher(settings)
+    dialler = build_dialler(settings, db=db, dispatcher=dispatcher)
+    logger.info("dialler started")
+    try:
+        while not stop.is_set():
+            try:
+                await dialler.tick()
+            except Exception:  # noqa: BLE001  a database blip must not end the dialler
+                logger.exception("dialler tick failed; retrying")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), settings.dialler_poll_seconds)
+    finally:
+        if isinstance(dispatcher, LiveKitDispatcher):
+            await dispatcher.close()
+        await db.dispose()
+        logger.info("dialler stopped")
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    export_vendor_env()
+    stop = asyncio.Event()
+    with contextlib.suppress(KeyboardInterrupt):
+        asyncio.run(serve(get_settings(), stop))
+
+
+if __name__ == "__main__":
+    main()

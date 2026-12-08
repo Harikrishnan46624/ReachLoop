@@ -1,0 +1,9 @@
+# Logical voices in campaign specs -> Sarvam text-to-speech model and speaker.
+# Bulbul v4 Flash has no Malayalam voice, so Malayalam uses Bulbul v3 (technical design,
+# "Agent session configuration"). Speakers are starting choices; confirm them by listening
+# on narrowband test calls before the pilot.
+
+voices:
+  asha_en: {language: en-IN, model: "bulbul:v4-flash", speaker: ishita_en_customer, pace: 0.93}
+  asha_hi: {language: hi-IN, model: "bulbul:v4-flash", speaker: ishita_enhi_customer, pace: 0.93}
+  asha_ml: {language: ml-IN, model: "bulbul:v3", speaker: kavya, pace: 0.93}

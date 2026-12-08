@@ -42,6 +42,23 @@ def parse_integer(value: Any) -> int:
     raise ValueError("not a whole number")
 
 
+_YES = {"yes", "y", "true", "1", "opted in", "opt in", "agreed", "ok", "हाँ", "हां", "അതെ"}
+_NO = {"no", "n", "false", "0", "opted out", "not agreed", "नहीं", "ഇല്ല"}
+
+
+def parse_boolean(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int | float) and value in (0, 1):
+        return bool(value)
+    text = str(value).strip().casefold()
+    if text in _YES:
+        return True
+    if text in _NO:
+        return False
+    raise ValueError("not yes or no")
+
+
 def parse_datetime(value: Any, tz: tzinfo) -> datetime:
     """Parse a date or date-time cell. Naive values are read in `tz`.
 
