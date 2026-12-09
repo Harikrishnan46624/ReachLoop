@@ -209,7 +209,8 @@ class Contact(Base):
     phone_ciphertext: Mapped[bytes]
     phone_hash: Mapped[bytes]
     phone_last4: Mapped[str] = mapped_column(String(4))
-    name: Mapped[str] = mapped_column(String(200))
+    # None: the list gave no name; the agent opens with the line written for that case.
+    name: Mapped[str | None] = mapped_column(String(200))
     language: Mapped[str | None] = mapped_column(String(10))
     subject_is_minor: Mapped[bool]
     enquiry_at: Mapped[datetime | None]
@@ -591,11 +592,16 @@ class Outcome(Base):
 
 
 class Message(Base):
+    """An outbound message. `kind` is "template" for a follow-up the playbook started, or "session"
+    for a free reply inside the service window a person's own message opened; session replies do
+    not count towards the daily follow-up cap."""
+
     __tablename__ = "messages"
     __table_args__ = (
         UniqueConstraint("workspace_id", "idempotency_key"),
         _tenant_fk(["contact_id"], "contacts"),
         CheckConstraint(_one_of("channel", CHANNELS[1:]), name="channel"),
+        CheckConstraint(_one_of("kind", ("template", "session")), name="kind"),
         CheckConstraint(
             _one_of("status", ("queued", "sent", "delivered", "read", "replied", "failed")), name="status"
         ),
@@ -607,6 +613,8 @@ class Message(Base):
     contact_id: Mapped[uuid.UUID]
     campaign_id: Mapped[uuid.UUID | None]
     channel: Mapped[str] = mapped_column(String(20))
+    kind: Mapped[str] = mapped_column(String(20), server_default="template")
+    # The template's name, or "reply:<what it answered>" for a session reply.
     template_name: Mapped[str] = mapped_column(String(100))
     provider_message_id: Mapped[str | None] = mapped_column(String(200))
     template_language: Mapped[str | None] = mapped_column(String(10))
@@ -652,12 +660,14 @@ class Task(Base):
     created_at: Mapped[datetime] = _created()
 
 
-JOB_KINDS = ("analyse_call", "playbook_step")
+JOB_KINDS = ("analyse_call", "playbook_step", "whatsapp_reply", "assistant_turn")
 JOB_STATUSES = ("scheduled", "running", "done", "skipped", "failed")
 
 
 class JourneyJob(Base):
-    """One durable step of a contact's journey: analysing a call, or one playbook step.
+    """One durable step of a contact's journey: analysing a call, one playbook step, the
+    WhatsApp reply to a person's own message, or an assistant turn (the AI's answer to typed
+    messages, or its follow-up after an analysed call).
 
     Workers claim due jobs through claim_journey_jobs() and run each inside its workspace.
     The idempotency key makes planning a step twice harmless. The design's Temporal journey
@@ -730,7 +740,8 @@ class VisitSlot(Base):
 
 
 class VisitBooking(Base):
-    """A visit booked during a call. One per call attempt, so a repeated tool call books once."""
+    """A visit booked during a call (one per call attempt, so a repeated tool call books once) or
+    on WhatsApp, where call_attempt_id is None."""
 
     __tablename__ = "visit_bookings"
     __table_args__ = (
@@ -776,17 +787,31 @@ class ToolInvocation(Base):
     created_at: Mapped[datetime] = _created()
 
 
-# --- WhatsApp provider account and inbound events --------------------------------------------
+# --- WhatsApp numbers, routing and inbound events ---------------------------------------------
 
 
 class WhatsAppAccount(Base):
-    """A workspace's WhatsApp Business number at the provider. The access token is encrypted."""
+    """A WhatsApp Business number a workspace connected, to send from instead of the platform's.
+
+    A workspace has at most one active number; without one it sends from the platform's number.
+    The access token is encrypted with the workspace's key and erased when the number is
+    disconnected or replaced. The row stays, so replies and STOP sent to that number still reach
+    the workspace through whatsapp_account_workspace, a SECURITY DEFINER lookup.
+    """
 
     __tablename__ = "whatsapp_accounts"
     __table_args__ = (
-        UniqueConstraint("workspace_id"),
         UniqueConstraint("phone_number_id"),
-        CheckConstraint(_one_of("status", ("active", "disabled")), name="status"),
+        CheckConstraint(_one_of("status", ("active", "disconnected")), name="status"),
+        CheckConstraint(
+            "status = 'disconnected' OR access_token_ciphertext IS NOT NULL", name="active_has_token"
+        ),
+        Index(
+            "uq_whatsapp_accounts_active_workspace",
+            "workspace_id",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _id()
@@ -794,10 +819,29 @@ class WhatsAppAccount(Base):
     phone_number_id: Mapped[str] = mapped_column(String(40))
     waba_id: Mapped[str] = mapped_column(String(40))
     display_number: Mapped[str] = mapped_column(String(20))
-    access_token_ciphertext: Mapped[bytes]
+    access_token_ciphertext: Mapped[bytes | None]
     status: Mapped[str] = mapped_column(String(20), server_default="active")
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
+
+
+class WhatsAppSend(Base):
+    """A message sent from the platform's WhatsApp number, and the workspace that sent it.
+
+    Workspaces without a number of their own share this one, so a webhook names only the
+    provider's message id and the person's phone. These rows route it back to the right workspace
+    through SECURITY DEFINER lookups (whatsapp_message_workspace, whatsapp_recipient_workspaces),
+    so row-level security on the table is enabled but not forced. The phone is kept only as its
+    keyed hash.
+    """
+
+    __tablename__ = "whatsapp_sends"
+    __table_args__ = (Index(None, "phone_hash", "sent_at"),)
+
+    provider_message_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    phone_hash: Mapped[bytes]
+    sent_at: Mapped[datetime]
 
 
 class InboundEvent(Base):
@@ -821,6 +865,74 @@ class InboundEvent(Base):
     processed_at: Mapped[datetime | None]
     result: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime] = _created()
+
+
+# --- Conversation memory ---------------------------------------------------------------------
+
+TURN_SPEAKERS = ("person", "assistant", "agent", "counsellor", "system")
+
+
+class ConversationTurn(Base):
+    """One entry in a contact's timeline: a WhatsApp message in or out, or an analysed call.
+
+    The text is encrypted: it holds what people wrote and said. `source_ref` names what the entry
+    records (the provider's message id, a reply job, a call attempt), so recording it twice is
+    harmless. Rows go with the contact when it is erased.
+    """
+
+    __tablename__ = "conversation_turns"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "source_ref"),
+        _tenant_fk(["contact_id"], "contacts"),
+        CheckConstraint(_one_of("channel", ("whatsapp", "call")), name="channel"),
+        CheckConstraint(_one_of("speaker", TURN_SPEAKERS), name="speaker"),
+        Index(None, "contact_id", "at"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    contact_id: Mapped[uuid.UUID]
+    # Not a foreign key: the timeline outlives a deleted campaign.
+    campaign_id: Mapped[uuid.UUID | None]
+    channel: Mapped[str] = mapped_column(String(20))
+    speaker: Mapped[str] = mapped_column(String(20))
+    # text, tap, form, reply, template or call
+    kind: Mapped[str] = mapped_column(String(20))
+    content_ciphertext: Mapped[bytes]
+    at: Mapped[datetime]
+    source_ref: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = _created()
+
+
+class ContactMemory(Base):
+    """The assistant's notes on one contact, and the state of their WhatsApp conversation.
+
+    The notes (summary, facts, open items, next step) are encrypted JSON, rewritten whole by each
+    assistant turn; `version` makes two turns that overlap retry instead of overwriting each other.
+    `last_inbound_at` and `last_inbound_number` say whether the 24-hour service window is open
+    and which number a reply must come from (None: the platform's). A counsellor can pause the
+    assistant for this contact; their typed messages then become tasks.
+    """
+
+    __tablename__ = "contact_memories"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "contact_id"),
+        _tenant_fk(["contact_id"], "contacts"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    contact_id: Mapped[uuid.UUID]
+    memory_ciphertext: Mapped[bytes | None]
+    version: Mapped[int] = mapped_column(server_default=text("0"))
+    model: Mapped[str | None] = mapped_column(String(100))
+    prompt_version: Mapped[str | None] = mapped_column(String(40))
+    last_inbound_at: Mapped[datetime | None]
+    last_inbound_number: Mapped[str | None] = mapped_column(String(40))
+    assistant_paused_at: Mapped[datetime | None]
+    assistant_paused_by: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
 
 
 # --- Usage, credits, audit -------------------------------------------------------------------

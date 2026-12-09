@@ -42,7 +42,7 @@ class FieldType(StrEnum):
     BOOLEAN = "boolean"
 
 
-# Fields every campaign has. The importer and the dialler rely on these keys.
+# Fields with a fixed meaning: the importer and the dialler read them by key.
 CORE_FIELDS: dict[str, FieldType] = {
     "phone": FieldType.PHONE,
     "contact_name": FieldType.STRING,
@@ -52,7 +52,10 @@ CORE_FIELDS: dict[str, FieldType] = {
     # Yes in this column is recorded as WhatsApp opt-in, with the import row as proof.
     "whatsapp_opt_in": FieldType.BOOLEAN,
 }
-MANDATORY_FIELDS = ("phone", "contact_name", "enquiry_date")
+# Only the number is needed for every row. A contact without a name gets the opening line
+# written for that case; one without an enquiry date has no enquiry proof, so a promotional
+# campaign does not call it until consent is recorded (compliance.eligibility).
+MANDATORY_FIELDS = ("phone",)
 
 
 class ContactField(_Model):
@@ -109,6 +112,9 @@ class Disclosure(_Model):
     """The fixed, approved opening line per language. It is spoken verbatim, never generated."""
 
     opening: dict[Language, LongText]
+    # Spoken instead of `opening` when the contact's name is not known, so it cannot use
+    # {contact_name}. Needed for every language when the contact name is not a required field.
+    opening_without_contact_name: dict[Language, LongText] = {}
 
     @model_validator(mode="after")
     def _check(self) -> Disclosure:
@@ -116,7 +122,20 @@ class Disclosure(_Model):
             unknown = set(_PLACEHOLDER.findall(line)) - DISCLOSURE_PLACEHOLDERS
             if unknown:
                 raise ValueError(f"{language.value} opening uses unknown placeholders {sorted(unknown)}")
+        for language, line in self.opening_without_contact_name.items():
+            used = set(_PLACEHOLDER.findall(line))
+            unknown = used - DISCLOSURE_PLACEHOLDERS
+            if unknown:
+                raise ValueError(
+                    f"{language.value} opening without a contact name uses unknown placeholders "
+                    f"{sorted(unknown)}"
+                )
+            if "contact_name" in used:
+                raise ValueError(f"{language.value} opening without a contact name uses {{contact_name}}")
         return self
+
+    def uses_subject_name_without_contact(self) -> bool:
+        return any("{subject_name}" in line for line in self.opening_without_contact_name.values())
 
 
 class Script(_Model):
@@ -384,6 +403,32 @@ class CampaignSpec(_Model):
                 raise ValueError(f"audience refers to unknown contact field {ref!r}")
         if self.audience.dob_field and by_key[self.audience.dob_field].type is not FieldType.DATE:
             raise ValueError("the audience dob_field must have type date")
+        self._check_openings_without_contact_name(by_key)
+
+    def _check_openings_without_contact_name(self, by_key: dict[str, ContactField]) -> None:
+        """A contact may arrive without a name, so every language needs a line that does not use one."""
+        name = by_key.get("contact_name")
+        if name is not None and name.required:
+            return
+        missing = [
+            lang.value
+            for lang in self.persona.languages
+            if lang not in self.disclosure.opening_without_contact_name
+        ]
+        if missing:
+            raise ValueError(
+                "the contact name is optional, so each language needs an opening without it; "
+                f"missing for {', '.join(missing)}"
+            )
+        # Without a contact name, {subject_name} has nothing to fall back on.
+        subject = self.audience.subject_name_field
+        if self.disclosure.uses_subject_name_without_contact() and (
+            subject is None or not by_key[subject].required
+        ):
+            raise ValueError(
+                "an opening without a contact name may use {subject_name} only when the audience's "
+                "subject_name_field is a required field"
+            )
 
     def _check_playbook(self) -> None:
         declared = {t.name for t in self.whatsapp_templates}

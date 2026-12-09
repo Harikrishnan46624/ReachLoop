@@ -1,8 +1,11 @@
-"""What the control plane and the voice agent exchange over the agent API.
+"""What the control plane and the voice agent exchange.
 
-The agent job receives an AgentContext when it starts, sends every tool call for validation and
-recording, and reports one CallResult at the end. The agent holds no database credentials: these
-messages are all it knows about the workspace.
+The voice agent runs on Sarvam Voice Agents. The dialler builds an AgentContext for each call and
+sends what the agent needs (the opening line, the instructions, a token for this attempt) with the
+request that places it. During the call the agent's tools send every tool call to the agent API
+for validation and recording; at the end Sarvam posts the call's result to a webhook, which is
+turned into one CallResult. The agent holds no database credentials: these messages are all it
+knows about the workspace.
 """
 
 from __future__ import annotations
@@ -36,50 +39,28 @@ class VoiceSettings(_Model):
     pace: float = 0.93
 
 
-class SttSettings(_Model):
-    model: str = "saaras:v4"
-    stream_type: str = "fast"
-    mode: str = "transcribe"
-    sample_rate: int = 16000
-    vad_min_silence_ms: int = 400
-    keyterms: list[str] = Field(default_factory=list, max_length=10)
-
-
-class LlmSettings(_Model):
-    model: str = "sarvam-105b-conversations"
-    max_output_tokens: int = 150
-    temperature: float = 0.4
-    request_timeout_seconds: float = 8.0
-    first_token_seconds: float = 1.5
-
-
 class CallLimits(_Model):
-    ringing_timeout_seconds: int = 30
+    # The Sarvam app's own maximum call length must be no longer than hard_stop_seconds.
     soft_wrap_seconds: int = 180
     hard_stop_seconds: int = 480
-    max_tool_steps: int = 2
-    user_turn_limit_seconds: float = 45.0
-    endpointing_min_delay: float = 0.25
-    endpointing_max_delay: float = 2.0
-    false_interruption_timeout: float = 1.5
 
 
 class AgentContext(_Model):
     attempt_id: UUID
-    room_name: str
-    call_to: str  # E.164; sent only to the agent job holding this attempt's token
+    call_to: str  # E.164; sent only to Sarvam, to place this call, and to this attempt's token
+    contact_name: str | None  # None when the enquiry gave no name: the agent must not guess one
     caller_number: str | None
-    sip_trunk_ids: list[str]
+    # The Sarvam telephony connection the caller number is on: a caller ID's own (its trunk_ref),
+    # else the platform's. None when neither is set up.
+    connection_id: str | None
     opening_language: str
     opening_text: str  # the approved disclosure line, spoken verbatim
     languages: list[str]
-    voices: dict[str, VoiceSettings]
     instructions: str
     prompt_ref: str
     prompt_sha256: str
     tools: list[ToolSpec]
-    stt: SttSettings
-    llm: LlmSettings
+    keyterms: list[str] = Field(default_factory=list, max_length=10)  # speech recognition hotwords
     limits: CallLimits
     # Text every spoken figure must come from: the knowledge pack, the call context, the opening.
     grounding_sources: list[str]
@@ -105,7 +86,12 @@ class ToolResponse(_Model):
 
 
 class UsageReport(_Model):
-    """What one dial used, for the cost of its step. Sent on every result, answered or not."""
+    """What one dial used, for the cost of its step, beyond its connected time.
+
+    Sarvam Voice Agents prices a call per connected minute, speech and model included, so a call
+    placed through it reports none of these: its cost lines come from the connected time alone.
+    An agent that runs its own speech and model reports them here.
+    """
 
     stt_seconds: float = Field(default=0, ge=0)
     stt_model: ModelName | None = None
@@ -117,9 +103,6 @@ class UsageReport(_Model):
     llm_input_tokens: int = Field(default=0, ge=0)
     llm_cached_tokens: int = Field(default=0, ge=0)
     llm_output_tokens: int = Field(default=0, ge=0)
-    # The agent job's time in the room, and the SIP leg's time from the dial; both include ringing.
-    session_seconds: float = Field(default=0, ge=0, le=86_400)
-    sip_seconds: float = Field(default=0, ge=0, le=86_400)
 
 
 class CallResult(_Model):

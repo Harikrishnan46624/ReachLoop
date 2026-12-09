@@ -76,11 +76,7 @@ async def test_admissions_campaign_end_to_end(client, new_workspace, admin_db, a
     assert uploaded["row_count"] == 6
     mapping = uploaded["suggested_mapping"]
     assert mapping["phone"] == "Mobile number" and mapping["student_dob"] is None
-    assert {f["key"] for f in uploaded["fields"] if f["required"]} >= {
-        "phone",
-        "contact_name",
-        "enquiry_date",
-    }
+    assert {f["key"] for f in uploaded["fields"] if f["required"]} == {"phone", "student_name"}
 
     # 3. Commit.
     commit = await client.post(
@@ -285,6 +281,81 @@ async def test_admissions_campaign_end_to_end(client, new_workspace, admin_db, a
         "campaign.published",
         "opt_out.recorded",
     ]
+
+
+async def test_a_list_of_student_names_and_numbers_is_enough(client, new_workspace, admin_db):
+    """No parent name, grade, source or date: the stated date becomes enquiry proof, marked as stated."""
+    workspace_id, key = await new_workspace()
+    h = auth(key)
+    campaign = (await client.post("/v1/campaigns", json={"name": "Walk-ins"}, headers=h)).json()
+    csv = "Name,Mobile\nAnanya,9876543220\nArjun,9876543221\n"
+
+    async def upload() -> dict:
+        response = await client.post(
+            "/v1/contact-imports",
+            data={"campaign_id": campaign["id"]},
+            files={"file": ("walk-ins.csv", csv.encode(), "text/csv")},
+            headers=h,
+        )
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    first = await upload()
+    mapping = first["suggested_mapping"]
+    assert (mapping["student_name"], mapping["phone"], mapping["contact_name"]) == ("Name", "Mobile", None)
+    future = await client.post(
+        f"/v1/contact-imports/{first['id']}/commit",
+        json={"mapping": mapping, "stated_enquiry_date": "2026-12-20"},
+        headers=h,
+    )
+    assert future.status_code == 422
+    assert future.json()["error"]["code"] == "enquiry_date_in_future"
+
+    commit = await client.post(
+        f"/v1/contact-imports/{first['id']}/commit",
+        json={"mapping": mapping, "stated_enquiry_date": "2026-12-07"},
+        headers=h,
+    )
+    assert commit.status_code == 200, commit.text
+    report = commit.json()["report"]
+    assert (report["rejected"], report["added_to_campaign"]) == (0, 2)
+    assert (report["enquiry_date_stated"], report["no_enquiry_date"]) == (2, 0)
+    assert report["stated_enquiry_date"] == "2026-12-07"
+    assert report["issues"] == []
+    # The stated date is part of the request: a retry with another date is refused.
+    retry = await client.post(
+        f"/v1/contact-imports/{first['id']}/commit",
+        json={"mapping": mapping, "stated_enquiry_date": "2026-12-06"},
+        headers=h,
+    )
+    assert retry.status_code == 409
+
+    async with admin_db.tenant(workspace_id) as session:
+        contacts = list(await session.scalars(select(Contact).where(Contact.workspace_id == workspace_id)))
+        consents = list(
+            await session.scalars(select(ConsentRecord).where(ConsentRecord.workspace_id == workspace_id))
+        )
+    assert {c.name for c in contacts} == {None}
+    assert {c.fields["student_name"] for c in contacts} == {"Ananya", "Arjun"}
+    assert len(consents) == 2
+    assert all(c.proof_ref.endswith(":enquiry_date_stated_at_import") for c in consents)
+
+    # Without a stated date the contacts are added, but there is no enquiry to call them on.
+    csv = "Student name,Mobile\nDiya,9876543222\n"
+    second = await upload()
+    commit = await client.post(
+        f"/v1/contact-imports/{second['id']}/commit", json={"mapping": second["suggested_mapping"]}, headers=h
+    )
+    assert commit.status_code == 200, commit.text
+    report = commit.json()["report"]
+    assert (report["added_to_campaign"], report["no_enquiry_date"], report["stated_enquiry_date"]) == (
+        1,
+        1,
+        None,
+    )
+    preview = (await client.get(f"/v1/campaigns/{campaign['id']}/eligibility", headers=h)).json()
+    assert preview["open_contacts"] == 3
+    assert preview["blocks"]["no_consent_or_enquiry"] == 1
 
 
 async def test_workspaces_cannot_reach_each_other(client, new_workspace):

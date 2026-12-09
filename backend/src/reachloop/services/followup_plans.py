@@ -50,6 +50,7 @@ async def enqueue_playbook(
                 "index": step.index,
                 "action": step.action.value,
                 "template": step.template,
+                "anchor": step.anchor.value,
                 "task_due_at": step.task_due_at.isoformat() if step.task_due_at else None,
             },
             "idempotency_key": f"playbook:{source_key}:{step.index}",

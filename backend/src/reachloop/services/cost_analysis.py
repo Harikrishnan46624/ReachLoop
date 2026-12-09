@@ -13,8 +13,10 @@ Four levels, each a list of flat rows that export to CSV as they are:
   cost-to-serve measure (pilot estimate ₹3.85, target ₹2.5 or less at scale).
 
 Cost is grouped by category, the part of a usage kind before the colon: voice (speech-to-text and
-text-to-speech), llm, livekit, telephony, whatsapp, embedding. Knowledge-set work (document
-embeddings, fact-sheet drafting) belongs to a workspace, not a campaign: it appears in lines only.
+text-to-speech), llm, sarvam (the voice agent), telephony, whatsapp, embedding. Any other kind,
+such as LiveKit time recorded before calls moved to Sarvam, counts as other. Knowledge-set work
+(document embeddings, fact-sheet drafting) belongs to a workspace, not a campaign: it appears in
+lines only.
 """
 
 from __future__ import annotations
@@ -41,7 +43,7 @@ from reachloop.db.models import (
 )
 from reachloop.services.common import not_found
 
-CATEGORIES = ("voice", "llm", "livekit", "telephony", "whatsapp", "embedding")
+CATEGORIES = ("voice", "llm", "sarvam", "telephony", "whatsapp", "embedding")
 # The design's cost-to-serve target for a connected minute at scale.
 TARGET_PER_CONNECTED_MINUTE_INR = Decimal("2.5")
 _ZERO = Decimal(0)

@@ -102,6 +102,8 @@ export const IMPORT_COUNTS: { key: string; label: string }[] = [
   { key: "unchanged", label: "Existing contacts unchanged" },
   { key: "already_in_campaign", label: "Already in the campaign" },
   { key: "whatsapp_opt_ins", label: "WhatsApp opt-ins recorded" },
+  { key: "enquiry_date_stated", label: "Enquiry date from the date you entered" },
+  { key: "no_enquiry_date", label: "No enquiry date" },
   { key: "minors", label: "Flagged as minors (agent speaks to a parent)" },
   { key: "dnd_registered", label: "Registered on DND" },
   { key: "skipped_opted_out", label: "Skipped: opted out" },

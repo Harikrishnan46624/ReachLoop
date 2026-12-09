@@ -6,13 +6,11 @@ import base64
 import binascii
 import hashlib
 import hmac
-import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from dotenv import dotenv_values
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Settings files, later ones overriding earlier ones: the repository root, backend/, then the
@@ -20,14 +18,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 ENV_FILES: tuple[Path, ...] = (_BACKEND_DIR.parent / ".env", _BACKEND_DIR / ".env", Path(".env"))
 
-# Variables the LiveKit and Sarvam SDKs read from the process environment themselves.
-VENDOR_ENV = (
-    "LIVEKIT_URL",
-    "LIVEKIT_API_KEY",
-    "LIVEKIT_API_SECRET",
-    "SARVAM_API_KEY",
-    "REACHLOOP_AGENT_NAME",
-)
+# An id Sarvam gives an org, workspace, app or telephony connection. Ids go into request paths,
+# so nothing that could change the path (a slash, "..") is accepted.
+SARVAM_ID = r"^[A-Za-z0-9][A-Za-z0-9_\-:]{0,99}$"
 
 
 def _decode_key(value: str, *, exact: int | None = None, minimum: int = 32) -> bytes:
@@ -73,7 +66,9 @@ class Settings(BaseSettings):
     analyser_prompt_version: str = "1.0.0"
 
     fact_sheet_prompt_version: str = "1.0.0"
-    agent_prompt_version: str = "1.0.0"
+    # 1.1.0 carries on from the person's earlier WhatsApp chats and calls.
+    agent_prompt_version: str = "1.1.0"
+    assistant_prompt_version: str = "1.0.0"
 
     # Embeddings for knowledge search. "hashing" is a development stand-in that the app refuses in
     # production; "openai_compatible" calls {embedding_base_url}/embeddings, for example a BGE-M3
@@ -89,24 +84,59 @@ class Settings(BaseSettings):
     worker_batch_size: int = 20
     worker_concurrency: int = 5
 
-    # The dialler (python -m reachloop.dialler). LiveKit credentials come from LIVEKIT_URL,
-    # LIVEKIT_API_KEY and LIVEKIT_API_SECRET; without them the dialler records dispatches only.
+    # The dialler (python -m reachloop.dialler). It places calls through Sarvam Voice Agents (the
+    # sarvam_* settings below); without them it records dispatches only.
     dialler_poll_seconds: float = 2.0
-    dial_starts_per_tick: int = 5  # Sarvam rejects WebSocket bursts, so new calls ramp up
+    dial_starts_per_tick: int = 5  # Sarvam dials about 2 calls a second by default: ramp up
     platform_max_concurrent_calls: int = 300
-    agent_name: str = "reachloop-outbound"
-    # Where the agent reaches this API, and the secret its per-call tokens are signed with.
+    # Where Sarvam reaches this API: the agent's tools, and the result of every call. Sarvam
+    # calls it from the internet, so in any real use this is a public HTTPS address. The secret
+    # signs the per-call tokens those requests carry.
     public_api_url: str = "http://127.0.0.1:8000"
     agent_token_key: SecretStr | None = None
-    livekit_sip_trunk_ids: str = ""  # comma-separated outbound trunk ids, primary first
     min_credit_balance_inr: str = "50"
+    # The platform's own calling number. A campaign that attaches no caller ID of its own calls
+    # from it, over sarvam_connection_id; a workspace that registers caller IDs can attach those
+    # instead. Its series (140 or 1600) comes from the number itself, and calls from it pass the
+    # same dial checks as a workspace's: a number outside both series is blocked for every campaign.
+    platform_caller_number: str | None = Field(default=None, pattern=r"^\+\d{8,15}$")
+    platform_caller_declaration_ref: str | None = Field(default=None, max_length=200)
+
+    # Sarvam Voice Agents (apps.sarvam.ai): the voice agent runs on Sarvam, which places each call
+    # from the number on a telephony connection and posts the result to /v1/webhooks/sarvam/calls.
+    # The org, workspace, app and connection ids are in the Sarvam dashboard. The API key is the
+    # Voice Agents key (Settings > API Key there), not the speech API key above.
+    sarvam_agents_url: str = "https://apps.sarvam.ai"
+    sarvam_agents_api_key: SecretStr | None = None
+    sarvam_org_id: str | None = Field(default=None, pattern=SARVAM_ID)
+    sarvam_workspace_id: str | None = Field(default=None, pattern=SARVAM_ID)
+    sarvam_app_id: str | None = Field(default=None, pattern=SARVAM_ID)
+    sarvam_app_version: int | None = Field(default=None, ge=1)  # a committed version of the app
+    sarvam_connection_id: str | None = Field(default=None, pattern=SARVAM_ID)  # the platform's number
+    sarvam_call_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
 
     # WhatsApp Cloud API, reached directly or through a Business Solution Provider that exposes it.
+    # This is the platform's number: every workspace sends from it and receives replies on it,
+    # unless the workspace connects a WhatsApp Business number of its own (PUT /v1/whatsapp-account).
+    # Use a system-user access token: the temporary token from the Meta app dashboard expires
+    # after a day.
     whatsapp_mode: Literal["recording", "cloud_api"] = "recording"
     whatsapp_graph_url: str = "https://graph.facebook.com"
     whatsapp_graph_version: str = "v23.0"
+    whatsapp_phone_number_id: str | None = Field(default=None, pattern=r"^\d{5,40}$")
+    whatsapp_business_account_id: str | None = Field(default=None, pattern=r"^\d{5,40}$")  # template sync
+    whatsapp_access_token: SecretStr | None = None
+    whatsapp_display_number: str | None = Field(default=None, max_length=20)  # shown to workspaces
     whatsapp_app_secret: SecretStr | None = None  # signs webhooks
     whatsapp_verify_token: SecretStr | None = None  # answers the webhook subscription check
+    # Open the visit booking and course enquiry Flows in replies from the platform's number. Turn
+    # on only after `reachloop whatsapp publish-flows` has published them on its business account.
+    whatsapp_flows: bool = False
+    # The WhatsApp assistant answers typed messages with the model (services/assistant.py) and
+    # follows up after calls; taps, forms and STOP stay rule-based. Off: typed messages become
+    # counsellor tasks, as before. Messages that arrive within the debounce get one answer.
+    whatsapp_assistant: bool = True
+    assistant_debounce_seconds: float = Field(4.0, ge=0, le=60)
 
     @field_validator("phone_hash_key")
     @classmethod
@@ -119,6 +149,16 @@ class Settings(BaseSettings):
     def _check_master_key(cls, value: SecretStr) -> SecretStr:
         _decode_key(value.get_secret_value(), exact=32)
         return value
+
+    @model_validator(mode="after")
+    def _check_whatsapp(self) -> Settings:
+        token = self.whatsapp_access_token.get_secret_value().strip() if self.whatsapp_access_token else ""
+        if self.whatsapp_mode == "cloud_api" and not (self.whatsapp_phone_number_id and token):
+            raise ValueError(
+                "REACHLOOP_WHATSAPP_MODE=cloud_api needs REACHLOOP_WHATSAPP_PHONE_NUMBER_ID and "
+                "REACHLOOP_WHATSAPP_ACCESS_TOKEN"
+            )
+        return self
 
     @property
     def phone_hash_key_bytes(self) -> bytes:
@@ -136,30 +176,19 @@ class Settings(BaseSettings):
         return hmac.new(self.master_key_bytes, b"reachloop agent tokens v1", hashlib.sha256).digest()
 
     @property
-    def sip_trunk_ids(self) -> list[str]:
-        return [t.strip() for t in self.livekit_sip_trunk_ids.split(",") if t.strip()]
+    def sarvam_calling_configured(self) -> bool:
+        """True when the dialler can ask Sarvam to place calls: key, app and a connection."""
+        key = self.sarvam_agents_api_key.get_secret_value().strip() if self.sarvam_agents_api_key else ""
+        return bool(
+            key
+            and self.sarvam_org_id
+            and self.sarvam_workspace_id
+            and self.sarvam_app_id
+            and self.sarvam_app_version
+            and self.sarvam_connection_id
+        )
 
 
 @lru_cache
 def get_settings() -> Settings:
     return Settings()  # type: ignore[call-arg]  # keys come from the environment
-
-
-def export_vendor_env(env_file: str | Path | None = None) -> None:
-    """Put the vendor SDKs' variables into the process environment, for the dialler and agent worker.
-
-    Settings reads the .env files itself, but the LiveKit and Sarvam SDKs read only the process
-    environment. This copies their variables from the same file without overriding anything already
-    set, and lets REACHLOOP_SARVAM_API_KEY stand in for the SDK's SARVAM_API_KEY.
-    """
-    values: dict[str, str] = {}
-    for path in ENV_FILES if env_file is None else (Path(env_file),):
-        if path.is_file():
-            values.update({k: v for k, v in dotenv_values(path).items() if v})
-    for name in VENDOR_ENV:
-        if not os.environ.get(name) and values.get(name):
-            os.environ[name] = values[name]
-    if not os.environ.get("SARVAM_API_KEY"):
-        key = os.environ.get("REACHLOOP_SARVAM_API_KEY") or values.get("REACHLOOP_SARVAM_API_KEY")
-        if key:
-            os.environ["SARVAM_API_KEY"] = key

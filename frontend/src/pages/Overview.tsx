@@ -5,10 +5,10 @@ import {
   useCampaigns,
   useCredits,
   useKnowledgeSets,
+  usePlatformCallerId,
   useReviewQueue,
   useTasks,
   useVisitSlots,
-  useWhatsappAccount,
   useWhatsappTemplates,
   useWorkspace,
 } from "../api/queries";
@@ -52,8 +52,8 @@ export function Overview() {
   const campaigns = useCampaigns();
   const credits = useCredits();
   const callerIds = useCallerIds();
+  const platformCaller = usePlatformCallerId();
   const knowledge = useKnowledgeSets();
-  const account = useWhatsappAccount();
   const templates = useWhatsappTemplates();
   const review = useReviewQueue();
   const tasks = useTasks("open");
@@ -63,6 +63,9 @@ export function Overview() {
   if (workspace.error) return <ErrorBox error={workspace.error} />;
 
   const readyCallers = (callerIds.data ?? []).filter((c) => c.status === "active" && c.declaration_ref);
+  const platformReady = Boolean(
+    platformCaller.data?.number_e164 && platformCaller.data.declared && platformCaller.data.series,
+  );
   const approvedKnowledge = (knowledge.data ?? []).filter((k) => k.status === "approved");
   const approvedTemplates = (templates.data ?? []).filter((t) => t.status === "approved");
   const balance = Number(credits.data?.balance_inr ?? 0);
@@ -81,9 +84,11 @@ export function Overview() {
       to: "/settings?tab=compliance",
     },
     {
-      done: readyCallers.length > 0,
-      label: "Declare a caller ID",
-      detail: "140-series for promotional campaigns, 1600-series for service campaigns.",
+      done: readyCallers.length > 0 || platformReady,
+      label: "Choose a calling number",
+      detail: platformReady
+        ? "Campaigns call from ReachLoop's number unless you register and attach your own."
+        : "Register your own caller ID: 140-series for promotional campaigns, 1600-series for service campaigns.",
       to: "/settings?tab=compliance",
     },
     {
@@ -91,12 +96,6 @@ export function Overview() {
       label: "Approve a knowledge set",
       detail: "Upload fee sheets and brochures; the agent answers only from approved facts.",
       to: "/knowledge",
-    },
-    {
-      done: Boolean(account.data),
-      label: "Connect WhatsApp",
-      detail: "Your WhatsApp Business number sends confirmations and reminders.",
-      to: "/settings?tab=whatsapp",
     },
     {
       done: approvedTemplates.length > 0,

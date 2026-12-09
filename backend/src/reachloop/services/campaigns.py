@@ -28,7 +28,7 @@ from reachloop.domain.campaigns.spec import CampaignSpec
 from reachloop.domain.campaigns.templates import TemplateNotFound, TemplateRegistry
 from reachloop.domain.compliance.eligibility import evaluate_dial
 from reachloop.services.common import Actor, audit, conflict, invalid, not_found
-from reachloop.services.dial_facts import load_dial_facts
+from reachloop.services.dial_facts import DialingNumber, dialing_number, load_dial_facts
 
 
 def spec_digest(spec_json: dict[str, Any]) -> str:
@@ -44,8 +44,10 @@ def _validation_details(error: ValidationError) -> list[dict[str, Any]]:
 
 
 class CampaignService:
-    def __init__(self, templates: TemplateRegistry) -> None:
+    def __init__(self, templates: TemplateRegistry, *, platform_number: DialingNumber | None = None) -> None:
         self._templates = templates
+        # The platform's calling number, for campaigns that attach no caller ID of their own.
+        self._platform_number = platform_number
 
     async def create(
         self,
@@ -229,6 +231,7 @@ class CampaignService:
                 for c in callers
             },
             knowledge_approved=knowledge_approved,
+            platform_caller=self._platform_number.info() if self._platform_number else None,
             approved_whatsapp_templates=frozenset((n, lang) for n, lang in approved.all()),
         )
 
@@ -257,7 +260,8 @@ class CampaignService:
                 )
             )
         ).all()
-        facts = await load_dial_facts(session, spec, rows, now=now)
+        number = await dialing_number(session, spec, self._platform_number)
+        facts = await load_dial_facts(session, spec, rows, now=now, number=number)
 
         reasons = Counter[str]()
         callable_now = permanently_blocked = 0

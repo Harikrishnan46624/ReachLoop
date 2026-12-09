@@ -2,6 +2,11 @@
 
 Shared by the eligibility preview, the dialler and the callback tool, so all three apply the
 same rules to the same data.
+
+The number a call goes out from is the campaign's first active caller ID when the campaign
+attaches any (the workspace's own numbers), and otherwise the platform's number. A campaign that
+attaches caller IDs never falls back to the platform's number, even when none of them is active:
+switching numbers is the workspace's decision, not something that happens on its own.
 """
 
 from __future__ import annotations
@@ -9,19 +14,64 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from reachloop.db.models import CallerId, CampaignContact, ConsentRecord, Contact, OptOut
+from reachloop.config import Settings
+from reachloop.db.models import CallAttempt, CallerId, CampaignContact, ConsentRecord, Contact, OptOut
+from reachloop.domain.campaigns.publish_checks import CallerIdInfo
 from reachloop.domain.campaigns.spec import CampaignSpec
 from reachloop.domain.compliance.eligibility import DialFacts
 from reachloop.domain.compliance.rules import ConsentBasis
-from reachloop.services.workspaces import chunked
+from reachloop.services.workspaces import caller_series, chunked
+
+
+@dataclass(frozen=True, slots=True)
+class DialingNumber:
+    """The number a call shows: one of the workspace's caller IDs, or the platform's number."""
+
+    number_e164: str
+    series: str | None  # "140" or "1600"; None for a number in neither series
+    declared: bool
+    trunk_ref: str | None = None  # the caller ID's own trunk, tried before the platform's
+    caller_id_id: uuid.UUID | None = None  # None for the platform's number
+
+    @property
+    def source(self) -> Literal["own", "platform"]:
+        return "platform" if self.caller_id_id is None else "own"
+
+    @classmethod
+    def of(cls, caller: CallerId) -> DialingNumber:
+        return cls(
+            number_e164=caller.number_e164,
+            series=caller.series,
+            declared=caller.declaration_ref is not None,
+            trunk_ref=caller.trunk_ref,
+            caller_id_id=caller.id,
+        )
+
+    def info(self) -> CallerIdInfo:
+        return CallerIdInfo(series=self.series, declared=self.declared, active=True)
+
+
+def platform_number(settings: Settings) -> DialingNumber | None:
+    """The platform's calling number from the settings, or None while it is not set up."""
+    number = settings.platform_caller_number
+    if not number:
+        return None
+    return DialingNumber(
+        number_e164=number,
+        series=caller_series(number),
+        declared=bool(settings.platform_caller_declaration_ref),
+    )
 
 
 async def active_caller(session: AsyncSession, spec: CampaignSpec) -> CallerId | None:
+    """The campaign's first active caller ID of the workspace's own, if it attaches any."""
     if not spec.caller_id_ids:
         return None
     return await session.scalar(
@@ -32,18 +82,36 @@ async def active_caller(session: AsyncSession, spec: CampaignSpec) -> CallerId |
     )
 
 
+async def dialing_number(
+    session: AsyncSession, spec: CampaignSpec, platform: DialingNumber | None
+) -> DialingNumber | None:
+    """The number the campaign's next call goes out from; None when it has none to use."""
+    if not spec.caller_id_ids:
+        return platform
+    caller = await active_caller(session, spec)
+    return DialingNumber.of(caller) if caller is not None else None
+
+
+async def attempt_number(
+    session: AsyncSession, attempt: CallAttempt, spec: CampaignSpec, platform: DialingNumber | None
+) -> DialingNumber | None:
+    """The number a call attempt goes out from, as the dialler chose it when it opened the attempt."""
+    if attempt.caller_id_id is not None:
+        caller = await session.get(CallerId, attempt.caller_id_id)
+        return DialingNumber.of(caller) if caller is not None else None
+    return platform if not spec.caller_id_ids else None
+
+
 async def load_dial_facts(
     session: AsyncSession,
     spec: CampaignSpec,
     rows: Sequence[tuple[CampaignContact, Contact]],
     *,
     now: datetime,
-    caller: CallerId | None = None,
+    number: DialingNumber | None,
     requested_callbacks: frozenset[uuid.UUID] = frozenset(),
 ) -> dict[uuid.UUID, DialFacts]:
-    """DialFacts per contact id. `caller` defaults to the campaign's first active caller ID."""
-    if caller is None:
-        caller = await active_caller(session, spec)
+    """DialFacts per contact id, for calls from `number` (see dialing_number)."""
     contact_ids = [contact.id for _, contact in rows]
     consents: dict[uuid.UUID, set[ConsentBasis]] = defaultdict(set)
     opted_out: set[bytes] = set()
@@ -73,8 +141,8 @@ async def load_dial_facts(
             campaign_type=spec.campaign_type,
             sector=spec.sector,
             calling=spec.calling,
-            caller_id_series=caller.series if caller else None,
-            caller_id_declared=bool(caller and caller.declaration_ref),
+            caller_id_series=number.series if number else None,
+            caller_id_declared=bool(number and number.declared),
             contact_invalid=contact.invalid_reason is not None,
             opted_out=contact.phone_hash in opted_out,
             dnd_categories=frozenset(contact.dnd_categories) if contact.dnd_categories is not None else None,

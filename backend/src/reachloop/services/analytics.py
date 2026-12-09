@@ -143,7 +143,7 @@ async def export_csv(session: AsyncSession, campaign_id: uuid.UUID) -> tuple[str
             .outerjoin(latest, (latest.c.contact_id == Contact.id) & (latest.c.n == 1))
             .outerjoin(visit, visit.c.contact_id == Contact.id)
             .where(CampaignContact.campaign_id == campaign_id)
-            .order_by(Contact.name)
+            .order_by(Contact.name.nulls_last())
         )
     ).all()
     out = io.StringIO()
@@ -152,7 +152,7 @@ async def export_csv(session: AsyncSession, campaign_id: uuid.UUID) -> tuple[str
     for link, contact, label, summary, visit_at in rows:
         writer.writerow(
             [
-                _cell(contact.name),
+                _cell(contact.name or ""),
                 masked_from_last4(contact.phone_last4),
                 link.status,
                 link.attempts,

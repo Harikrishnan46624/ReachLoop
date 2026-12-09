@@ -22,6 +22,7 @@ import type {
   OptOutOut,
   Outcome,
   Passage,
+  PlatformCallerId,
   ReviewIn,
   ReviewItem,
   Task,
@@ -34,8 +35,10 @@ import type {
   VisitBooking,
   VisitSlot,
   VisitSlotIn,
-  WhatsAppAccount,
   WhatsAppAccountIn,
+  WhatsAppLibrary,
+  WhatsAppNumber,
+  WhatsAppProfile,
   WhatsAppTemplateRecord,
   Workspace,
 } from "./types";
@@ -88,10 +91,15 @@ export const api = {
     return request<ContactImport>("/v1/contact-imports", { method: "POST", form, timeoutMs: SLOW });
   },
   contactImport: (importId: UUID) => request<ContactImport>(`/v1/contact-imports/${id(importId)}`),
-  commitImport: (importId: UUID, mapping: Record<string, string | null>, keepUnmapped: boolean) =>
+  commitImport: (
+    importId: UUID,
+    mapping: Record<string, string | null>,
+    keepUnmapped: boolean,
+    statedEnquiryDate: string | null = null,
+  ) =>
     request<ContactImport>(`/v1/contact-imports/${id(importId)}/commit`, {
       method: "POST",
-      body: { mapping, keep_unmapped_columns: keepUnmapped },
+      body: { mapping, keep_unmapped_columns: keepUnmapped, stated_enquiry_date: statedEnquiryDate },
       timeoutMs: SLOW,
     }),
 
@@ -101,6 +109,7 @@ export const api = {
     request<Workspace>("/v1/workspace", { method: "PATCH", body }),
   callerIds: () => request<CallerId[]>("/v1/caller-ids"),
   registerCallerId: (body: CallerIdIn) => request<CallerId>("/v1/caller-ids", { method: "POST", body }),
+  platformCallerId: () => request<PlatformCallerId>("/v1/platform-caller-id"),
   whatsappTemplates: () => request<WhatsAppTemplateRecord[]>("/v1/whatsapp-templates"),
   putWhatsappTemplate: (
     name: string,
@@ -115,9 +124,14 @@ export const api = {
     request<{ added: number; updated: number; skipped: number }>("/v1/whatsapp-templates/sync", {
       method: "POST",
     }),
-  whatsappAccount: () => request<WhatsAppAccount>("/v1/whatsapp-account"),
+  whatsappNumber: () => request<WhatsAppNumber>("/v1/whatsapp-number"),
   connectWhatsappAccount: (body: WhatsAppAccountIn) =>
-    request<WhatsAppAccount>("/v1/whatsapp-account", { method: "PUT", body }),
+    request<WhatsAppNumber>("/v1/whatsapp-account", { method: "PUT", body }),
+  disconnectWhatsappAccount: () => request<WhatsAppNumber>("/v1/whatsapp-account", { method: "DELETE" }),
+  whatsappLibrary: () => request<WhatsAppLibrary>("/v1/whatsapp-library"),
+  whatsappProfile: () => request<WhatsAppProfile>("/v1/whatsapp-profile"),
+  putWhatsappProfile: (body: WhatsAppProfile) =>
+    request<WhatsAppProfile>("/v1/whatsapp-profile", { method: "PUT", body }),
   optOut: (body: OptOutIn) => request<OptOutOut>("/v1/opt-outs", { method: "POST", body }),
   credits: (limit = 50) => request<Credits>("/v1/credits", { query: { limit } }),
 

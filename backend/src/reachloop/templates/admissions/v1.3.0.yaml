@@ -1,0 +1,251 @@
+# Admissions template, the launch template from the product idea document.
+# Times are quoted: unquoted 10:00 is a base-60 integer in YAML 1.1.
+#
+# 1.1.0: the analyser extracts application_requested, and a hot lead needs a booked visit or an
+# application request before its outcome is accepted (technical design, "Call analyser").
+# 1.2.0: WhatsApp opt-in, from a whatsapp_opt_in column at import or asked for during the call
+# (record_whatsapp_opt_in tool); the opening line names the student from student_name.
+# 1.3.0: a list needs only the mobile number and the student's name. Without a parent or guardian
+# name the agent speaks opening_without_contact_name; without a grade it asks for one; a lone
+# "Name" column is the student's. Rows without an enquiry date take the date stated at upload, or
+# are added but not called until consent is recorded.
+
+template:
+  key: admissions
+  version: 1.3.0
+  title: School and college admissions
+  description: >-
+    Call enquiring parents, answer questions from the institution's own documents, book campus
+    visits and hand hot leads to a counsellor within 15 minutes.
+
+spec:
+  campaign_type: promotional
+  sector: education
+  institution_name: ""
+
+  # 1. Contacts ------------------------------------------------------------------------------
+  # Only the student's name and the mobile number are needed for every row. The student comes
+  # first: a lone "Name" column goes to the first field that lists it, and the downloaded
+  # template's columns follow this order.
+  contact_fields:
+    - key: student_name
+      label: Student name
+      required: true
+      in_prompt: true
+      synonyms: [student, child name, ward name, candidate name, applicant name, name]
+    - key: phone
+      label: Mobile number
+      type: phone
+      required: true
+      synonyms: [mobile, mobile number, mobile no, phone, phone number, phone no, contact number,
+                 contact no, whatsapp number, whatsapp, cell]
+    - key: contact_name
+      label: Parent or guardian name
+      in_prompt: true
+      synonyms: [parent name, guardian name, father name, mother name, parent, guardian, name]
+    - key: grade
+      label: Grade or course of interest
+      in_prompt: true
+      synonyms: [class, standard, std, course, programme, program, grade applying for,
+                 class applying for, course of interest]
+    - key: enquiry_source
+      label: Enquiry source
+      synonyms: [source, lead source, enquiry channel, channel]
+    - key: enquiry_date
+      label: Enquiry date
+      type: date
+      synonyms: [date of enquiry, enquired on, enquiry on, lead date, date]
+    - key: preferred_language
+      label: Preferred language
+      type: language
+      synonyms: [language, lang, mother tongue]
+    - key: area
+      label: Area
+      in_prompt: true
+      synonyms: [locality, location, place, residential area]
+    - key: notes
+      label: Notes
+      in_prompt: true
+      synonyms: [remarks, remark, comments, comment]
+    - key: student_dob
+      label: Student date of birth
+      type: date
+      synonyms: [dob, date of birth, birth date]
+    - key: whatsapp_opt_in
+      label: WhatsApp opt-in
+      type: boolean
+      synonyms: [whatsapp consent, whatsapp opt in, whatsapp optin, agreed to whatsapp, whatsapp updates]
+
+  # School students are minors unless a date of birth shows otherwise, so the agent
+  # speaks only to the parent or guardian.
+  audience:
+    subject_minor_default: true
+    grade_field: grade
+    dob_field: student_dob
+    subject_name_field: student_name
+
+  # 2. Goal and script -----------------------------------------------------------------------
+  goal:
+    description: Qualify interest for the coming intake and book a campus visit or counselling call.
+    success_definition: >-
+      A campus visit or counselling call is booked, or the parent asks for the application link.
+
+  # Voices are logical names. The agent's voice catalogue maps each to a vendor speaker,
+  # so changing the speech vendor does not change campaign data.
+  persona:
+    name: Asha
+    default_language: en-IN
+    languages: [en-IN, hi-IN, ml-IN]
+    voices:
+      en-IN: asha_en
+      hi-IN: asha_hi
+      ml-IN: asha_ml
+
+  # Spoken verbatim with session.say(), never generated. The first sentence discloses the
+  # virtual assistant and the second the recording. The Hindi and Malayalam lines need review
+  # by native speakers before the pilot.
+  disclosure:
+    opening:
+      en-IN: >-
+        Hello, am I speaking with {contact_name}? I'm {persona_name}, a virtual assistant from
+        {institution_name}, calling about your enquiry for {subject_name}'s admission. This call
+        is recorded. Is this a good time for two minutes?
+      hi-IN: >-
+        नमस्ते, क्या मेरी बात {contact_name} जी से हो रही है? मैं {persona_name} हूँ, {institution_name}
+        की वर्चुअल असिस्टेंट, और {subject_name} के एडमिशन की पूछताछ के बारे में कॉल कर रही हूँ। यह कॉल
+        रिकॉर्ड की जा रही है। क्या अभी दो मिनट बात हो सकती है?
+      ml-IN: >-
+        നമസ്കാരം, {contact_name} ആണോ സംസാരിക്കുന്നത്? ഞാൻ {persona_name}, {institution_name}-ലെ
+        വെർച്വൽ അസിസ്റ്റന്റ് ആണ്. {subject_name}-ന്റെ അഡ്മിഷൻ അന്വേഷണത്തെക്കുറിച്ചാണ് വിളിക്കുന്നത്.
+        ഈ കോൾ റെക്കോർഡ് ചെയ്യുന്നുണ്ട്. ഇപ്പോൾ രണ്ട് മിനിറ്റ് സംസാരിക്കാമോ?
+    # Spoken when the list gives no parent or guardian name. Same review rule as above.
+    opening_without_contact_name:
+      en-IN: >-
+        Hello, I'm {persona_name}, a virtual assistant from {institution_name}, calling about the
+        admission enquiry for {subject_name}. This call is recorded. Am I speaking with
+        {subject_name}'s parent or guardian, and is this a good time for two minutes?
+      hi-IN: >-
+        नमस्ते, मैं {persona_name} हूँ, {institution_name} की वर्चुअल असिस्टेंट, और {subject_name} के
+        एडमिशन की पूछताछ के बारे में कॉल कर रही हूँ। यह कॉल रिकॉर्ड की जा रही है। क्या मेरी बात
+        {subject_name} के माता-पिता या अभिभावक से हो रही है, और क्या अभी दो मिनट बात हो सकती है?
+      ml-IN: >-
+        നമസ്കാരം, ഞാൻ {persona_name}, {institution_name}-ലെ വെർച്വൽ അസിസ്റ്റന്റ് ആണ്.
+        {subject_name}-ന്റെ അഡ്മിഷൻ അന്വേഷണത്തെക്കുറിച്ചാണ് വിളിക്കുന്നത്. ഈ കോൾ റെക്കോർഡ്
+        ചെയ്യുന്നുണ്ട്. {subject_name}-ന്റെ രക്ഷിതാവാണോ സംസാരിക്കുന്നത്? ഇപ്പോൾ രണ്ട് മിനിറ്റ്
+        സംസാരിക്കാമോ?
+
+  script:
+    questions:
+      - Confirm you are speaking with the student's parent or guardian, by the name in the enquiry when
+        it gives one; if it gives none, ask how to address them.
+      - Confirm the grade or course of interest; if the enquiry does not give one, ask for it.
+      - Answer questions on fees, programmes, deadlines and transport from the knowledge pack only.
+      - Offer a campus visit; if the parent agrees, list open slots and book one.
+      - Ask how many people will come to the visit.
+      - Before ending, ask whether the institution may send the details on WhatsApp; only if the parent
+        clearly agrees, record the opt-in.
+    guardrails:
+      - If a child answers, ask for a parent or end the call politely, and collect nothing from the child.
+      - Never state a fee, date or figure that is not in the knowledge pack; say a counsellor will confirm it.
+      - Offer a human counsellor whenever the person asks for one.
+      - Keep the call under three minutes.
+
+  # 3. Knowledge and tools -------------------------------------------------------------------
+  knowledge:
+    knowledge_set_id: null
+  tools: [lookup_knowledge, list_visit_slots, book_visit, schedule_callback, switch_language,
+          mark_do_not_call, end_call, record_whatsapp_opt_in]
+
+  # 4. Outcome schema ------------------------------------------------------------------------
+  outcome:
+    labels:
+      - key: lead
+        label: Lead
+        description: Interested in admission. Hot means ready to visit or apply; warm means still deciding.
+        sub_labels: [hot, warm]
+        signals: [Booked a visit, Asked for the application link, Asked for fees or the brochure,
+                  Will discuss at home]
+      - key: unclear
+        label: Unclear
+        description: The outcome could not be determined.
+        signals: [Call dropped, Noisy line, Mixed signals]
+      - key: not_interested
+        label: Not interested
+        description: Declined.
+        signals: [Chose another school, Fees too high, Too far]
+      - key: not_a_lead
+        label: Not a lead
+        description: Should not be on the list.
+        signals: [Wrong number, No child of that age, Already enrolled]
+    fields_schema:
+      type: object
+      additionalProperties: false
+      required: [grade, visit_slot, visitors, questions, objection, application_requested]
+      properties:
+        grade: {type: [string, "null"]}
+        visit_slot: {type: [string, "null"], format: date-time}
+        visitors: {type: [integer, "null"], minimum: 1, maximum: 10}
+        questions:
+          type: array
+          items: {enum: [fees, transport, curriculum, hostel, scholarship, other]}
+        objection: {type: [string, "null"], maxLength: 200}
+        application_requested: {type: boolean}
+    next_actions: [send_visit_confirmation, send_brochure, retry_later, thank_and_close, mark_invalid,
+                   human_review]
+    confidence_threshold: 0.75
+    rules:
+      - when: {outcome: lead, sub_label: hot}
+        require_any: ["tool:book_visit", "field:application_requested"]
+        description: A hot lead has booked a visit or asked for the application link.
+
+  # 5. Follow-up playbook --------------------------------------------------------------------
+  # Confirmations and reminders use utility templates (₹0.115); anything promotional is marketing (₹0.8631).
+  whatsapp_templates:
+    - {name: visit_confirmation, category: utility, language: en-IN,
+       purpose: "Visit time, location pin and fee sheet after a booked visit"}
+    - {name: visit_reminder, category: utility, language: en-IN, purpose: "Reminder the day before the visit"}
+    - {name: brochure_and_fees, category: marketing, language: en-IN,
+       purpose: "Brochure and fee sheet for warm leads"}
+    - {name: thank_you, category: marketing, language: en-IN, purpose: "Thank-you after a parent declines"}
+    - {name: call_me_back, category: marketing, language: en-IN,
+       purpose: "Call-me-back quick reply after the last unanswered attempt"}
+
+  playbook:
+    - when: {outcome: lead, sub_label: hot}
+      steps:
+        - {action: send_whatsapp, template: visit_confirmation}
+        - {action: create_task, task_due_minutes: 15}
+        - {action: send_whatsapp, template: visit_reminder, anchor: visit_slot, offset_minutes: -1440}
+    - when: {outcome: lead, sub_label: warm}
+      steps:
+        - {action: send_whatsapp, template: brochure_and_fees}
+        - {action: recall, offset_minutes: 4320}
+    - when: {outcome: unclear}
+      steps:
+        - {action: retry_call}
+    - when: {outcome: not_interested}
+      steps:
+        - {action: send_whatsapp, template: thank_you}
+        - {action: stop_calling}
+    - when: {outcome: not_a_lead}
+      steps:
+        - {action: mark_invalid}
+    - when: {outcome: unreached}
+      steps:
+        - {action: send_whatsapp, template: call_me_back}
+    - when: {outcome: do_not_call}
+      steps:
+        - {action: block_contact}
+
+  calling:
+    window_start: "10:00"
+    window_end: "19:00"
+    days: [mon, tue, wed, thu, fri, sat]
+    bands:
+      - {key: morning, start: "10:00", end: "13:00"}
+      - {key: afternoon, start: "13:00", end: "16:00"}
+      - {key: evening, start: "16:00", end: "19:00"}
+    max_attempts: 3
+    max_concurrent_calls: 30
+    soft_wrap_seconds: 180
+    hard_stop_seconds: 480

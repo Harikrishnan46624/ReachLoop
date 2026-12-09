@@ -73,8 +73,8 @@ jobs:
           alembic upgrade head
           alembic check
 
-      - name: The agent worker imports
-        run: python -c "import reachloop.agent.livekit_worker"
+      - name: The Sarvam agent's tools import
+        run: python -c "import reachloop.agent.sarvam_tools"
 
       - name: Tests (unit, integration, retrieval evaluation)
         run: pytest -q

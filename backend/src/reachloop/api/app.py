@@ -4,27 +4,37 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from reachloop import __version__
 from reachloop.api.agent_routes import router as agent_router
+from reachloop.api.agent_routes import webhooks as agent_webhooks
+from reachloop.api.conversation_routes import router as conversation_router
 from reachloop.api.deps import Container
 from reachloop.api.mvp_routes import router as mvp_router
 from reachloop.api.post_call_routes import router as post_call_router
 from reachloop.api.routes import router
-from reachloop.channels.whatsapp_cloud import CloudApiWhatsAppSender
 from reachloop.config import Settings, get_settings
 from reachloop.db.session import Database
 from reachloop.domain.campaigns.templates import template_registry
-from reachloop.runtime import build_embedder, build_fact_sheet_extractor, build_gateway, build_reranker
+from reachloop.runtime import (
+    build_embedder,
+    build_fact_sheet_extractor,
+    build_gateway,
+    build_reranker,
+    build_whatsapp_cloud,
+)
 from reachloop.security.crypto import LocalKeyWrapper
 from reachloop.services.agent_calls import AgentCallService
 from reachloop.services.calls import CallService
 from reachloop.services.campaigns import CampaignService
 from reachloop.services.common import KeyRing, ServiceError
 from reachloop.services.contact_imports import ContactImportService
+from reachloop.services.conversations import Conversation
+from reachloop.services.dial_facts import platform_number
 from reachloop.services.dialler import RunService
 from reachloop.services.inbound import WhatsAppInbox
 from reachloop.services.knowledge import KnowledgeService
@@ -50,17 +60,12 @@ def build_container(settings: Settings) -> Container:
         reranker=build_reranker(settings),
         max_upload_bytes=settings.max_upload_bytes,
     )
-    cloud = (
-        CloudApiWhatsAppSender(graph_url=settings.whatsapp_graph_url, version=settings.whatsapp_graph_version)
-        if settings.whatsapp_mode == "cloud_api"
-        else None
-    )
     return Container(
         settings=settings,
         db=db,
         keyring=keyring,
         templates=templates,
-        campaigns=CampaignService(templates),
+        campaigns=CampaignService(templates, platform_number=platform_number(settings)),
         imports=ContactImportService(settings, keyring, store, TableDndRegistry()),
         calls=calls,
         knowledge=knowledge,
@@ -71,8 +76,11 @@ def build_container(settings: Settings) -> Container:
             keyring,
             phone_hash_key=settings.phone_hash_key_bytes,
             default_region=settings.default_phone_region,
+            conversation=Conversation(flows=settings.whatsapp_flows),
+            assistant=settings.whatsapp_assistant,
+            assistant_delay=timedelta(seconds=settings.assistant_debounce_seconds),
         ),
-        whatsapp_cloud=cloud,
+        whatsapp_cloud=build_whatsapp_cloud(settings),
     )
 
 
@@ -102,4 +110,6 @@ def create_app(settings: Settings | None = None, container: Container | None = N
     app.include_router(post_call_router)
     app.include_router(mvp_router)
     app.include_router(agent_router)
+    app.include_router(conversation_router)
+    app.include_router(agent_webhooks)
     return app

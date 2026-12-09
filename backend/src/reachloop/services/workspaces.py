@@ -107,6 +107,14 @@ def normalize_caller_id(number: str, series: CallerIdSeries) -> str:
     return "+91" + digits
 
 
+def caller_series(e164: str) -> str | None:
+    """The series of an Indian 140- or 1600-series number ("140" or "1600"); None for any other."""
+    if not e164.startswith("+91"):
+        return None
+    national = e164[3:]
+    return next((s.value for s, pattern in _SERIES_PATTERN.items() if pattern.fullmatch(national)), None)
+
+
 async def register_caller_id(
     session: AsyncSession,
     actor: Actor,

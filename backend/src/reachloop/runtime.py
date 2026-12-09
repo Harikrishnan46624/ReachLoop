@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 
 from reachloop.analysis.call_analyser import CallAnalyser
+from reachloop.channels.whatsapp import RecordingWhatsAppSender, WhatsAppCredentials, WhatsAppSender
+from reachloop.channels.whatsapp_cloud import CloudApiWhatsAppSender
 from reachloop.config import Settings
 from reachloop.knowledge.embeddings import Embedder, HashingEmbedder, OpenAICompatibleEmbedder
 from reachloop.knowledge.fact_sheet import FactSheetExtractor
@@ -17,6 +19,11 @@ from reachloop.llm.gateway import ModelGateway
 from reachloop.llm.providers import ChatProvider, OpenAICompatibleProvider
 from reachloop.llm.registry import ModelRegistry, model_registry
 from reachloop.prompts import prompt_registry
+from reachloop.services.assistant import WhatsAppAssistant
+from reachloop.services.common import KeyRing
+from reachloop.services.conversations import Conversation
+from reachloop.services.knowledge import KnowledgeService
+from reachloop.storage.objects import ObjectStore
 
 logger = logging.getLogger("reachloop")
 
@@ -65,3 +72,47 @@ def build_embedder(settings: Settings) -> Embedder:
 
 def build_reranker(settings: Settings) -> Reranker | None:
     return HttpReranker(settings.reranker_url) if settings.reranker_url else None
+
+
+def build_whatsapp_cloud(settings: Settings) -> CloudApiWhatsAppSender | None:
+    """The Cloud API client, or None in recording mode.
+
+    It sends from the platform's number unless a message names the workspace's own number.
+    """
+    if settings.whatsapp_mode != "cloud_api":
+        return None
+    number, token = settings.whatsapp_phone_number_id, settings.whatsapp_access_token
+    if not number or token is None:  # Settings refuses cloud_api without them; this keeps mypy sure
+        raise RuntimeError("WhatsApp cloud_api mode needs the platform phone number id and access token")
+    return CloudApiWhatsAppSender(
+        WhatsAppCredentials(number, token.get_secret_value().strip()),
+        graph_url=settings.whatsapp_graph_url,
+        version=settings.whatsapp_graph_version,
+    )
+
+
+def build_assistant(
+    settings: Settings, keyring: KeyRing, gateway: ModelGateway, store: ObjectStore
+) -> WhatsAppAssistant | None:
+    """The WhatsApp assistant, or None when it is turned off (typed messages become tasks)."""
+    if not settings.whatsapp_assistant:
+        return None
+    knowledge = KnowledgeService(
+        keyring, store, build_embedder(settings), None, reranker=build_reranker(settings)
+    )
+    return WhatsAppAssistant(
+        settings,
+        keyring,
+        gateway,
+        prompt_registry().get("whatsapp_assistant", settings.assistant_prompt_version),
+        knowledge,
+        Conversation(flows=settings.whatsapp_flows),
+    )
+
+
+def build_whatsapp_sender(settings: Settings) -> WhatsAppSender:
+    cloud = build_whatsapp_cloud(settings)
+    if cloud is not None:
+        return cloud
+    logger.warning("WhatsApp is in recording mode: messages are logged, not sent")
+    return RecordingWhatsAppSender()

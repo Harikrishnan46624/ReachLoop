@@ -4,12 +4,20 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError } from "../../api/client";
 import { api } from "../../api/endpoints";
-import { keys, useCallerIds, useKnowledgeSets, useWhatsappTemplates, useWorkspace } from "../../api/queries";
+import {
+  keys,
+  useCallerIds,
+  useKnowledgeSets,
+  usePlatformCallerId,
+  useWhatsappTemplates,
+  useWorkspace,
+} from "../../api/queries";
 import type {
   CallerId,
   CampaignDetail,
   CampaignSpec,
   KnowledgeSet,
+  PlatformCallerId,
   WhatsAppTemplateRecord,
   Workspace,
 } from "../../api/types";
@@ -25,13 +33,15 @@ interface Check {
 }
 
 /** A preview of domain/campaigns/publish_checks.py, so problems show before anyone presses Publish.
- * The server runs the real checks on publish and its answer wins. */
+ * The server runs the real checks on publish and its answer wins. A campaign that attaches no
+ * caller ID of its own calls from ReachLoop's number (`platform`), which must pass the same checks. */
 export function readinessChecks(
   spec: CampaignSpec,
   workspace: Workspace,
   callerIds: CallerId[],
   knowledgeSets: KnowledgeSet[],
   templates: WhatsAppTemplateRecord[],
+  platform: PlatformCallerId | null = null,
 ): Check[] {
   const series = spec.campaign_type === "promotional" ? "140" : "1600";
   const attached = spec.caller_id_ids.map((id) => callerIds.find((c) => c.id === id));
@@ -64,7 +74,31 @@ export function readinessChecks(
       detail: "Only RBI, SEBI, IRDAI or PFRDA regulated entities and government may run them.",
     });
   }
-  checks.push({ code: "caller_id_missing", ok: attached.length > 0, label: "At least one caller ID is attached" });
+  const platformNumber = attached.length === 0 ? platform?.number_e164 : null;
+  if (attached.length === 0 && !platformNumber) {
+    checks.push({
+      code: "caller_id_missing",
+      ok: false,
+      label: "At least one caller ID is attached",
+      detail: "ReachLoop's calling number is not set up yet, so the campaign needs one of your own.",
+    });
+  }
+  if (platformNumber && platform) {
+    checks.push(
+      {
+        code: "caller_id_not_declared",
+        ok: platform.declared,
+        label: `Calls go out from ReachLoop's number ${platformNumber}, which is declared`,
+        detail: platform.declared ? undefined : "Attach a declared caller ID of your own instead.",
+      },
+      {
+        code: "caller_id_series_mismatch",
+        ok: platform.series === series,
+        label: `ReachLoop's number is ${series}-series`,
+        detail: platform.series === series ? undefined : "Attach a caller ID of your own instead.",
+      },
+    );
+  }
   if (attached.length) {
     checks.push(
       {
@@ -130,6 +164,7 @@ function FixLink({ code }: { code: string }) {
 export function CampaignPublish({ campaign }: { campaign: CampaignDetail }) {
   const workspace = useWorkspace();
   const callerIds = useCallerIds();
+  const platform = usePlatformCallerId();
   const knowledgeSets = useKnowledgeSets();
   const templates = useWhatsappTemplates();
   const queryClient = useQueryClient();
@@ -148,11 +183,19 @@ export function CampaignPublish({ campaign }: { campaign: CampaignDetail }) {
     onError: () => setConfirming(false),
   });
 
-  const loading = workspace.isLoading || callerIds.isLoading || knowledgeSets.isLoading || templates.isLoading;
-  const loadError = workspace.error ?? callerIds.error ?? knowledgeSets.error ?? templates.error;
+  const loading =
+    workspace.isLoading || callerIds.isLoading || platform.isLoading || knowledgeSets.isLoading || templates.isLoading;
+  const loadError = workspace.error ?? callerIds.error ?? platform.error ?? knowledgeSets.error ?? templates.error;
   const checks =
-    workspace.data && callerIds.data && knowledgeSets.data && templates.data
-      ? readinessChecks(campaign.draft_spec, workspace.data, callerIds.data, knowledgeSets.data, templates.data)
+    workspace.data && callerIds.data && platform.data && knowledgeSets.data && templates.data
+      ? readinessChecks(
+          campaign.draft_spec,
+          workspace.data,
+          callerIds.data,
+          knowledgeSets.data,
+          templates.data,
+          platform.data,
+        )
       : [];
   const failing = checks.filter((c) => !c.ok);
   const blocked = publish.error instanceof ApiError && publish.error.code === "publish_blocked" ? publish.error : null;

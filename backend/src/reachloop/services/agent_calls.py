@@ -20,8 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.agent.behaviour import (
     FAREWELL,
+    TranscriptRecorder,
     build_instructions,
     call_context,
+    conversation_outcome,
     keyterms,
     opening_language,
     render_opening,
@@ -31,8 +33,6 @@ from reachloop.agent.contract import (
     AgentContext,
     CallLimits,
     CallResult,
-    LlmSettings,
-    SttSettings,
     ToolResponse,
     UsageReport,
 )
@@ -46,11 +46,11 @@ from reachloop.agent.tools import (
     parse_arguments,
     tool_specs,
 )
+from reachloop.channels.sarvam_voice import SarvamCallResult, system_outcome_for_status
 from reachloop.config import Settings
 from reachloop.costs.rates import rate_card
 from reachloop.db.models import (
     CallAttempt,
-    CallerId,
     CampaignContact,
     ConsentRecord,
     Contact,
@@ -61,6 +61,7 @@ from reachloop.db.models import (
     VisitSlot,
 )
 from reachloop.domain.calls.results import SystemOutcome
+from reachloop.domain.calls.transcript import Speaker, ToolCall
 from reachloop.domain.campaigns.spec import CampaignSpec, ToolName
 from reachloop.domain.campaigns.templates import TemplateRegistry
 from reachloop.domain.compliance.eligibility import Block, callback_blocks
@@ -72,7 +73,8 @@ from reachloop.security.agent_tokens import issue_agent_token
 from reachloop.services.billing import call_charge, charge, voice_rate
 from reachloop.services.calls import MAX_CALLBACK_AHEAD, CallReport, CallService, load_spec, masked_from_last4
 from reachloop.services.common import Actor, KeyRing, audit, conflict, not_found
-from reachloop.services.dial_facts import load_dial_facts
+from reachloop.services.contact_memory import call_memory_text
+from reachloop.services.dial_facts import attempt_number, dialing_number, load_dial_facts, platform_number
 from reachloop.services.knowledge import KnowledgeService, knowledge_pack
 from reachloop.services.opt_outs import block_phone_hash
 from reachloop.services.usage import CostOwner, call_lines
@@ -164,7 +166,7 @@ class AgentCallService:
         version, spec = await load_spec(session, attempt.campaign_version_id)
         contact = await session.get(Contact, attempt.contact_id)
         assert contact is not None
-        caller = await session.get(CallerId, attempt.caller_id_id) if attempt.caller_id_id else None
+        number = await attempt_number(session, attempt, spec, platform_number(self._settings))
         cipher = await self._keyring.cipher(session, attempt.workspace_id)
         call_to = cipher.decrypt_text(contact.phone_ciphertext, "contact.phone")
 
@@ -183,6 +185,7 @@ class AgentCallService:
             fields=contact.fields,
             subject_is_minor=contact.subject_is_minor,
             now=now,
+            memory=await call_memory_text(session, cipher, contact.id, attempt.campaign_id, now=now),
         )
         prompt = prompt_registry().get("voice_agent", self._settings.agent_prompt_version)
         instructions = build_instructions(
@@ -193,11 +196,11 @@ class AgentCallService:
             knowledge_pack=pack,
             context=context_text,
         )
-        route = model_registry().route("voice_agent")
-        model = model_registry().models[route.models[0]]
-        trunks = list(self._settings.sip_trunk_ids)
-        if caller is not None and caller.trunk_ref:
-            trunks = [caller.trunk_ref, *[t for t in trunks if t != caller.trunk_ref]]
+        # A caller ID on a Sarvam connection of its own (its trunk_ref) calls over that connection;
+        # the platform's number and a caller ID without one use the platform's connection.
+        connection = None
+        if number is not None:
+            connection = number.trunk_ref or self._settings.sarvam_connection_id
         languages = [lang.value for lang in spec.persona.languages]
 
         audit(
@@ -207,29 +210,26 @@ class AgentCallService:
             "call.context_issued",
             target_type="call_attempt",
             target_id=attempt.id,
-            data={"prompt": prompt.ref, "language": language.value},
+            data={
+                "prompt": prompt.ref,
+                "language": language.value,
+                "number_source": number.source if number else None,
+            },
         )
         return AgentContext(
             attempt_id=attempt.id,
-            room_name=attempt.room_name or f"call-{attempt.id}",
             call_to=call_to,
-            caller_number=caller.number_e164 if caller else None,
-            sip_trunk_ids=trunks,
+            contact_name=(contact.name or "").strip() or None,
+            caller_number=number.number_e164 if number else None,
+            connection_id=connection,
             opening_language=language.value,
             opening_text=opening,
             languages=languages,
-            voices=voices_for(spec),
             instructions=instructions,
             prompt_ref=prompt.ref,
             prompt_sha256=prompt.sha256,
             tools=tool_specs(spec.tools, languages),
-            stt=SttSettings(keyterms=keyterms(spec, contact.fields, pack)),
-            llm=LlmSettings(
-                model=model.name,
-                max_output_tokens=route.max_output_tokens,
-                temperature=route.temperature,
-                request_timeout_seconds=route.timeout_seconds,
-            ),
+            keyterms=keyterms(spec, contact.fields, pack),
             limits=CallLimits(
                 soft_wrap_seconds=spec.calling.soft_wrap_seconds,
                 hard_stop_seconds=spec.calling.hard_stop_seconds,
@@ -471,8 +471,14 @@ class AgentCallService:
                 .where(CampaignContact.campaign_id == attempt.campaign_id, Contact.id == attempt.contact_id)
             )
         ).one()
+        number = await dialing_number(session, spec, platform_number(self._settings))
         facts = await load_dial_facts(
-            session, spec, [tuple(row)], now=now, requested_callbacks=frozenset({attempt.contact_id})
+            session,
+            spec,
+            [tuple(row)],
+            now=now,
+            number=number,
+            requested_callbacks=frozenset({attempt.contact_id}),
         )
         blocks = [b for b in callback_blocks(facts[attempt.contact_id], when, now) if b in _REFUSALS]
         if blocks:
@@ -533,6 +539,93 @@ class AgentCallService:
             )
         return {"recorded": True}
 
+    # --- Sarvam's result ----------------------------------------------------------------------
+
+    async def sarvam_result(
+        self, session: AsyncSession, attempt_id: uuid.UUID, payload: SarvamCallResult, *, now: datetime
+    ) -> CallAttempt:
+        """Record the result Sarvam posted for a call it placed.
+
+        A connected call's outcome comes from the tool calls recorded during it: do-not-call,
+        else a callback unless a visit was booked, else the analyser decides. Sarvam reports no
+        answering-machine result, so its app must not talk to voicemail (its Voicemail setting off).
+        """
+        attempt = await session.scalar(
+            select(CallAttempt).where(CallAttempt.id == attempt_id).with_for_update()
+        )
+        if attempt is None:
+            raise not_found("Call attempt")
+        outcome = system_outcome_for_status(payload.status, payload.failure_reason)
+        answered_at = transcript = callback_at = None
+        if outcome is SystemOutcome.CONNECTED:
+            answered_at = now - timedelta(seconds=payload.duration or 0)
+            tool_calls = await self._tool_calls(session, attempt.id)
+            outcome, callback_at = conversation_outcome(tool_calls)
+            if outcome is SystemOutcome.CALL_BACK_LATER and not (
+                callback_at is not None and now < callback_at <= now + MAX_CALLBACK_AHEAD
+            ):
+                outcome, callback_at = SystemOutcome.CONNECTED, None
+            _, spec = await load_spec(session, attempt.campaign_version_id)
+            contact = await session.get(Contact, attempt.contact_id)
+            language = opening_language(spec, contact.language if contact else None)
+            recorder = TranscriptRecorder(attempt.id, answered_at, language.value)
+            for turn in payload.interaction_transcript or ():
+                role = turn.role.strip().lower()
+                if role in ("agent", "assistant", "user"):
+                    # Sarvam sends each turn in English; the language spoken is not known per turn.
+                    speaker = Speaker.CALLER if role == "user" else Speaker.AGENT
+                    recorder.turn(speaker, turn.en_text, language=None)
+            recorder.tool_calls = tool_calls[:100]
+            transcript = recorder.build(ended_at=now, end_reason=f"sarvam:{payload.status}"[:100])
+
+        if attempt.system_outcome is None:
+            audit(
+                session,
+                attempt.workspace_id,
+                AGENT,
+                "call.provider_result",
+                target_type="call_attempt",
+                target_id=attempt.id,
+                data={
+                    "provider": "sarvam",
+                    "provider_attempt_id": payload.attempt_id,
+                    "interaction_id": payload.interaction_id,
+                    "status": payload.status,
+                    "duration": payload.duration,
+                    "failure_reason": (payload.failure_reason or "")[:200] or None,
+                },
+            )
+        result = CallResult(
+            system_outcome=outcome,
+            ended_at=now,
+            answered_at=answered_at,
+            transcript=transcript,
+            callback_at=callback_at,
+            usage=UsageReport(),  # priced per connected minute: see _record_usage
+        )
+        return await self.report(session, attempt_id, result, now=now)
+
+    async def _tool_calls(self, session: AsyncSession, attempt_id: uuid.UUID) -> list[ToolCall]:
+        """The call's tool calls as the agent API recorded them, oldest first."""
+        rows = await session.scalars(
+            select(ToolInvocation)
+            .where(ToolInvocation.call_attempt_id == attempt_id)
+            .order_by(ToolInvocation.id)
+            .limit(100)
+        )
+        return [
+            ToolCall(
+                name=ToolName(row.name),
+                arguments=row.arguments or {},
+                ok=row.ok,
+                result=row.result,
+                error=(row.error or None) and row.error[:500],
+                at=row.created_at,
+            )
+            for row in rows
+            if row.name in ToolName._value2member_map_
+        ]
+
     # --- Report ------------------------------------------------------------------------------
 
     async def report(
@@ -577,7 +670,8 @@ class AgentCallService:
         return attempt
 
     async def _record_usage(self, session: AsyncSession, attempt: CallAttempt, usage: UsageReport) -> None:
-        """The dial's vendor lines, answered or not: speech, model, LiveKit and trunk time."""
+        """The dial's vendor lines: the Sarvam agent and telephony per connected minute, and any
+        speech or model use the agent reported itself."""
         _, spec = await load_spec(session, attempt.campaign_version_id)
         session.add_all(
             call_lines(

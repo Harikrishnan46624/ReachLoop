@@ -25,6 +25,7 @@ from reachloop.db.models import (
     Outcome,
     Task,
     UsageRecord,
+    WhatsAppSend,
 )
 from reachloop.domain.calls.results import SystemOutcome
 from reachloop.services.calls import FAILURE_RETRY_DELAY, CallReport
@@ -54,15 +55,24 @@ class Clock:
         return self.now
 
 
-async def ready_campaign(client, admin_db, new_workspace) -> tuple[uuid.UUID, str, str, dict[str, uuid.UUID]]:
-    """A published Admissions campaign with five contacts, each opted in to WhatsApp."""
+async def ready_campaign(
+    client, admin_db, new_workspace, *, own_caller_id: bool = True
+) -> tuple[uuid.UUID, str, str, dict[str, uuid.UUID]]:
+    """A published Admissions campaign with five contacts, each opted in to WhatsApp.
+
+    It calls from the workspace's own caller ID, or with `own_caller_id=False` attaches none and
+    calls from the platform's number.
+    """
     workspace_id, key = await new_workspace(a2p_declaration_ref="A2P-2026-0042")
     h = auth(key)
-    caller = await client.post(
-        "/v1/caller-ids",
-        json={"number": "140 123 4567", "series": "140", "declaration_ref": "DECL-7"},
-        headers=h,
-    )
+    caller_ids = []
+    if own_caller_id:
+        caller = await client.post(
+            "/v1/caller-ids",
+            json={"number": "140 123 4567", "series": "140", "declaration_ref": "DECL-7"},
+            headers=h,
+        )
+        caller_ids.append(caller.json()["id"])
     for template in TEMPLATES:
         category = "utility" if template.startswith("visit") else "marketing"
         await client.put(
@@ -92,7 +102,7 @@ async def ready_campaign(client, admin_db, new_workspace) -> tuple[uuid.UUID, st
             "revision": 1,
             "changes": {
                 "institution_name": "Greenfield Academy",
-                "caller_id_ids": [caller.json()["id"]],
+                "caller_id_ids": caller_ids,
                 "knowledge": {"knowledge_set_id": str(knowledge.id)},
             },
         },
@@ -234,6 +244,12 @@ async def test_a_hot_lead_gets_a_confirmation_a_counsellor_task_and_a_reminder(
     assert [m.template for m in sender.sent] == ["visit_confirmation", "visit_reminder"]
     messages = await rows(app_container, workspace_id, Message)
     assert {m.status for m in messages} == {"sent"} and len(messages) == 2
+    # Each send is recorded so the platform number's webhooks find their way back here.
+    [contact] = await rows(app_container, workspace_id, Contact, Contact.id == ramesh)
+    routes = await rows(app_container, workspace_id, WhatsAppSend)
+    assert {(r.provider_message_id, r.phone_hash) for r in routes} == {
+        (m.provider_message_id, contact.phone_hash) for m in messages
+    }
 
     # The API shows the call, its outcome and its transcript; reading a transcript is audited.
     call = (await client.get(f"/v1/calls/{attempt_id}", headers=h)).json()

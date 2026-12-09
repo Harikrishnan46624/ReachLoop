@@ -1,0 +1,302 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2700" height="1610" viewBox="0 0 2700 1610" role="img" aria-label="ReachLoop contact journey from enquiry to campus visit">
+<title>ReachLoop contact journey from enquiry to campus visit</title>
+<defs><marker id="ah3F6E73" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#3F6E73"/></marker><marker id="ah3F6E73s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" fill="#3F6E73"/></marker><marker id="ah5F6B6E" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5F6B6E"/></marker><marker id="ahF2A33A" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#F2A33A"/></marker></defs>
+<rect width="2700" height="1610" fill="#FFFFFF"/>
+<text x="40.0" y="62.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="34" fill="#0E3B43" font-weight="700">ReachLoop: one contact's journey, from enquiry to campus visit</text>
+<text x="40.0" y="94.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#5F6B6E">Who does what at each stage, with the rules the platform checks and the records it writes. Numbers follow the main path; orange dashed paths loop back to the dialler.</text>
+<rect x="258.0" y="135.0" width="284.0" height="70.0" rx="10" fill="#0E3B43"/>
+<circle cx="288.0" cy="170.0" r="17" fill="#F2A33A"/>
+<text x="288.0" y="176.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#0E3B43" font-weight="700" text-anchor="middle">1</text>
+<text x="316.0" y="165.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#FFFFFF" font-weight="700">Enquiry</text>
+<text x="316.0" y="190.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#9CC9BF" font-style="italic">day 0</text>
+<rect x="558.0" y="135.0" width="284.0" height="70.0" rx="10" fill="#0E3B43"/>
+<circle cx="588.0" cy="170.0" r="17" fill="#F2A33A"/>
+<text x="588.0" y="176.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#0E3B43" font-weight="700" text-anchor="middle">2</text>
+<text x="616.0" y="165.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#FFFFFF" font-weight="700">Campaign ready</text>
+<text x="616.0" y="190.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#9CC9BF" font-style="italic">before any call</text>
+<rect x="858.0" y="135.0" width="284.0" height="70.0" rx="10" fill="#0E3B43"/>
+<circle cx="888.0" cy="170.0" r="17" fill="#F2A33A"/>
+<text x="888.0" y="176.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#0E3B43" font-weight="700" text-anchor="middle">3</text>
+<text x="916.0" y="165.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#FFFFFF" font-weight="700">Dial</text>
+<text x="916.0" y="190.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#9CC9BF" font-style="italic">within the enquiry window</text>
+<rect x="1158.0" y="135.0" width="284.0" height="70.0" rx="10" fill="#0E3B43"/>
+<circle cx="1188.0" cy="170.0" r="17" fill="#F2A33A"/>
+<text x="1188.0" y="176.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#0E3B43" font-weight="700" text-anchor="middle">4</text>
+<text x="1216.0" y="165.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#FFFFFF" font-weight="700">Conversation</text>
+<text x="1216.0" y="190.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#9CC9BF" font-style="italic">up to the hard stop, 8 min</text>
+<rect x="1458.0" y="135.0" width="284.0" height="70.0" rx="10" fill="#0E3B43"/>
+<circle cx="1488.0" cy="170.0" r="17" fill="#F2A33A"/>
+<text x="1488.0" y="176.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#0E3B43" font-weight="700" text-anchor="middle">5</text>
+<text x="1516.0" y="165.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#FFFFFF" font-weight="700">Call result</text>
+<text x="1516.0" y="190.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#9CC9BF" font-style="italic">seconds after hang-up</text>
+<rect x="1758.0" y="135.0" width="284.0" height="70.0" rx="10" fill="#0E3B43"/>
+<circle cx="1788.0" cy="170.0" r="17" fill="#F2A33A"/>
+<text x="1788.0" y="176.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#0E3B43" font-weight="700" text-anchor="middle">6</text>
+<text x="1816.0" y="165.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#FFFFFF" font-weight="700">Outcome</text>
+<text x="1816.0" y="190.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#9CC9BF" font-style="italic">seconds to minutes</text>
+<rect x="2058.0" y="135.0" width="284.0" height="70.0" rx="10" fill="#0E3B43"/>
+<circle cx="2088.0" cy="170.0" r="17" fill="#F2A33A"/>
+<text x="2088.0" y="176.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#0E3B43" font-weight="700" text-anchor="middle">7</text>
+<text x="2116.0" y="165.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#FFFFFF" font-weight="700">Follow-up</text>
+<text x="2116.0" y="190.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#9CC9BF" font-style="italic">09:00–21:00 IST</text>
+<rect x="2358.0" y="135.0" width="284.0" height="70.0" rx="10" fill="#0E3B43"/>
+<circle cx="2388.0" cy="170.0" r="17" fill="#F2A33A"/>
+<text x="2388.0" y="176.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#0E3B43" font-weight="700" text-anchor="middle">8</text>
+<text x="2416.0" y="165.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#FFFFFF" font-weight="700">Reply and visit</text>
+<text x="2416.0" y="190.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#9CC9BF" font-style="italic">24-hour service window</text>
+<rect x="40.0" y="220.0" width="2620.0" height="180.0" rx="0" fill="#EEF4F3"/>
+<rect x="40.0" y="226.0" width="190.0" height="168.0" rx="10" fill="#F2A33A"/>
+<text x="56.0" y="305.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#0E3B43" font-weight="700">Contact</text>
+<text x="56.0" y="329.1" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#0E3B43" font-style="italic">parent or student</text>
+<rect x="40.0" y="400.0" width="2620.0" height="200.0" rx="0" fill="#FFFFFF"/>
+<rect x="40.0" y="406.0" width="190.0" height="188.0" rx="10" fill="#DCEBE8"/>
+<text x="56.0" y="486.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#0E3B43" font-weight="700">Institution staff</text>
+<text x="56.0" y="509.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#5F6B6E" font-style="italic">admissions team,</text>
+<text x="56.0" y="528.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#5F6B6E" font-style="italic">counsellors, reviewers</text>
+<rect x="40.0" y="600.0" width="2620.0" height="175.0" rx="0" fill="#EEF4F3"/>
+<rect x="40.0" y="606.0" width="190.0" height="163.0" rx="10" fill="#DCEBE8"/>
+<text x="56.0" y="682.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#0E3B43" font-weight="700">Voice agent</text>
+<text x="56.0" y="706.6" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#5F6B6E" font-style="italic">Sarvam Voice Agents</text>
+<rect x="40.0" y="775.0" width="2620.0" height="265.0" rx="0" fill="#FFFFFF"/>
+<rect x="40.0" y="781.0" width="190.0" height="253.0" rx="10" fill="#DCEBE8"/>
+<text x="56.0" y="881.8" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#0E3B43" font-weight="700">ReachLoop</text>
+<text x="56.0" y="905.6" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#0E3B43" font-weight="700">platform</text>
+<text x="56.0" y="929.3" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#5F6B6E" font-style="italic">API, dialler, journey</text>
+<text x="56.0" y="947.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#5F6B6E" font-style="italic">worker</text>
+<rect x="40.0" y="1040.0" width="2620.0" height="180.0" rx="0" fill="#EEF4F3"/>
+<rect x="40.0" y="1046.0" width="190.0" height="168.0" rx="10" fill="#DCEBE8"/>
+<text x="56.0" y="1116.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#0E3B43" font-weight="700">WhatsApp</text>
+<text x="56.0" y="1139.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#5F6B6E" font-style="italic">platform number or the</text>
+<text x="56.0" y="1158.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#5F6B6E" font-style="italic">workspace's own</text>
+<path d="M550.0,220.0 L550.0,1220.0" fill="none" stroke="#B9CCC8" stroke-width="1" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M850.0,220.0 L850.0,1220.0" fill="none" stroke="#B9CCC8" stroke-width="1" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M1150.0,220.0 L1150.0,1220.0" fill="none" stroke="#B9CCC8" stroke-width="1" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M1450.0,220.0 L1450.0,1220.0" fill="none" stroke="#B9CCC8" stroke-width="1" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M1750.0,220.0 L1750.0,1220.0" fill="none" stroke="#B9CCC8" stroke-width="1" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M2050.0,220.0 L2050.0,1220.0" fill="none" stroke="#B9CCC8" stroke-width="1" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M2350.0,220.0 L2350.0,1220.0" fill="none" stroke="#B9CCC8" stroke-width="1" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<rect x="269.0" y="265.8" width="262.0" height="88.5" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="283.0" y="295.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Enquires</text>
+<text x="283.0" y="316.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Form, call or walk-in; the enquiry date</text>
+<text x="283.0" y="335.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">starts the 7-day calling window</text>
+<rect x="269.0" y="455.8" width="262.0" height="88.5" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="283.0" y="485.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Uploads the list</text>
+<text x="283.0" y="506.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">CSV or Excel; confirms the column</text>
+<text x="283.0" y="525.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">mapping</text>
+<rect x="269.0" y="791.0" width="262.0" height="107.0" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="283.0" y="820.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Cleans and records</text>
+<text x="283.0" y="841.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">E.164 numbers, duplicates, opt-outs,</text>
+<text x="283.0" y="860.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">DND status, minor flag; a consent</text>
+<text x="283.0" y="878.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">record per row</text>
+<rect x="569.0" y="455.8" width="262.0" height="88.5" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="583.0" y="485.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Gets the campaign ready</text>
+<text x="583.0" y="506.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Approves the knowledge pack, opens</text>
+<text x="583.0" y="525.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">visit slots, publishes, approves the run</text>
+<rect x="569.0" y="791.0" width="262.0" height="107.0" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="583.0" y="820.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Checks before calling</text>
+<text x="583.0" y="841.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Declared 140/1600 number,</text>
+<text x="583.0" y="860.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">approved knowledge and templates,</text>
+<text x="583.0" y="878.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">voices, credit</text>
+<rect x="869.0" y="791.0" width="262.0" height="107.0" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="883.0" y="820.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Dialler picks the contact</text>
+<text x="883.0" y="841.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Callbacks and newest enquiries first;</text>
+<text x="883.0" y="860.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">eligibility checked; attempt opened</text>
+<text x="883.0" y="878.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">with a one-call token</text>
+<rect x="869.0" y="643.3" width="262.0" height="88.5" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="883.0" y="672.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Places the call</text>
+<text x="883.0" y="694.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">From the Sarvam number, opening in</text>
+<text x="883.0" y="712.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">the contact's language</text>
+<rect x="869.0" y="283.4" width="262.0" height="53.2" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="883.0" y="313.1" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Answers</text>
+<rect x="1169.0" y="643.3" width="262.0" height="88.5" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="1183.0" y="672.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Talks and uses tools</text>
+<text x="1183.0" y="694.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Disclosure and recording notice first;</text>
+<text x="1183.0" y="712.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">answers only from approved facts</text>
+<rect x="1169.0" y="265.8" width="262.0" height="88.5" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="1183.0" y="295.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Asks and decides</text>
+<text x="1183.0" y="316.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Fees, courses, hostel; books a visit or</text>
+<text x="1183.0" y="335.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">asks for a call later</text>
+<rect x="1169.0" y="791.0" width="262.0" height="107.0" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="1183.0" y="820.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Agent API applies the rules</text>
+<text x="1183.0" y="841.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Validates each tool call: knowledge,</text>
+<text x="1183.0" y="860.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">slots, booking, callback, language,</text>
+<text x="1183.0" y="878.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">do-not-call, opt-in; logs it</text>
+<rect x="1469.0" y="643.3" width="262.0" height="88.5" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="1483.0" y="672.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Ends the call</text>
+<text x="1483.0" y="694.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Posts the result: status, connected</text>
+<text x="1483.0" y="712.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">seconds, transcript</text>
+<rect x="1469.0" y="791.0" width="262.0" height="107.0" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="1483.0" y="820.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Records the result</text>
+<text x="1483.0" y="841.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Verifies the token; charges connected</text>
+<text x="1483.0" y="860.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">seconds once; do-not-call, callback or</text>
+<text x="1483.0" y="878.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">analyse</text>
+<rect x="1769.0" y="791.0" width="262.0" height="107.0" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="1783.0" y="820.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Labels the call</text>
+<text x="1783.0" y="841.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Outcome checked against the schema</text>
+<text x="1783.0" y="860.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">and evidence rules, one repair;</text>
+<text x="1783.0" y="878.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">confidence threshold</text>
+<rect x="1769.0" y="455.8" width="262.0" height="88.5" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="1783.0" y="485.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Reviews when unsure</text>
+<text x="1783.0" y="506.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Low-confidence or failed analyses wait</text>
+<text x="1783.0" y="525.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">in the review queue</text>
+<rect x="2069.0" y="791.0" width="262.0" height="88.5" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="2083.0" y="820.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Plans follow-ups</text>
+<text x="2083.0" y="841.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Playbook steps become journey jobs</text>
+<text x="2083.0" y="860.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">with idempotency keys</text>
+<rect x="2069.0" y="1085.8" width="262.0" height="88.5" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="2083.0" y="1115.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Sends the template</text>
+<text x="2083.0" y="1136.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Visit confirmation, brochure and fees,</text>
+<text x="2083.0" y="1155.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">or call me back</text>
+<rect x="2069.0" y="455.8" width="262.0" height="88.5" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="2083.0" y="485.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Counsellor follows up</text>
+<text x="2083.0" y="506.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Hot lead: a task with the call</text>
+<text x="2083.0" y="525.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">summary, due in 15 minutes</text>
+<rect x="2369.0" y="265.8" width="262.0" height="88.5" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="2383.0" y="295.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Replies and visits</text>
+<text x="2383.0" y="316.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Taps a button or types a question;</text>
+<text x="2383.0" y="335.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">comes to the campus visit</text>
+<rect x="2369.0" y="1076.5" width="262.0" height="107.0" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="2383.0" y="1106.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Answers in the chat</text>
+<text x="2383.0" y="1127.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Rules answer taps; the assistant</text>
+<text x="2383.0" y="1145.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">answers typed questions from</text>
+<text x="2383.0" y="1164.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">approved facts</text>
+<rect x="2369.0" y="791.0" width="262.0" height="107.0" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.4"/>
+<text x="2383.0" y="820.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Acts and remembers</text>
+<text x="2383.0" y="841.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">Books or moves the visit, books a</text>
+<text x="2383.0" y="860.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">callback, or opts out everywhere; one</text>
+<text x="2383.0" y="878.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">memory for chat and calls</text>
+<circle cx="269.0" cy="265.8" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="269.0" y="271.3" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">1</text>
+<circle cx="269.0" cy="455.8" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="269.0" y="461.3" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">2</text>
+<circle cx="269.0" cy="791.0" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="269.0" y="796.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">3</text>
+<circle cx="569.0" cy="455.8" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="569.0" y="461.3" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">4</text>
+<circle cx="569.0" cy="791.0" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="569.0" y="796.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">5</text>
+<circle cx="869.0" cy="791.0" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="869.0" y="796.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">6</text>
+<circle cx="869.0" cy="643.3" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="869.0" y="648.8" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">7</text>
+<circle cx="869.0" cy="283.4" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="869.0" y="288.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">8</text>
+<circle cx="1169.0" cy="643.3" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="1169.0" y="648.8" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">9</text>
+<circle cx="1169.0" cy="265.8" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="1169.0" y="271.3" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">10</text>
+<circle cx="1169.0" cy="791.0" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="1169.0" y="796.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">11</text>
+<circle cx="1469.0" cy="643.3" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="1469.0" y="648.8" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">12</text>
+<circle cx="1469.0" cy="791.0" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="1469.0" y="796.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">13</text>
+<circle cx="1769.0" cy="791.0" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="1769.0" y="796.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">14</text>
+<circle cx="1769.0" cy="455.8" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="1769.0" y="461.3" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">15</text>
+<circle cx="2069.0" cy="791.0" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="2069.0" y="796.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">16</text>
+<circle cx="2069.0" cy="1085.8" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="2069.0" y="1091.3" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">17</text>
+<circle cx="2069.0" cy="455.8" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="2069.0" y="461.3" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">18</text>
+<circle cx="2369.0" cy="265.8" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="2369.0" y="271.3" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">19</text>
+<circle cx="2369.0" cy="1076.5" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="2369.0" y="1082.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">20</text>
+<circle cx="2369.0" cy="791.0" r="15" fill="#1F7A6D" stroke="#FFFFFF" stroke-width="2"/>
+<text x="2369.0" y="796.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#FFFFFF" font-weight="700" text-anchor="middle">21</text>
+<path d="M400.0,354.2 L400.0,455.8" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M400.0,544.2 L400.0,791.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M531.0,844.5 L550.0,844.5 L550.0,500.0 L569.0,500.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M700.0,544.2 L700.0,791.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M831.0,844.5 L869.0,844.5" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M1000.0,791.0 L1000.0,731.7" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M1000.0,643.3 L1000.0,336.6" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M1131.0,310.0 L1150.0,310.0 L1150.0,687.5 L1169.0,687.5" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M1260.0,643.3 L1260.0,354.2" fill="none" stroke="#3F6E73" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#ah3F6E73)" marker-start="url(#ah3F6E73s)"/>
+<text x="1268.0" y="503.8" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13" fill="#5F6B6E" font-style="italic">talk</text>
+<path d="M1340.0,731.7 L1340.0,791.0" fill="none" stroke="#3F6E73" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#ah3F6E73)" marker-start="url(#ah3F6E73s)"/>
+<text x="1348.0" y="766.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13" fill="#5F6B6E" font-style="italic">tool calls</text>
+<path d="M1431.0,687.5 L1469.0,687.5" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M1600.0,731.7 L1600.0,791.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M1731.0,844.5 L1769.0,844.5" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M1960.0,791.0 L1960.0,544.2" fill="none" stroke="#3F6E73" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#ah3F6E73)"/>
+<text x="1952.0" y="700.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13" fill="#5F6B6E" font-style="italic" text-anchor="end">low confidence</text>
+<path d="M2031.0,500.0 L2036.0,500.0 L2036.0,823.2 L2069.0,823.2" fill="none" stroke="#3F6E73" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#ah3F6E73)"/>
+<text x="2030.0" y="560.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13" fill="#5F6B6E" font-style="italic" text-anchor="end">reviewed</text>
+<path d="M2031.0,844.5 L2069.0,844.5" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M2200.0,879.5 L2200.0,1085.8" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M2200.0,791.0 L2200.0,544.2" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M2331.0,1130.0 L2350.0,1130.0 L2350.0,310.0 L2369.0,310.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M2631.0,310.0 L2642.0,310.0 L2642.0,1130.0 L2631.0,1130.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M2500.0,1076.5 L2500.0,898.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M1600.0,898.0 L1600.0,1000.0 L1030.0,1000.0 L1030.0,898.0" fill="none" stroke="#F2A33A" stroke-width="2.6" stroke-linejoin="round" stroke-dasharray="9 6" marker-end="url(#ahF2A33A)"/>
+<text x="1045.0" y="992.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30" font-style="italic">no answer or busy: next time band  ·  platform failure: retry in 2 min</text>
+<path d="M2500.0,898.0 L2500.0,1024.0 L970.0,1024.0 L970.0,898.0" fill="none" stroke="#F2A33A" stroke-width="2.6" stroke-linejoin="round" stroke-dasharray="9 6" marker-end="url(#ahF2A33A)"/>
+<text x="870.0" y="1044.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30" font-style="italic">"call me back" on WhatsApp or a callback booked in the call: next calling time</text>
+<rect x="40.0" y="1240.0" width="190.0" height="130.0" rx="10" fill="#0E3B43"/>
+<text x="56.0" y="1309.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#FFFFFF" font-weight="700">Rules checked</text>
+<rect x="258.0" y="1240.0" width="284.0" height="130.0" rx="10" fill="#DCEBE8"/>
+<text x="270.0" y="1265.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">E.164 · duplicates · opt-out · DND · minors</text>
+<text x="270.0" y="1283.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">· consent proof</text>
+<rect x="558.0" y="1240.0" width="284.0" height="130.0" rx="10" fill="#DCEBE8"/>
+<text x="570.0" y="1265.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">Publish checks · a person approves the</text>
+<text x="570.0" y="1283.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">run, audited</text>
+<rect x="858.0" y="1240.0" width="284.0" height="130.0" rx="10" fill="#DCEBE8"/>
+<text x="870.0" y="1265.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">09:00–21:00 IST · campaign window · retry</text>
+<text x="870.0" y="1283.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">bands · 7-day clock · DND · opt-out ·</text>
+<text x="870.0" y="1300.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">140/1600 series</text>
+<rect x="1158.0" y="1240.0" width="284.0" height="130.0" rx="10" fill="#DCEBE8"/>
+<text x="1170.0" y="1265.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">Disclosure first · approved facts only ·</text>
+<text x="1170.0" y="1283.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">strict tool schemas · parent only, for</text>
+<text x="1170.0" y="1300.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">minors</text>
+<rect x="1458.0" y="1240.0" width="284.0" height="130.0" rx="10" fill="#DCEBE8"/>
+<text x="1470.0" y="1265.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">One-call token · charged once per attempt</text>
+<text x="1470.0" y="1283.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">· vendor failures use no attempt</text>
+<rect x="1758.0" y="1240.0" width="284.0" height="130.0" rx="10" fill="#DCEBE8"/>
+<text x="1770.0" y="1265.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">JSON Schema · evidence rules · confidence</text>
+<text x="1770.0" y="1283.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">threshold · review queue</text>
+<rect x="2058.0" y="1240.0" width="284.0" height="130.0" rx="10" fill="#DCEBE8"/>
+<text x="2070.0" y="1265.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">Opt-in · approved template · 09:00–21:00</text>
+<text x="2070.0" y="1283.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">IST · at most 3 a day</text>
+<rect x="2358.0" y="1240.0" width="284.0" height="130.0" rx="10" fill="#DCEBE8"/>
+<text x="2370.0" y="1265.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">Signed webhooks · STOP blocks every</text>
+<text x="2370.0" y="1283.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">channel · 24-hour window · assistant ≥</text>
+<text x="2370.0" y="1300.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#1B2B30">40% sure</text>
+<rect x="40.0" y="1385.0" width="190.0" height="120.0" rx="10" fill="#0E3B43"/>
+<text x="56.0" y="1449.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#FFFFFF" font-weight="700">Records written</text>
+<rect x="258.0" y="1385.0" width="284.0" height="120.0" rx="10" fill="#EEF4F3"/>
+<text x="270.0" y="1409.7" font-family="Consolas, Cascadia Mono, monospace" font-size="13" fill="#1B2B30">contacts, consent_records,</text>
+<text x="270.0" y="1426.9" font-family="Consolas, Cascadia Mono, monospace" font-size="13" fill="#1B2B30">contact_imports</text>
+<rect x="558.0" y="1385.0" width="284.0" height="120.0" rx="10" fill="#EEF4F3"/>
+<text x="570.0" y="1409.7" font-family="Consolas, Cascadia Mono, monospace" font-size="13" fill="#1B2B30">knowledge_sets, visit_slots,</text>
+<text x="570.0" y="1426.9" font-family="Consolas, Cascadia Mono, monospace" font-size="13" fill="#1B2B30">campaign_versions, campaign_runs,</text>
+<text x="570.0" y="1444.1" font-family="Consolas, Cascadia Mono, monospace" font-size="13" fill="#1B2B30">audit_events</text>
+<rect x="858.0" y="1385.0" width="284.0" height="120.0" rx="10" fill="#EEF4F3"/>
+<text x="870.0" y="1409.7" font-family="Consolas, Cascadia Mono, monospace" font-size="13" fill="#1B2B30">call_attempts, audited call context</text>
+<rect x="1158.0" y="1385.0" width="284.0" height="120.0" rx="10" fill="#EEF4F3"/>
+<text x="1170.0" y="1409.7" font-family="Consolas, Cascadia Mono, monospace" font-size="13" fill="#1B2B30">tool_invocations, visit_bookings,</text>
+<text x="1170.0" y="1426.9" font-family="Consolas, Cascadia Mono, monospace" font-size="13" fill="#1B2B30">tasks</text>
+<rect x="1458.0" y="1385.0" width="284.0" height="120.0" rx="10" fill="#EEF4F3"/>
+<text x="1470.0" y="1409.7" font-family="Consolas, Cascadia Mono, monospace" font-size="13" fill="#1B2B30">credit_ledger, usage_records</text>
+<rect x="1758.0" y="1385.0" width="284.0" height="120.0" rx="10" fill="#EEF4F3"/>
+<text x="1770.0" y="1409.7" font-family="Consolas, Cascadia Mono, monospace" font-size="13" fill="#1B2B30">outcomes, review tasks, usage_records</text>
+<rect x="2058.0" y="1385.0" width="284.0" height="120.0" rx="10" fill="#EEF4F3"/>
+<text x="2070.0" y="1409.7" font-family="Consolas, Cascadia Mono, monospace" font-size="13" fill="#1B2B30">journey_jobs, messages, tasks</text>
+<rect x="2358.0" y="1385.0" width="284.0" height="120.0" rx="10" fill="#EEF4F3"/>
+<text x="2370.0" y="1409.7" font-family="Consolas, Cascadia Mono, monospace" font-size="13" fill="#1B2B30">inbound_events, conversation_turns,</text>
+<text x="2370.0" y="1426.9" font-family="Consolas, Cascadia Mono, monospace" font-size="13" fill="#1B2B30">contact_memories</text>
+<path d="M40.0,1545.0 L100.0,1545.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<text x="112.0" y="1550.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="15" fill="#1B2B30">Main path</text>
+<path d="M240.0,1545.0 L300.0,1545.0" fill="none" stroke="#3F6E73" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#ah3F6E73)"/>
+<text x="312.0" y="1550.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="15" fill="#1B2B30">Exchange or exception</text>
+<path d="M520.0,1545.0 L580.0,1545.0" fill="none" stroke="#F2A33A" stroke-width="2.6" stroke-linejoin="round" stroke-dasharray="9 6" marker-end="url(#ahF2A33A)"/>
+<text x="592.0" y="1550.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="15" fill="#1B2B30">Loop back to the dialler</text>
+<circle cx="820.0" cy="1545.0" r="13" fill="#1F7A6D"/>
+<text x="820.0" y="1550.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13" fill="#FFFFFF" font-weight="700" text-anchor="middle">n</text>
+<text x="842.0" y="1550.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="15" fill="#1B2B30">Step on the main path</text>
+<text x="1060.0" y="1550.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="15" fill="#5F6B6E" font-style="italic">Ends at any point: STOP or do-not-call blocks the number on every channel; after the last unanswered attempt the playbook sends a "call me back" template.</text>
+<text x="40.0" y="1585.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#5F6B6E" font-style="italic">Details: DOCS/architecture/02-workflows.md. Admissions template; other templates change the script, schema and playbook, not this journey.</text>
+</svg>

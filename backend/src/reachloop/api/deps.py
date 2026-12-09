@@ -42,7 +42,7 @@ class Container:
     agent_calls: AgentCallService
     runs: RunService
     inbox: WhatsAppInbox
-    # The Cloud API client for template sync; None while WhatsApp runs in recording mode.
+    # The Cloud API client on the platform's number, for template sync; None in recording mode.
     whatsapp_cloud: CloudApiWhatsAppSender | None = None
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
 

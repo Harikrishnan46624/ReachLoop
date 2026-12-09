@@ -16,7 +16,7 @@ from reachloop.domain.compliance.rules import REQUIRED_SERIES, CampaignType
 
 @dataclass(frozen=True, slots=True)
 class CallerIdInfo:
-    series: str
+    series: str | None  # None for a number in neither the 140 nor the 1600 series
     declared: bool
     active: bool
 
@@ -27,6 +27,9 @@ class PublishContext:
     workspace_regulated: bool
     caller_ids: Mapping[UUID, CallerIdInfo]
     knowledge_approved: bool  # False when no knowledge set is attached
+    # The platform's number, which a campaign that attaches no caller ID calls from; None while
+    # the platform has no calling number set up.
+    platform_caller: CallerIdInfo | None = None
     approved_whatsapp_templates: frozenset[tuple[str, str]] = field(
         default_factory=frozenset
     )  # (name, language)
@@ -59,7 +62,27 @@ def run_publish_checks(spec: CampaignSpec, ctx: PublishContext) -> list[CheckFai
 
     required_series = REQUIRED_SERIES[spec.campaign_type].value
     if not spec.caller_id_ids:
-        fail("caller_id_missing", "Attach at least one caller ID.")
+        # No caller ID of the workspace's own: the campaign calls from the platform's number.
+        platform = ctx.platform_caller
+        if platform is None:
+            fail(
+                "caller_id_missing",
+                "Attach a caller ID of your own: the platform's calling number is not set up yet.",
+            )
+        else:
+            if not platform.declared:
+                fail(
+                    "caller_id_not_declared",
+                    "The platform's calling number has no A2P declaration proof yet. "
+                    "Attach a declared caller ID of your own instead.",
+                )
+            if platform.series != required_series:
+                found = f"{platform.series}-series" if platform.series else "in neither series"
+                fail(
+                    "caller_id_series_mismatch",
+                    f"A {spec.campaign_type.value} campaign dials from {required_series}-series numbers; "
+                    f"the platform's number is {found}. Attach a caller ID of your own instead.",
+                )
     for caller_id in spec.caller_id_ids:
         info = ctx.caller_ids.get(caller_id)
         if info is None:

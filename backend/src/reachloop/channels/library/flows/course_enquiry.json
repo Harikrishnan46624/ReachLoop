@@ -1,0 +1,78 @@
+{
+  "version": "7.1",
+  "screens": [
+    {
+      "id": "ENQUIRY",
+      "title": "Course enquiry",
+      "terminal": true,
+      "success": true,
+      "data": {
+        "institution_name": {
+          "type": "string",
+          "__example__": "Greenfield Academy"
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {"type": "TextSubheading", "text": "${data.institution_name}"},
+          {
+            "type": "TextBody",
+            "text": "Tell us what you are looking for and a counsellor will get back to you."
+          },
+          {
+            "type": "TextInput",
+            "name": "course",
+            "label": "Course or class of interest",
+            "input-type": "text",
+            "required": true
+          },
+          {
+            "type": "Dropdown",
+            "name": "qualification",
+            "label": "Current class or qualification",
+            "required": true,
+            "data-source": [
+              {"id": "below_class_10", "title": "Below Class 10"},
+              {"id": "class_10", "title": "Class 10"},
+              {"id": "class_12", "title": "Class 12"},
+              {"id": "graduate", "title": "Graduate"},
+              {"id": "other", "title": "Other"}
+            ]
+          },
+          {
+            "type": "RadioButtonsGroup",
+            "name": "call_time",
+            "label": "Best time to call",
+            "required": true,
+            "data-source": [
+              {"id": "morning", "title": "Morning", "description": "9 am to 12 pm"},
+              {"id": "afternoon", "title": "Afternoon", "description": "12 pm to 4 pm"},
+              {"id": "evening", "title": "Evening", "description": "4 pm to 8 pm"}
+            ]
+          },
+          {
+            "type": "TextArea",
+            "name": "question",
+            "label": "Anything you would like to ask?",
+            "required": false
+          },
+          {
+            "type": "Footer",
+            "label": "Send",
+            "on-click-action": {
+              "name": "complete",
+              "payload": {
+                "flow": "course_enquiry",
+                "course": "${form.course}",
+                "qualification": "${form.qualification}",
+                "call_time": "${form.call_time}",
+                "question": "${form.question}"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

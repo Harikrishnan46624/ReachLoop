@@ -21,6 +21,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import PlainTextResponse
+from pydantic import SecretStr
 from sqlalchemy import select
 
 from reachloop.api.deps import (
@@ -42,6 +43,9 @@ from reachloop.api.mvp_schemas import (
     KnowledgeSetDetail,
     KnowledgeSetIn,
     KnowledgeSetOut,
+    LibraryButtonOut,
+    LibraryFlowOut,
+    LibraryTemplateOut,
     PassageOut,
     RunAction,
     SearchIn,
@@ -52,16 +56,35 @@ from reachloop.api.mvp_schemas import (
     VisitSlotUpdate,
     WhatsAppAccountIn,
     WhatsAppAccountOut,
+    WhatsAppLibraryOut,
+    WhatsAppNumberOut,
 )
+from reachloop.channels.library import message_library
 from reachloop.channels.whatsapp import ChannelError
 from reachloop.channels.whatsapp_cloud import valid_signature
-from reachloop.db.models import CreditEntry, KnowledgeSet, VisitBooking, VisitSlot, WhatsAppAccount
+from reachloop.config import Settings
+from reachloop.db.models import (
+    CreditEntry,
+    KnowledgeSet,
+    VisitBooking,
+    VisitSlot,
+    WhatsAppAccount,
+    WhatsAppTemplateRecord,
+    Workspace,
+)
 from reachloop.knowledge.fact_sheet import FactSheet
 from reachloop.services import analytics, billing
 from reachloop.services.common import audit, conflict, invalid, not_found
+from reachloop.services.conversations import WHAT_HAPPENS, WhatsAppProfile, load_profile, save_profile
 from reachloop.services.knowledge import FactSheetFailed
 from reachloop.services.usage import CostOwner
-from reachloop.services.whatsapp_accounts import account_credentials, apply_template_sync, connect_account
+from reachloop.services.whatsapp_accounts import (
+    active_account,
+    connect_account,
+    disconnect_account,
+    own_credentials,
+)
+from reachloop.services.whatsapp_templates import apply_template_sync
 
 router = APIRouter(prefix="/v1")
 
@@ -369,15 +392,53 @@ async def list_visit_bookings(
 
 
 # --- WhatsApp ---------------------------------------------------------------------------------
+# A workspace sends from the WhatsApp Business number it connected, or, without one, from the
+# platform's number set in the server's settings. Connecting is optional and can be undone.
+
+
+def _is_set(secret: SecretStr | None) -> bool:
+    return secret is not None and bool(secret.get_secret_value().strip())
+
+
+def _number_out(settings: Settings, account: WhatsAppAccount | None) -> WhatsAppNumberOut:
+    webhooks = _is_set(settings.whatsapp_app_secret) and _is_set(settings.whatsapp_verify_token)
+    if account is not None:
+        return WhatsAppNumberOut(
+            source="own",
+            display_number=account.display_number,
+            sending=settings.whatsapp_mode == "cloud_api",
+            receiving_replies=webhooks,
+            platform_display_number=settings.whatsapp_display_number,
+            own_account=WhatsAppAccountOut.model_validate(account),
+        )
+    return WhatsAppNumberOut(
+        source="platform",
+        display_number=settings.whatsapp_display_number,
+        sending=settings.whatsapp_mode == "cloud_api",
+        receiving_replies=webhooks and bool(settings.whatsapp_phone_number_id),
+        platform_display_number=settings.whatsapp_display_number,
+        own_account=None,
+    )
+
+
+@router.get(
+    "/whatsapp-number",
+    response_model=WhatsAppNumberOut,
+    tags=["whatsapp"],
+    summary="The number follow-ups go out from: the workspace's own, or the platform's",
+)
+async def get_whatsapp_number(ctx: Reader) -> WhatsAppNumberOut:
+    async with ctx.session() as session:
+        return _number_out(ctx.container.settings, await active_account(session))
 
 
 @router.put(
     "/whatsapp-account",
-    response_model=WhatsAppAccountOut,
+    response_model=WhatsAppNumberOut,
     tags=["whatsapp"],
-    summary="Connect the workspace's WhatsApp Business number. The token is stored encrypted",
+    summary="Send from the workspace's own WhatsApp Business number instead of the platform's",
 )
-async def put_whatsapp_account(body: WhatsAppAccountIn, ctx: Admin):
+async def put_whatsapp_account(body: WhatsAppAccountIn, ctx: Admin) -> WhatsAppNumberOut:
     async with ctx.session() as session:
         account = await connect_account(
             session,
@@ -386,35 +447,50 @@ async def put_whatsapp_account(body: WhatsAppAccountIn, ctx: Admin):
             ctx.workspace_id,
             phone_number_id=body.phone_number_id,
             waba_id=body.waba_id,
-            display_number=body.display_number,
-            access_token=body.access_token,
+            display_number=body.display_number.strip(),
+            access_token=body.access_token.strip(),
+            platform_number_id=ctx.container.settings.whatsapp_phone_number_id,
         )
         await session.refresh(account)
-        return account
+        return _number_out(ctx.container.settings, account)
 
 
-@router.get("/whatsapp-account", response_model=WhatsAppAccountOut, tags=["whatsapp"])
-async def get_whatsapp_account(ctx: Reader):
+@router.delete(
+    "/whatsapp-account",
+    response_model=WhatsAppNumberOut,
+    tags=["whatsapp"],
+    summary="Disconnect the workspace's own number and go back to the platform's",
+)
+async def delete_whatsapp_account(ctx: Admin) -> WhatsAppNumberOut:
     async with ctx.session() as session:
-        account = await session.scalar(select(WhatsAppAccount))
-        if account is None:
-            raise not_found("WhatsApp account")
-        return account
+        await disconnect_account(session, ctx.actor, ctx.workspace_id)
+    return _number_out(ctx.container.settings, None)
 
 
 @router.post(
     "/whatsapp-templates/sync",
     response_model=TemplateSyncOut,
     tags=["whatsapp"],
-    summary="Fetch template approval status and variables from the provider",
+    summary="Fetch template approval status and variables from the business account of the number in use",
 )
 async def sync_whatsapp_templates(ctx: Admin):
     cloud = ctx.container.whatsapp_cloud
     if cloud is None:
-        raise conflict("whatsapp_not_configured", "Set REACHLOOP_WHATSAPP_MODE=cloud_api to sync templates.")
+        raise conflict(
+            "whatsapp_not_configured",
+            "Template sync is not set up on the platform yet: it needs REACHLOOP_WHATSAPP_MODE=cloud_api.",
+        )
     async with ctx.session() as session:
-        account, credentials = await account_credentials(session, ctx.container.keyring, ctx.workspace_id)
-        waba_id = account.waba_id
+        own = await own_credentials(session, ctx.container.keyring, ctx.workspace_id)
+    if own is not None:
+        waba_id, credentials = own[0].waba_id, own[1]
+    else:
+        waba_id, credentials = ctx.container.settings.whatsapp_business_account_id or "", None
+        if not waba_id:
+            raise conflict(
+                "whatsapp_not_configured",
+                "Template sync for the platform's number needs REACHLOOP_WHATSAPP_BUSINESS_ACCOUNT_ID.",
+            )
     try:
         templates = await cloud.list_templates(waba_id, credentials)
     except ChannelError as exc:
@@ -422,6 +498,68 @@ async def sync_whatsapp_templates(ctx: Admin):
     async with ctx.session() as session:
         counts = await apply_template_sync(session, ctx.actor, ctx.workspace_id, templates)
     return TemplateSyncOut(added=counts.added, updated=counts.updated, skipped=counts.skipped)
+
+
+@router.get(
+    "/whatsapp-library",
+    response_model=WhatsAppLibraryOut,
+    tags=["whatsapp"],
+    summary="Ready-made templates with their buttons, a preview and this workspace's approval status",
+)
+async def get_whatsapp_library(ctx: Reader) -> WhatsAppLibraryOut:
+    library = message_library()
+    async with ctx.session() as session:
+        name = await session.scalar(select(Workspace.name).where(Workspace.id == ctx.workspace_id))
+        statuses = {
+            (r.name, r.language): r.status for r in await session.scalars(select(WhatsAppTemplateRecord))
+        }
+    samples = {**library.samples, "institution_name": name or library.samples["institution_name"]}
+    templates = [
+        LibraryTemplateOut(
+            name=t.name,
+            category=t.category.value,
+            language=t.language.value,
+            purpose=t.purpose,
+            header=t.header,
+            body=t.body,
+            footer=t.footer,
+            preview=t.render(samples),
+            variables=t.variables,
+            buttons=[
+                LibraryButtonOut(text=b.text, action=b.payload, does=WHAT_HAPPENS.get(b.payload, ""))
+                for b in t.buttons
+            ],
+            status=statuses.get((t.name, t.language.value)),
+        )
+        for t in library.templates
+    ]
+    return WhatsAppLibraryOut(
+        templates=templates,
+        flows=[LibraryFlowOut(name=f.name, purpose=f.purpose) for f in library.flows],
+        flows_enabled=ctx.container.settings.whatsapp_flows,
+    )
+
+
+@router.get(
+    "/whatsapp-profile",
+    response_model=WhatsAppProfile,
+    tags=["whatsapp"],
+    summary="The website, brochure and campus location that WhatsApp replies share",
+)
+async def get_whatsapp_profile(ctx: Reader) -> WhatsAppProfile:
+    async with ctx.session() as session:
+        return await load_profile(session, ctx.workspace_id)
+
+
+@router.put(
+    "/whatsapp-profile",
+    response_model=WhatsAppProfile,
+    tags=["whatsapp"],
+    summary="Set the website, brochure and campus location that WhatsApp replies share",
+)
+async def put_whatsapp_profile(body: WhatsAppProfile, ctx: Admin) -> WhatsAppProfile:
+    async with ctx.session() as session:
+        return await save_profile(session, ctx.actor, ctx.workspace_id, body)
 
 
 @router.get("/webhooks/whatsapp", tags=["webhooks"], response_class=PlainTextResponse)
@@ -456,8 +594,13 @@ async def receive_whatsapp_webhook(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The body is not JSON.") from None
     if not isinstance(payload, dict):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The body is not a JSON object.")
-    counts = await c.inbox.handle(payload, now=c.clock())
-    return {"stored": counts.stored, "duplicates": counts.duplicates, "unknown_number": counts.unknown_number}
+    counts = await c.inbox.handle(payload, platform_number=c.settings.whatsapp_phone_number_id, now=c.clock())
+    return {
+        "stored": counts.stored,
+        "duplicates": counts.duplicates,
+        "unknown_number": counts.unknown_number,
+        "unrouted": counts.unrouted,
+    }
 
 
 # --- Credits ----------------------------------------------------------------------------------

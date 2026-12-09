@@ -13,6 +13,8 @@ import {
   CardBody,
   CardHeader,
   Checkbox,
+  Field,
+  Input,
   Notice,
   Select,
   Spinner,
@@ -20,10 +22,27 @@ import {
 } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { downloadText } from "../../lib/download";
-import { formatCount, formatDateTime, humanize } from "../../lib/format";
+import { daysBetween, formatCount, formatDate, formatDateTime, humanize, istToday } from "../../lib/format";
 import { IMPORT_COUNTS } from "../../lib/labels";
 
 const ACCEPT = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+const csvCell = (s: string) => (/[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+
+/**
+ * A header-only CSV with one column per campaign field, named by the field's label so the
+ * upload matches every column on its own. No example row: one left in would be dialled.
+ * The byte-order mark makes Excel read non-ASCII labels as UTF-8.
+ */
+function downloadTemplate(campaign: CampaignDetail) {
+  const header = campaign.draft_spec.contact_fields.map((f) => csvCell(f.label)).join(",");
+  const slug =
+    campaign.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "campaign";
+  downloadText(`${slug}-contacts-template.csv`, `﻿${header}\r\n`);
+}
 
 function UploadStep({ campaign, onUploaded }: { campaign: CampaignDetail; onUploaded: (record: Import) => void }) {
   const input = useRef<HTMLInputElement>(null);
@@ -49,6 +68,16 @@ function UploadStep({ campaign, onUploaded }: { campaign: CampaignDetail; onUplo
       <CardHeader
         title="Upload contacts"
         description="A CSV or Excel file with one enquiry per row. You match its columns to the campaign's fields next."
+        actions={
+          <Button
+            size="sm"
+            icon={<Download className="size-3.5" />}
+            onClick={() => downloadTemplate(campaign)}
+            title="A CSV with a column for each of this campaign's fields"
+          >
+            Download template
+          </Button>
+        }
       />
       <CardBody>
         <div
@@ -81,7 +110,8 @@ function UploadStep({ campaign, onUploaded }: { campaign: CampaignDetail; onUplo
               .filter((f) => f.required)
               .map((f) => f.label)
               .join(", ")}
-            . Numbers are checked, de-duplicated and stored encrypted; numbers that opted out are skipped.
+            . Every other column is optional. Numbers are checked, de-duplicated and stored encrypted; numbers that
+            opted out are skipped. Not sure of the columns? Download the template above and fill it in.
           </p>
         </div>
         {upload.error ? <ErrorBox error={upload.error} title="The file was not accepted" className="mt-4" /> : null}
@@ -90,14 +120,69 @@ function UploadStep({ campaign, onUploaded }: { campaign: CampaignDetail; onUplo
   );
 }
 
+/**
+ * The enquiry date is the legal basis for a promotional call (7 days from the enquiry), so a row
+ * without one is not dialled. Instead of a date column, the uploader can state one date for the
+ * rows that have none; it is recorded as stated, not read from the file.
+ */
+function StatedEnquiryDate({
+  value,
+  onChange,
+  hasColumn,
+  promotional,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  hasColumn: boolean;
+  promotional: boolean;
+}) {
+  const today = istToday();
+  const age = value ? daysBetween(value, today) : null;
+  return (
+    <div className="space-y-2">
+      <Field
+        label={hasColumn ? "Enquiry date for rows with an empty date" : "When did these people enquire?"}
+        htmlFor="stated-enquiry-date"
+        hint={
+          hasColumn
+            ? "Used only where the file's enquiry date is empty."
+            : "Your file has no enquiry date column, so this date is used for every row."
+        }
+      >
+        <Input
+          id="stated-enquiry-date"
+          type="date"
+          max={today}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-48"
+        />
+      </Field>
+      {promotional && !value && !hasColumn && (
+        <Notice tone="amber" title="Without an enquiry date these contacts are added but not called">
+          Promotional calls are allowed only within 7 days of an enquiry. Enter the date these people enquired, or their
+          consent must be recorded before they can be called.
+        </Notice>
+      )}
+      {promotional && age !== null && age >= 7 && (
+        <Notice tone="amber" title="That date is more than 7 days ago">
+          Contacts with this enquiry date cannot be called without recorded consent.
+        </Notice>
+      )}
+    </div>
+  );
+}
+
 function MappingStep({
   record,
   fields,
+  promotional,
   onCommitted,
   onCancel,
 }: {
   record: Import;
   fields: ImportField[];
+  promotional: boolean;
   onCommitted: (record: Import) => void;
   onCancel: () => void;
 }) {
@@ -107,8 +192,11 @@ function MappingStep({
     return initial;
   });
   const [keepUnmapped, setKeepUnmapped] = useState(false);
+  const [statedDate, setStatedDate] = useState("");
+  const dateField = fields.find((f) => f.key === "enquiry_date");
+  const askDate = Boolean(dateField && !dateField.required);
   const commit = useMutation({
-    mutationFn: () => api.commitImport(record.id, mapping, keepUnmapped),
+    mutationFn: () => api.commitImport(record.id, mapping, keepUnmapped, (askDate && statedDate) || null),
     onSuccess: onCommitted,
   });
 
@@ -116,6 +204,7 @@ function MappingStep({
   const unmapped = record.headers.filter((h) => !used.has(h));
   const missing = fields.filter((f) => f.required && !mapping[f.key]);
   const twice = record.headers.filter((h) => Object.values(mapping).filter((v) => v === h).length > 1);
+  const futureDate = Boolean(statedDate) && statedDate > istToday();
 
   return (
     <Card>
@@ -163,6 +252,14 @@ function MappingStep({
         </tbody>
       </table>
       <CardBody className="space-y-3 border-t border-slate-100">
+        {askDate && (
+          <StatedEnquiryDate
+            value={statedDate}
+            onChange={setStatedDate}
+            hasColumn={Boolean(mapping.enquiry_date)}
+            promotional={promotional}
+          />
+        )}
         {unmapped.length > 0 && (
           <div>
             <div className="text-sm text-slate-700">Columns not used:</div>
@@ -186,6 +283,7 @@ function MappingStep({
         {twice.length > 0 && (
           <Notice tone="amber">These columns are matched to more than one field: {twice.join(", ")}.</Notice>
         )}
+        {futureDate && <Notice tone="amber">The enquiry date cannot be in the future.</Notice>}
         {commit.error ? <ErrorBox error={commit.error} title="The contacts were not added" /> : null}
       </CardBody>
       <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
@@ -196,7 +294,7 @@ function MappingStep({
           variant="primary"
           onClick={() => commit.mutate()}
           loading={commit.isPending}
-          disabled={missing.length > 0}
+          disabled={missing.length > 0 || futureDate}
         >
           Add {formatCount(record.row_count)} rows
         </Button>
@@ -205,11 +303,21 @@ function MappingStep({
   );
 }
 
-function ReportStep({ record, onAnother }: { record: Import; onAnother: () => void }) {
+function ReportStep({
+  record,
+  promotional,
+  onAnother,
+}: {
+  record: Import;
+  promotional: boolean;
+  onAnother: () => void;
+}) {
   const report = record.report;
   if (!report) return null;
   const issues = report.issues ?? [];
   const value = (key: string) => (typeof report[key] === "number" ? (report[key] as number) : 0);
+  const stated = typeof report.stated_enquiry_date === "string" ? report.stated_enquiry_date : null;
+  const undated = value("no_enquiry_date");
 
   function downloadIssues() {
     const quote = (s: string) => `"${s.replace(/"/g, '""')}"`;
@@ -224,7 +332,24 @@ function ReportStep({ record, onAnother }: { record: Import; onAnother: () => vo
     <div className="space-y-6">
       <Notice tone="green" title="Contacts added">
         {record.filename} was imported {formatDateTime(record.committed_at)}.
+        {stated && value("enquiry_date_stated") > 0 && (
+          <>
+            {" "}
+            {formatCount(value("enquiry_date_stated"))} rows without an enquiry date used {formatDate(stated)}, as you
+            entered it.
+          </>
+        )}
       </Notice>
+      {promotional && undated > 0 && (
+        <Notice
+          tone="amber"
+          title={`${formatCount(undated)} ${undated === 1 ? "contact has" : "contacts have"} no enquiry date`}
+        >
+          {undated === 1 ? "It was" : "They were"} added, but promotional calls are allowed only within 7 days of an
+          enquiry, so they are not called until consent is recorded. To call them, upload the file again with the date
+          they enquired.
+        </Notice>
+      )}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat label="Rows in file" value={formatCount(report.rows)} />
         <Stat label="Added to campaign" value={formatCount(value("added_to_campaign"))} tone="good" />
@@ -351,9 +476,12 @@ export function ContactImport({ campaign }: { campaign: CampaignDetail }) {
     );
   }
 
+  const promotional = campaign.draft_spec.campaign_type === "promotional";
+
   if (!record) return <UploadStep campaign={campaign} onUploaded={show} />;
 
-  if (record.status === "committed") return <ReportStep record={record} onAnother={() => show(null)} />;
+  if (record.status === "committed")
+    return <ReportStep record={record} promotional={promotional} onAnother={() => show(null)} />;
 
   // The upload answer lists the fields; a reloaded import falls back to the draft's fields.
   const fields =
@@ -364,6 +492,7 @@ export function ContactImport({ campaign }: { campaign: CampaignDetail }) {
     <MappingStep
       record={record}
       fields={fields}
+      promotional={promotional}
       onCancel={() => show(null)}
       onCommitted={(committed) => {
         queryClient.invalidateQueries({ queryKey: keys.campaign(campaign.id) });

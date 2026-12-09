@@ -1,0 +1,138 @@
+# The platform's ready-made WhatsApp templates and Flows.
+#
+# Every workspace sends from the platform's one number, so these live once on the platform's
+# WhatsApp Business account and name the institution through {{institution_name}}. Submit them
+# with `reachloop whatsapp submit-templates` and publish the Flows with
+# `reachloop whatsapp publish-flows`, then sync each workspace's template status.
+#
+# Each quick-reply button carries an id that the conversation answers (domain/replies.py):
+# book_visit, visit_reschedule, visit_confirm, visit_cancel, directions, brochure, courses,
+# call_me_back, not_interested, feedback_great, feedback_okay, feedback_poor and stop.
+# A button text always means the same id, wherever it appears.
+#
+# Variables a template may use; the journey worker fills them for each contact. visit_time is
+# known only once a visit is booked.
+samples:
+  contact_name: Priya
+  institution_name: Greenfield Academy
+  student_name: Ananya
+  visit_time: Sat 12 Dec, 10:00 AM
+
+templates:
+  - name: visit_confirmation
+    category: utility
+    language: en-IN
+    purpose: Visit time and next steps, sent after a visit is booked on a call
+    header: Campus visit confirmed
+    body: |-
+      Hi {{contact_name}}, your campus visit at {{institution_name}} is booked for {{visit_time}}.
+
+      Please bring a photo ID. Tap a button below for directions or to change the time.
+    footer: Reply STOP to stop messages
+    buttons:
+      - {text: Get directions, payload: directions}
+      - {text: Change the time, payload: visit_reschedule}
+      - {text: Talk to a counsellor, payload: call_me_back}
+
+  - name: visit_reminder
+    category: utility
+    language: en-IN
+    purpose: Reminder the day before a booked visit
+    header: Your visit is tomorrow
+    body: |-
+      Hi {{contact_name}}, this is a reminder of your campus visit at {{institution_name}} tomorrow, {{visit_time}}.
+
+      Will you be able to make it?
+    footer: Reply STOP to stop messages
+    buttons:
+      - {text: I'll be there, payload: visit_confirm}
+      - {text: Change the time, payload: visit_reschedule}
+      - {text: Cancel the visit, payload: visit_cancel}
+
+  - name: brochure_and_fees
+    category: marketing
+    language: en-IN
+    purpose: Brochure, fees and a visit invitation for warm leads
+    header: Courses, fees and scholarships
+    body: |-
+      Hi {{contact_name}}, thank you for speaking with {{institution_name}} 🙏
+
+      Get our brochure with courses, fees and scholarships, or come and see the campus for yourself.
+    footer: Tap Stop messages to opt out
+    buttons:
+      - {text: Send the brochure, payload: brochure}
+      - {text: Book a campus visit, payload: book_visit}
+      - {text: Stop messages, payload: stop}
+
+  - name: thank_you
+    category: marketing
+    language: en-IN
+    purpose: Thank-you after a parent declines, with a way back
+    body: |-
+      Thank you for your time, {{contact_name}}. If anything changes, {{institution_name}} is happy to help.
+
+      You can explore our courses or ask us to call you at a better time.
+    footer: Tap Stop messages to opt out
+    buttons:
+      - {text: Explore courses, payload: courses}
+      - {text: Call me later, payload: call_me_back}
+      - {text: Stop messages, payload: stop}
+
+  - name: call_me_back
+    category: marketing
+    language: en-IN
+    purpose: Sent after the last unanswered call, so the parent can pick what happens next
+    header: Sorry we missed you
+    body: |-
+      Hi {{contact_name}}, we tried to call you from {{institution_name}} about admissions.
+
+      When suits you? Tap a button and we will take it from there.
+    footer: Reply STOP to stop messages
+    buttons:
+      - {text: Call me back, payload: call_me_back}
+      - {text: Book a campus visit, payload: book_visit}
+      - {text: Not interested, payload: not_interested}
+
+  - name: visit_feedback
+    category: marketing
+    language: en-IN
+    purpose: A one-tap rating a few hours after a campus visit
+    body: |-
+      Hi {{contact_name}}, thank you for visiting {{institution_name}} today!
+
+      How was your visit?
+    footer: Reply STOP to stop messages
+    buttons:
+      - {text: Loved it, payload: feedback_great}
+      - {text: It was okay, payload: feedback_okay}
+      - {text: Not for us, payload: feedback_poor}
+
+  - name: admissions_open
+    category: marketing
+    language: en-IN
+    purpose: Admissions-open announcement for enquiries that have gone quiet
+    header: Admissions are open
+    body: |-
+      Hi {{contact_name}}, admissions for the new academic year are now open at {{institution_name}}.
+
+      What would you like to do next?
+    footer: Tap Stop messages to opt out
+    buttons:
+      - {text: Book a campus visit, payload: book_visit}
+      - {text: Explore courses, payload: courses}
+      - {text: Talk to a counsellor, payload: call_me_back}
+      - {text: Stop messages, payload: stop}
+
+# Flows are forms that open inside WhatsApp. They have no data endpoint: the visit times are
+# passed in when the Flow is sent, and the answers come back in the reply.
+flows:
+  - name: visit_booking
+    file: visit_booking.json
+    category: APPOINTMENT_BOOKING
+    screen: BOOK_VISIT
+    purpose: Pick a visit time, the number of visitors and the student's name in one form
+  - name: course_enquiry
+    file: course_enquiry.json
+    category: LEAD_GENERATION
+    screen: ENQUIRY
+    purpose: Course of interest, current class, best time to call and a question, for a counsellor

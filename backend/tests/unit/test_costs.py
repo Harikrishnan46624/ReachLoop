@@ -4,18 +4,24 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
-from types import SimpleNamespace
 
 import pytest
 
-from reachloop.agent.behaviour import usage_report, voice_catalogue
-from reachloop.agent.contract import SttSettings, UsageReport
+from reachloop.agent.behaviour import voice_catalogue
+from reachloop.agent.contract import UsageReport
 from reachloop.costs.rates import CallLine, parse_rate_card, rate_card
 from reachloop.db.models import CallAttempt, JourneyJob
 from reachloop.domain.campaigns.spec import TemplateCategory
 from reachloop.llm.registry import model_registry
 from reachloop.llm.types import ModelCall, TokenUsage
-from reachloop.services.usage import CostOwner, call_lines, embedding_line, message_line, model_call_lines
+from reachloop.services.usage import (
+    DEFAULT_STT_MODEL,
+    CostOwner,
+    call_lines,
+    embedding_line,
+    message_line,
+    model_call_lines,
+)
 
 WORKSPACE, CAMPAIGN, CONTACT = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 
@@ -45,11 +51,12 @@ def lines_of(usage: UsageReport, connected: int, fallback: str = "bulbul:v4-flas
 def test_the_packaged_rate_card_prices_every_model_the_agent_uses():
     card = rate_card()
     assert card.version.startswith("rates-")
-    assert SttSettings().model in card.stt_inr_per_minute
+    assert DEFAULT_STT_MODEL in card.stt_inr_per_minute
     for voice in voice_catalogue().values():
         assert voice.model in card.tts_inr_per_1000_characters, voice.model
     assert set(card.whatsapp_inr_per_message) == set(TemplateCategory)
-    assert {line.basis for line in card.call_lines.values()} == {"session", "sip", "connected"}
+    assert set(card.call_lines) == {"sarvam:voice_agent", "telephony:sarvam_line"}
+    assert {line.basis for line in card.call_lines.values()} == {"connected"}
     assert model_registry().version.startswith("models-")
 
 
@@ -83,7 +90,19 @@ def test_a_call_line_rounds_each_call_up_to_its_billing_increment():
 # --- A dial's lines ------------------------------------------------------------------------------
 
 
+def test_a_sarvam_call_is_priced_per_started_connected_minute():
+    found = lines_of(UsageReport(), connected=150)  # Sarvam reports no speech or model usage
+    costs = {kind: lines[0].cost_inr for kind, lines in found.items()}
+    assert costs == {
+        "sarvam:voice_agent": Decimal("10.500000"),  # 150 s billed as 3 minutes at ₹3.50
+        "telephony:sarvam_line": Decimal("1.500000"),  # 3 minutes at ₹0.50
+    }
+    assert found["sarvam:voice_agent"][0].quantity == Decimal(180)
+    assert found["sarvam:voice_agent"][0].unit == "second"
+
+
 def test_an_answered_call_records_every_vendor_line_with_its_journey_and_step():
+    # An agent that runs its own speech and model reports them; they are priced beside the call.
     usage = UsageReport(
         stt_seconds=150,
         stt_model="saaras:v4",
@@ -91,8 +110,6 @@ def test_an_answered_call_records_every_vendor_line_with_its_journey_and_step():
         tts_characters_by_model={"bulbul:v4-flash": 1200},
         llm_input_tokens=9000,
         llm_output_tokens=400,
-        session_seconds=175,
-        sip_seconds=170,
     )
     found = lines_of(usage, connected=150)
     costs = {kind: lines[0].cost_inr for kind, lines in found.items()}
@@ -100,10 +117,8 @@ def test_an_answered_call_records_every_vendor_line_with_its_journey_and_step():
         "voice:stt": Decimal("1.225000"),  # 150 s at ₹0.49 a minute
         "voice:tts": Decimal("2.400000"),  # 1,200 characters at ₹2 per 1,000
         "llm:voice_agent": Decimal("0.100000"),  # 9,000 in at ₹10/M, 400 out at ₹25/M
-        "livekit:agent_session": Decimal("2.712500"),  # 175 s at ₹0.93 a minute
-        "livekit:sip": Decimal("1.054000"),  # 170 s at ₹0.372
-        "livekit:noise_cancellation": Decimal("0.316200"),  # 170 s at ₹0.1116
-        "telephony:sip_trunk": Decimal("1.250000"),  # 150 connected s at ₹0.50
+        "sarvam:voice_agent": Decimal("10.500000"),
+        "telephony:sarvam_line": Decimal("1.500000"),
     }
     every = [line for lines in found.values() for line in lines]
     assert {(line.campaign_id, line.contact_id, line.journey_job_id) for line in every} == {
@@ -111,14 +126,12 @@ def test_an_answered_call_records_every_vendor_line_with_its_journey_and_step():
     }
     assert all(line.call_attempt_id == line.source_id for line in every)
     assert {line.price_version for line in every} == {rate_card().version, model_registry().version}
-    assert found["telephony:sip_trunk"][0].unit == "second" and found["voice:tts"][0].unit == "character"
+    assert found["telephony:sarvam_line"][0].unit == "second" and found["voice:tts"][0].unit == "character"
     assert found["llm:voice_agent"][0].quantity == Decimal(9400)
 
 
-def test_an_unanswered_dial_still_costs_its_ringing():
-    found = lines_of(UsageReport(session_seconds=34, sip_seconds=30), connected=0)
-    assert set(found) == {"livekit:agent_session", "livekit:sip", "livekit:noise_cancellation"}
-    assert found["livekit:sip"][0].quantity == Decimal(30)
+def test_an_unanswered_dial_costs_nothing():
+    assert lines_of(UsageReport(), connected=0) == {}
 
 
 def test_text_to_speech_is_priced_per_voice_model():
@@ -180,30 +193,8 @@ def test_an_embedding_line_counts_tokens_even_when_the_model_is_free():
 # --- The agent's usage report --------------------------------------------------------------------
 
 
-def test_the_agent_sums_session_usage_per_model():
-    model_usage = [
-        SimpleNamespace(
-            type="llm_usage",
-            model="sarvam-105b-conversations",
-            input_tokens=5000,
-            input_cached_tokens=4000,
-            output_tokens=300,
-        ),
-        SimpleNamespace(type="tts_usage", model="bulbul:v4-flash", characters_count=800),
-        SimpleNamespace(type="tts_usage", model="bulbul:v3", characters_count=400),
-        SimpleNamespace(type="stt_usage", model="saaras:v4", audio_duration=95.5),
-        SimpleNamespace(type="eot_usage", model="turn-detector", total_requests=12),
-    ]
-    report = usage_report(model_usage, session_seconds=121.04, sip_seconds=118.96)
-    assert report.tts_characters == 1200
-    assert report.tts_characters_by_model == {"bulbul:v4-flash": 800, "bulbul:v3": 400}
-    assert (report.stt_seconds, report.stt_model) == (95.5, "saaras:v4")
-    assert (report.llm_input_tokens, report.llm_cached_tokens, report.llm_output_tokens) == (5000, 4000, 300)
-    assert (report.session_seconds, report.sip_seconds) == (121.0, 119.0)
-
-
 def test_the_usage_report_rejects_values_that_cannot_be_priced():
     with pytest.raises(ValueError):
-        UsageReport(sip_seconds=-1)
+        UsageReport(stt_seconds=-1)
     with pytest.raises(ValueError):
         UsageReport(tts_characters_by_model={"x" * 101: 10})

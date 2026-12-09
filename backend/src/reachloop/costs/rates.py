@@ -21,7 +21,8 @@ COST_PLACES = Decimal("0.000001")
 _MILLION = Decimal(1_000_000)
 _SIXTY = Decimal(60)
 
-Basis = Literal["session", "sip", "connected"]
+# A call line is billed on the answered time; a dial nobody answered costs nothing per minute.
+Basis = Literal["connected"]
 
 
 class _Model(BaseModel):
@@ -60,7 +61,7 @@ class RateCard(_Model):
             raise ValueError(f"no WhatsApp price for {sorted(m.value for m in missing)}")
         for kind in self.call_lines:
             if ":" not in kind:
-                raise ValueError(f"call line {kind!r} must be a usage kind such as livekit:sip")
+                raise ValueError(f"call line {kind!r} must be a usage kind such as sarvam:voice_agent")
         prices = [
             *self.stt_inr_per_minute.values(),
             *self.tts_inr_per_1000_characters.values(),

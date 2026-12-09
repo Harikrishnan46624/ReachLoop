@@ -1,4 +1,5 @@
-"""The journey worker: analyses finished calls and carries out playbook steps.
+"""The journey worker: analyses finished calls, carries out playbook steps and runs the WhatsApp
+assistant's turns.
 
     python -m reachloop.worker
 
@@ -14,12 +15,11 @@ import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from reachloop.channels.whatsapp import RecordingWhatsAppSender, WhatsAppSender
-from reachloop.channels.whatsapp_cloud import CloudApiWhatsAppSender
+from reachloop.channels.whatsapp import WhatsAppSender
 from reachloop.config import Settings, get_settings
 from reachloop.db.session import Database
 from reachloop.llm.gateway import ModelGateway
-from reachloop.runtime import build_analyser, build_gateway
+from reachloop.runtime import build_analyser, build_assistant, build_gateway, build_whatsapp_sender
 from reachloop.security.crypto import LocalKeyWrapper
 from reachloop.services.calls import CallService
 from reachloop.services.common import KeyRing
@@ -27,15 +27,6 @@ from reachloop.services.journeys import JourneyRunner, RunnerDeps
 from reachloop.storage.objects import LocalObjectStore
 
 logger = logging.getLogger("reachloop.worker")
-
-
-def build_whatsapp_sender(settings: Settings) -> WhatsAppSender:
-    if settings.whatsapp_mode == "cloud_api":
-        return CloudApiWhatsAppSender(
-            graph_url=settings.whatsapp_graph_url, version=settings.whatsapp_graph_version
-        )
-    logger.warning("WhatsApp is in recording mode: messages are logged, not sent")
-    return RecordingWhatsAppSender()
 
 
 def build_runner(
@@ -51,13 +42,15 @@ def build_runner(
         raise RuntimeError("Production adapters for the worker are not configured yet.")
     keyring = KeyRing(LocalKeyWrapper(settings.master_key_bytes))
     gateway = gateway or build_gateway(settings)
+    store = LocalObjectStore(settings.object_dir)
     deps = RunnerDeps(
         db=db or Database(settings.database_url),
         keyring=keyring,
-        calls=CallService(keyring, LocalObjectStore(settings.object_dir)),
+        calls=CallService(keyring, store),
         analyser=build_analyser(settings, gateway),
         whatsapp=whatsapp or build_whatsapp_sender(settings),
         clock=clock or (lambda: datetime.now(UTC)),
+        assistant=build_assistant(settings, keyring, gateway, store),
     )
     return JourneyRunner(deps, concurrency=settings.worker_concurrency)
 

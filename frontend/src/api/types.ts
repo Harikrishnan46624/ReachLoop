@@ -125,7 +125,11 @@ export interface CampaignSpec {
   audience: Audience;
   goal: { description: string; success_definition: string };
   persona: Persona;
-  disclosure: { opening: Partial<Record<LanguageCode, string>> };
+  disclosure: {
+    opening: Partial<Record<LanguageCode, string>>;
+    /** Spoken instead of `opening` when the contact list gave no name; never uses {contact_name}. */
+    opening_without_contact_name?: Partial<Record<LanguageCode, string>>;
+  };
   script: { questions: string[]; guardrails: string[] };
   knowledge: { knowledge_set_id: UUID | null; max_pack_tokens: number };
   tools: string[];
@@ -279,6 +283,17 @@ export interface CallerIdIn {
   declared_at?: Timestamp | null;
 }
 
+/** ReachLoop's calling number. A campaign that attaches no caller ID of its own calls from it. */
+export interface PlatformCallerId {
+  /** Null while ReachLoop has no calling number set up. */
+  number_e164: string | null;
+  /** Null for a number in neither the 140 nor the 1600 series. */
+  series: "140" | "1600" | null;
+  declared: boolean;
+  /** False while ReachLoop has no outbound trunk to call on. */
+  trunks_configured: boolean;
+}
+
 export type TemplateStatus = "pending" | "approved" | "rejected" | "paused";
 
 export interface WhatsAppTemplateRecord {
@@ -291,12 +306,13 @@ export interface WhatsAppTemplateRecord {
   updated_at: Timestamp;
 }
 
+/** A WhatsApp Business number the workspace connected, to send from instead of ReachLoop's. */
 export interface WhatsAppAccount {
   id: UUID;
   phone_number_id: string;
   waba_id: string;
   display_number: string;
-  status: "active" | "disabled";
+  status: "active" | "disconnected";
   updated_at: Timestamp;
 }
 
@@ -305,6 +321,65 @@ export interface WhatsAppAccountIn {
   waba_id: string;
   display_number: string;
   access_token: string;
+}
+
+/** The number follow-ups go out from: the workspace's own, if it connected one, or ReachLoop's. */
+export interface WhatsAppNumber {
+  source: "own" | "platform";
+  /** The number in use. */
+  display_number: string | null;
+  /** False while the platform records messages instead of sending them. */
+  sending: boolean;
+  /** Webhooks are set up, so replies and STOP reach the workspace. */
+  receiving_replies: boolean;
+  /** ReachLoop's number, which the workspace uses when it has none of its own. */
+  platform_display_number: string | null;
+  own_account: WhatsAppAccount | null;
+}
+
+/** A quick-reply button on a ready-made template, and what the conversation does when it is tapped. */
+export interface LibraryButton {
+  text: string;
+  action: string;
+  does: string;
+}
+
+/** A ready-made WhatsApp template, previewed in this workspace's name. */
+export interface LibraryTemplate {
+  name: string;
+  category: "utility" | "marketing";
+  language: string;
+  purpose: string;
+  header: string | null;
+  body: string;
+  footer: string | null;
+  /** The body with sample values and this workspace's name filled in. */
+  preview: string;
+  variables: string[];
+  buttons: LibraryButton[];
+  /** null: not recorded for this workspace yet. */
+  status: TemplateStatus | null;
+}
+
+export interface WhatsAppLibrary {
+  templates: LibraryTemplate[];
+  flows: { name: string; purpose: string }[];
+  /** Flows open in replies once ReachLoop has published them. */
+  flows_enabled: boolean;
+}
+
+export interface WhatsAppCampus {
+  name: string | null;
+  address: string | null;
+  latitude: number | null;
+  longitude: number | null;
+}
+
+/** What WhatsApp replies can share: the website, the brochure and the campus location. */
+export interface WhatsAppProfile {
+  website_url: string | null;
+  brochure_url: string | null;
+  campus: WhatsAppCampus;
 }
 
 export interface OptOutIn {

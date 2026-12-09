@@ -6,16 +6,16 @@ then works through running campaigns in every workspace. Each tick it
 * marks attempts whose agent never reported as platform failures, so no contact stays stuck;
 * pauses a run when credits run low or when people ask not to be called more than usual;
 * picks contacts due now, newest enquiries and requested callbacks first, runs the full dial
-  check on each, opens an attempt for the ones allowed and dispatches a voice agent job.
+  check on each, opens an attempt for the ones allowed, builds the agent's context for it, and
+  asks Sarvam Voice Agents to place the call.
 
 New calls ramp up a few per tick (dial_starts_per_tick), within the campaign's, the platform's
 and the provider's concurrency limits. Dispatch happens after the attempt is committed, so the
-agent always finds it.
+agent's tool calls and Sarvam's result always find it.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import uuid
 from collections.abc import Callable
@@ -28,6 +28,8 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.agent.behaviour import voices_for
+from reachloop.agent.contract import AgentContext
+from reachloop.channels.sarvam_voice import SarvamCallError, SarvamVoiceClient
 from reachloop.config import Settings
 from reachloop.db.models import (
     CallAttempt,
@@ -47,7 +49,7 @@ from reachloop.services.agent_calls import AgentCallService
 from reachloop.services.billing import balance
 from reachloop.services.calls import CallReport, CallService
 from reachloop.services.common import Actor, audit, conflict, not_found
-from reachloop.services.dial_facts import active_caller, load_dial_facts
+from reachloop.services.dial_facts import dialing_number, load_dial_facts, platform_number
 
 logger = logging.getLogger("reachloop.dialler")
 
@@ -65,6 +67,7 @@ SPIKE_RATE = Decimal("0.02")  # more than 2 in 100 answered calls ending in "do 
 class RunService:
     def __init__(self, settings: Settings) -> None:
         self._min_balance = Decimal(settings.min_credit_balance_inr)
+        self._platform_number = platform_number(settings)
 
     async def runs(self, session: AsyncSession, campaign_id: uuid.UUID) -> list[CampaignRun]:
         return list(
@@ -132,9 +135,13 @@ class RunService:
         return run
 
     async def _check_ready(self, session: AsyncSession, workspace_id: uuid.UUID, spec: CampaignSpec) -> None:
-        caller = await active_caller(session, spec)
-        if caller is None or not caller.declaration_ref:
-            raise conflict("caller_id_not_ready", "Add an active, declared caller ID to the campaign.")
+        number = await dialing_number(session, spec, self._platform_number)
+        if number is None or not number.declared:
+            raise conflict(
+                "caller_id_not_ready",
+                "Attach an active, declared caller ID to the campaign, or attach none to call from "
+                "the platform's number once it is set up and declared.",
+            )
         if spec.knowledge.knowledge_set_id is not None:
             knowledge = await session.get(KnowledgeSet, spec.knowledge.knowledge_set_id)
             if knowledge is None or knowledge.status != "approved":
@@ -257,8 +264,8 @@ async def _current_spec(
 class DialJob:
     workspace_id: uuid.UUID
     attempt_id: uuid.UUID
-    room_name: str
-    token: str
+    token: str  # lets the agent act on this attempt only; Sarvam's result carries it back
+    context: AgentContext
 
 
 class DispatchError(Exception):
@@ -267,7 +274,7 @@ class DispatchError(Exception):
 
 class Dispatcher(Protocol):
     async def dispatch(self, job: DialJob) -> None:
-        """Start a voice agent job for the attempt. Raises DispatchError if it was not started."""
+        """Place the call for the attempt. Raises DispatchError if it was not placed."""
         ...
 
 
@@ -285,34 +292,22 @@ class RecordingDispatcher:
         logger.info("recorded dial job for attempt %s (no agent started)", job.attempt_id)
 
 
-class LiveKitDispatcher:
-    """Asks LiveKit to send the job to an agent worker registered under agent_name.
+class SarvamDispatcher:
+    """Asks Sarvam Voice Agents to place each call from its agent app.
 
-    The worker joins the room, fetches its context from the agent API with the token in the job
-    metadata and places the SIP call itself. LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET
-    come from the environment.
+    Sarvam dials from the caller number on its telephony connection, runs the conversation,
+    reaches the agent API for every tool call with the attempt's token, and posts the result to
+    /v1/webhooks/sarvam/calls when the call ends.
     """
 
-    def __init__(self, *, agent_name: str, api_url: str) -> None:
-        from livekit import api  # the optional "agent" extra
-
-        self._api_module = api
-        self._client = api.LiveKitAPI()
-        self._agent_name = agent_name
-        self._api_url = api_url
+    def __init__(self, client: SarvamVoiceClient) -> None:
+        self._client = client
 
     async def dispatch(self, job: DialJob) -> None:
-        metadata = json.dumps(
-            {"attempt_id": str(job.attempt_id), "token": job.token, "api_url": self._api_url}
-        )
         try:
-            await self._client.agent_dispatch.create_dispatch(
-                self._api_module.CreateAgentDispatchRequest(
-                    agent_name=self._agent_name, room=job.room_name, metadata=metadata
-                )
-            )
-        except Exception as exc:  # noqa: BLE001  any failure means no agent: report it as ours
-            raise DispatchError(f"{type(exc).__name__}: {exc}") from exc
+            await self._client.place_call(job.context, job.token)
+        except SarvamCallError as exc:
+            raise DispatchError(str(exc)) from exc
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -357,6 +352,7 @@ class Dialler:
         self._dispatcher = dispatcher
         self._clock = clock
         self._min_balance = Decimal(settings.min_credit_balance_inr)
+        self._platform_number = platform_number(settings)
         self._turn = 0
 
     async def _runs(self) -> list[RunRef]:
@@ -486,14 +482,14 @@ class Dialler:
                 await self._complete_if_done(session, run, now, report)
                 return []
 
-            caller = await active_caller(session, spec)
+            number = await dialing_number(session, spec, self._platform_number)
             requested = frozenset(
                 contact.id
                 for link, contact in rows
                 if link.callback_at is not None and link.callback_at <= now
             )
             facts = await load_dial_facts(
-                session, spec, [tuple(r) for r in rows], now=now, caller=caller, requested_callbacks=requested
+                session, spec, [tuple(r) for r in rows], now=now, number=number, requested_callbacks=requested
             )
             for link, contact in rows:
                 decision = evaluate_dial(facts[contact.id], now)
@@ -504,7 +500,8 @@ class Dialler:
                         session, run.workspace_id, campaign_id=run.campaign_id, contact_id=contact.id, now=now
                     )
                     token = self._agent_calls.token_for(attempt, spec, now=now)
-                    jobs.append(DialJob(run.workspace_id, attempt.id, attempt.room_name or "", token))
+                    context = await self._agent_calls.context(session, attempt.id, now=now)
+                    jobs.append(DialJob(run.workspace_id, attempt.id, token, context))
                 elif decision.permanently_blocked:
                     link.status = "stopped" if facts[contact.id].opted_out else "done"
                     link.final_outcome = f"blocked_{decision.blocks[0].value}"[:40]

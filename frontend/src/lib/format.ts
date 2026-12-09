@@ -132,6 +132,16 @@ export function isoToIstLocal(iso: string): string {
   return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
 }
 
+/** Today in IST as a date input value ("2026-12-08"). */
+export function istToday(now: number = Date.now()): string {
+  return isoToIstLocal(new Date(now).toISOString()).slice(0, 10);
+}
+
+/** Whole days from one date input value to another ("2026-12-01" to "2026-12-08" is 7). */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
+}
+
 /** "10:00:00" → "10:00", for time inputs. */
 export function trimSeconds(time: string): string {
   return time.length >= 5 ? time.slice(0, 5) : time;

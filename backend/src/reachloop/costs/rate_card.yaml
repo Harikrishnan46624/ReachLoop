@@ -4,11 +4,13 @@
 # Language-model token prices are not here: they sit with their models in llm/models.yaml.
 # Changing a price changes new usage lines only; give the card a new version when you do.
 #
-# Source: the technical design's cost model (7 Dec 2026), pilot setup: LiveKit Cloud and Sarvam
-# pay-as-you-go, at ₹93 to the dollar. Calls are not recorded yet, so recording ($0.005 a minute)
-# has no line.
+# Source: calls run on Sarvam Voice Agents (from 9 Dec 2026), pay-as-you-go: ₹3.50 a connected
+# minute for the agent, speech and model included (docs.sarvam.ai/voice-agents/why-voice-agents).
+# Telephony on a number rented from Sarvam is billed separately; the platform number's rental
+# (₹59 for 30 days) is a fixed cost outside this card. Speech prices below apply only to an
+# agent that reports its own speech usage, and to the speech API outside calls.
 
-version: rates-2026-12-07-pilot
+version: rates-2026-12-09-sarvam-agents
 
 # Speech-to-text, per minute of audio streamed.
 stt_inr_per_minute:
@@ -19,18 +21,15 @@ tts_inr_per_1000_characters:
   "bulbul:v4-flash": "2.00"
   "bulbul:v3": "3.00"
 
-# Per-minute lines of every dial, answered or not. Each key is the usage line's kind.
+# Per-minute lines of every answered dial. Each key is the usage line's kind.
 # basis: the time a line is billed on
-#   session    the agent job's time in the room, ringing included
-#   sip        the SIP leg's time from the dial to hang-up, ringing included
-#   connected  answered to hang-up (a machine that answers counts)
+#   connected  answered to hang-up (a machine that answers counts); an unanswered dial costs nothing
 # billing_increment_seconds: each call's time is rounded up to whole increments; 1 bills per second.
 call_lines:
-  "livekit:agent_session": {inr_per_minute: "0.93", basis: session}       # $0.01 a minute
-  "livekit:sip": {inr_per_minute: "0.372", basis: sip}                     # $0.004 a minute
-  "livekit:noise_cancellation": {inr_per_minute: "0.1116", basis: sip}     # $0.0012 a minute
-  # Assumed until trunk quotes arrive; set the provider's pulse in billing_increment_seconds.
-  "telephony:sip_trunk": {inr_per_minute: "0.50", basis: connected, billing_increment_seconds: 1}
+  # Assumed billed per started minute until the first Sarvam invoice shows the pulse.
+  "sarvam:voice_agent": {inr_per_minute: "3.50", basis: connected, billing_increment_seconds: 60}
+  # Assumed until Sarvam's telephony rate for the rented number is confirmed.
+  "telephony:sarvam_line": {inr_per_minute: "0.50", basis: connected, billing_increment_seconds: 60}
 
 # WhatsApp template messages, per message (Meta's India rates from 1 Oct 2026).
 whatsapp_inr_per_message:

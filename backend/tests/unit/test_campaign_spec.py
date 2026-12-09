@@ -37,8 +37,9 @@ def spec_dict() -> dict:
 
 def test_admissions_template_is_registered():
     template = template_registry().get("admissions")
-    assert template.meta.version == "1.2.0"
-    assert template_registry().get("admissions", "1.2.0") is template
+    assert template.meta.version == "1.3.0"
+    assert template_registry().get("admissions", "1.3.0") is template
+    assert template_registry().get("admissions", "1.2.0").spec.field("contact_name").required
     assert template_registry().get("admissions", "1.1.0").spec.outcome.rules
     # Older versions stay loadable: published campaigns keep pointing at them.
     assert template_registry().get("admissions", "1.0.0").spec.outcome.rules == ()
@@ -84,6 +85,12 @@ def _without(items: list, key: str, value) -> list:
         lambda d: d["calling"].__setitem__("window_end", "22:00:00"),
         lambda d: d.__setitem__("surprise", True),
         lambda d: d["audience"].__setitem__("dob_field", "grade"),
+        # The contact name is optional, so every language needs a line that does not use it...
+        lambda d: d["disclosure"]["opening_without_contact_name"].pop("hi-IN"),
+        lambda d: d["disclosure"]["opening_without_contact_name"].__setitem__("en-IN", "Hi {contact_name}"),
+        # ...and that line may name the student only when every row has a student name.
+        lambda d: _field(d, "student_name").__setitem__("required", False),
+        lambda d: _field(d, "phone").__setitem__("required", False),
     ],
 )
 def test_structural_mistakes_are_rejected(mutate):
@@ -91,6 +98,23 @@ def test_structural_mistakes_are_rejected(mutate):
     mutate(data)
     with pytest.raises(ValidationError):
         CampaignSpec.model_validate(data)
+
+
+def _field(data: dict, key: str) -> dict:
+    return next(f for f in data["contact_fields"] if f["key"] == key)
+
+
+def test_only_the_number_and_student_name_are_required():
+    spec = admissions_spec()
+    assert [f.key for f in spec.contact_fields if f.required] == ["student_name", "phone"]
+
+
+def test_a_required_contact_name_needs_no_opening_without_it():
+    data = spec_dict()
+    _field(data, "contact_name")["required"] = True
+    data["disclosure"]["opening_without_contact_name"] = {}
+    _field(data, "student_name")["required"] = False
+    assert CampaignSpec.model_validate(data).disclosure.opening_without_contact_name == {}
 
 
 # --- Outcome schema --------------------------------------------------------------------------
@@ -140,12 +164,13 @@ ALL_TEMPLATES = frozenset((t.name, t.language.value) for t in admissions_spec().
 
 
 def ready_spec(**changes):
-    return admissions_spec(
-        institution_name="Greenfield Academy",
-        caller_id_ids=[str(CALLER)],
-        knowledge={"knowledge_set_id": str(KNOWLEDGE)},
+    values = {
+        "institution_name": "Greenfield Academy",
+        "caller_id_ids": [str(CALLER)],
+        "knowledge": {"knowledge_set_id": str(KNOWLEDGE)},
         **changes,
-    )
+    }
+    return admissions_spec(**values)
 
 
 def ready_context(**changes) -> PublishContext:
@@ -202,3 +227,41 @@ def test_service_campaigns_need_a_regulated_workspace_and_1600_numbers():
     assert codes == {"service_needs_regulated_entity", "caller_id_series_mismatch"}
     ok = ready_context(workspace_regulated=True, caller_ids={CALLER: CallerIdInfo("1600", True, True)})
     assert run_publish_checks(spec, ok) == []
+
+
+# --- The platform's number, for campaigns without a caller ID of their own -------------------
+
+PLATFORM = CallerIdInfo(series="140", declared=True, active=True)
+
+
+def test_a_campaign_without_a_caller_id_publishes_on_the_platforms_number():
+    spec = ready_spec(caller_id_ids=[])
+    assert run_publish_checks(spec, ready_context(caller_ids={}, platform_caller=PLATFORM)) == []
+    # Without a platform number it has no number at all.
+    codes = {f.code for f in run_publish_checks(spec, ready_context(caller_ids={}))}
+    assert codes == {"caller_id_missing"}
+
+
+@pytest.mark.parametrize(
+    ("platform", "code"),
+    [
+        (CallerIdInfo("140", False, True), "caller_id_not_declared"),
+        (CallerIdInfo("1600", True, True), "caller_id_series_mismatch"),
+        (CallerIdInfo(None, True, True), "caller_id_series_mismatch"),  # e.g. a US number
+    ],
+)
+def test_the_platforms_number_passes_the_same_checks_as_a_workspaces(platform, code):
+    spec = ready_spec(caller_id_ids=[])
+    failures = run_publish_checks(spec, ready_context(caller_ids={}, platform_caller=platform))
+    assert [f.code for f in failures] == [code]
+    assert "platform" in failures[0].message
+
+
+def test_a_campaign_with_its_own_caller_id_ignores_the_platforms_number():
+    broken = CallerIdInfo(None, False, True)
+    assert run_publish_checks(ready_spec(), ready_context(platform_caller=broken)) == []
+    own_undeclared = ready_context(
+        caller_ids={CALLER: CallerIdInfo("140", False, True)}, platform_caller=PLATFORM
+    )
+    codes = {f.code for f in run_publish_checks(ready_spec(), own_undeclared)}
+    assert codes == {"caller_id_not_declared"}  # no silent switch to the platform's number

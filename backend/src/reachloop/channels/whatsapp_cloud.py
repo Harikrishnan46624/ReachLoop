@@ -1,4 +1,5 @@
-"""The WhatsApp Cloud API: template sends, template status sync and webhook parsing.
+"""The WhatsApp Cloud API: template and interactive sends, template and Flow submission, template
+status sync and webhook parsing.
 
 Business Solution Providers either are the Cloud API or put it behind their own host, so the
 base URL and API version are settings. Sends follow the at-most-once rule of the journey
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import re
 from collections.abc import Iterator
@@ -21,9 +23,19 @@ from typing import Any
 import httpx
 
 from reachloop.channels.whatsapp import (
+    SESSION_PRICE_INR,
+    ButtonsReply,
     ChannelError,
+    DocumentReply,
+    FlowReply,
+    LinkReply,
+    ListReply,
+    PlaceReply,
     SendReceipt,
+    SessionContent,
+    SessionMessage,
     TemplateMessage,
+    TextReply,
     WhatsAppCredentials,
     price_inr,
 )
@@ -41,17 +53,77 @@ def cloud_language(language: str) -> str:
     return LANGUAGE_CODES.get(language, language.split("-")[0])
 
 
+def _frame(kind: str, content: ButtonsReply | ListReply | LinkReply | FlowReply, action: dict) -> dict:
+    interactive: dict[str, Any] = {"type": kind, "body": {"text": content.body}, "action": action}
+    if content.header:
+        interactive["header"] = {"type": "text", "text": content.header}
+    if content.footer:
+        interactive["footer"] = {"text": content.footer}
+    return {"type": "interactive", "interactive": interactive}
+
+
+def session_body(content: SessionContent) -> dict[str, Any]:
+    """The Cloud API's message object for a session reply, without the recipient."""
+    match content:
+        case TextReply():
+            return {"type": "text", "text": {"body": content.body, "preview_url": "https://" in content.body}}
+        case ButtonsReply():
+            buttons = [{"type": "reply", "reply": {"id": b.id, "title": b.title}} for b in content.buttons]
+            return _frame("button", content, {"buttons": buttons})
+        case ListReply():
+            rows = [r.model_dump(exclude_none=True) for r in content.rows]
+            return _frame("list", content, {"button": content.button, "sections": [{"rows": rows}]})
+        case LinkReply():
+            parameters = {"display_text": content.button, "url": content.url}
+            return _frame("cta_url", content, {"name": "cta_url", "parameters": parameters})
+        case FlowReply():
+            parameters = {
+                "flow_message_version": "3",
+                "flow_token": content.token,
+                "flow_name": content.flow,
+                "flow_cta": content.button,
+                "flow_action": "navigate",
+                "flow_action_payload": {"screen": content.screen, "data": content.data},
+            }
+            return _frame("flow", content, {"name": "flow", "parameters": parameters})
+        case PlaceReply():
+            return {"type": "location", "location": content.model_dump(exclude={"type"}, exclude_none=True)}
+        case DocumentReply():
+            document = {"link": content.url, "filename": content.filename}
+            if content.caption:
+                document["caption"] = content.caption
+            return {"type": "document", "document": document}
+    raise TypeError(f"no Cloud API form for {type(content).__name__}")
+
+
 class CloudApiWhatsAppSender:
+    """Sends from, and syncs templates of, the platform's number or a workspace's own number.
+
+    `credentials` is the platform's number, used for a message that names no number of its own.
+    """
+
     def __init__(
         self,
+        credentials: WhatsAppCredentials | None,
         *,
         graph_url: str = "https://graph.facebook.com",
         version: str = "v23.0",
         timeout: float = 10.0,
         client: httpx.AsyncClient | None = None,
     ) -> None:
+        self._credentials = credentials
         self._base = f"{graph_url.rstrip('/')}/{version}"
         self._client = client or httpx.AsyncClient(timeout=timeout)
+
+    def _number(self, own: WhatsAppCredentials | None) -> WhatsAppCredentials:
+        credentials = own or self._credentials
+        if credentials is None:
+            raise ChannelError("whatsapp_number_missing", retryable=False)
+        return credentials
+
+    @staticmethod
+    def _auth(credentials: WhatsAppCredentials) -> dict[str, str]:
+        return {"authorization": f"Bearer {credentials.access_token}"}
 
     def _body(self, message: TemplateMessage) -> dict[str, Any]:
         components = []
@@ -79,15 +151,11 @@ class CloudApiWhatsAppSender:
             },
         }
 
-    async def send_template(self, message: TemplateMessage) -> SendReceipt:
-        credentials = message.credentials
-        if credentials is None:
-            raise ChannelError("whatsapp_account_missing", retryable=False)
-        url = f"{self._base}/{credentials.phone_number_id}/messages"
+    async def _post_message(self, number: WhatsAppCredentials, body: dict[str, Any]) -> str:
+        """Send one message object and return the provider's id for it."""
+        url = f"{self._base}/{number.phone_number_id}/messages"
         try:
-            response = await self._client.post(
-                url, json=self._body(message), headers={"authorization": f"Bearer {credentials.access_token}"}
-            )
+            response = await self._client.post(url, json=body, headers=self._auth(number))
         except httpx.ConnectError as exc:
             raise ChannelError("provider_unreachable", retryable=True) from exc
         except httpx.TimeoutException as exc:
@@ -108,23 +176,66 @@ class CloudApiWhatsAppSender:
             code = error.get("code", response.status_code)
             raise ChannelError(f"whatsapp_error_{code}", retryable=False)
         try:
-            message_id = data["messages"][0]["id"]
+            return str(data["messages"][0]["id"])
         except (KeyError, IndexError, TypeError) as exc:
             raise ChannelError("delivery_unknown", retryable=False) from exc
+
+    async def send_template(self, message: TemplateMessage) -> SendReceipt:
+        message_id = await self._post_message(self._number(message.credentials), self._body(message))
         logger.info(
             "whatsapp sent to=%s template=%s id=%s", mask_e164(message.to_e164), message.template, message_id
         )
-        return SendReceipt(str(message_id), price_inr(message.category))
+        return SendReceipt(message_id, price_inr(message.category))
 
-    async def list_templates(self, waba_id: str, credentials: WhatsAppCredentials) -> list[ProviderTemplate]:
-        """Every template on the business account with its status and named body variables."""
+    async def send_session(self, message: SessionMessage) -> SendReceipt:
+        body = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": message.to_e164.lstrip("+"),
+            "biz_opaque_callback_data": message.idempotency_key[:512],
+            **session_body(message.content),
+        }
+        message_id = await self._post_message(self._number(message.credentials), body)
+        logger.info(
+            "whatsapp reply to=%s type=%s id=%s", mask_e164(message.to_e164), message.content.type, message_id
+        )
+        return SendReceipt(message_id, SESSION_PRICE_INR)
+
+    async def create_template(self, waba_id: str, payload: dict[str, Any]) -> SubmitResult:
+        """Submit a template for approval on the platform's business account."""
+        response = await self._client.post(
+            f"{self._base}/{waba_id}/message_templates", json=payload, headers=self._auth(self._number(None))
+        )
+        return _submit_result(response)
+
+    async def create_flow(
+        self, waba_id: str, name: str, categories: list[str], flow_json: dict[str, Any]
+    ) -> SubmitResult:
+        """Create and publish a Flow on the platform's business account."""
+        body = {
+            "name": name,
+            "categories": categories,
+            "flow_json": json.dumps(flow_json, ensure_ascii=False),
+            "publish": True,
+        }
+        response = await self._client.post(
+            f"{self._base}/{waba_id}/flows", json=body, headers=self._auth(self._number(None))
+        )
+        return _submit_result(response)
+
+    async def list_templates(
+        self, waba_id: str, credentials: WhatsAppCredentials | None = None
+    ) -> list[ProviderTemplate]:
+        """Every template on the business account with its status and named body variables.
+
+        `credentials` is a workspace's own number; None reads with the platform's token.
+        """
+        headers = self._auth(self._number(credentials))
         url: str | None = f"{self._base}/{waba_id}/message_templates"
         params: dict[str, Any] | None = {"fields": "name,language,status,category,components", "limit": 100}
         found: list[ProviderTemplate] = []
         while url:
-            response = await self._client.get(
-                url, params=params, headers={"authorization": f"Bearer {credentials.access_token}"}
-            )
+            response = await self._client.get(url, params=params, headers=headers)
             if response.status_code >= 400:
                 raise ChannelError(f"template_sync_failed_{response.status_code}", retryable=True)
             data = response.json()
@@ -144,6 +255,33 @@ class CloudApiWhatsAppSender:
                 )
             url, params = data.get("paging", {}).get("next"), None
         return found
+
+
+@dataclass(frozen=True)
+class SubmitResult:
+    ok: bool
+    provider_id: str | None
+    status: str | None  # what the provider says about a template: PENDING, APPROVED, REJECTED
+    error: str | None  # the provider's message when it refused
+
+
+def _submit_result(response: httpx.Response) -> SubmitResult:
+    try:
+        data = response.json()
+    except ValueError:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    if response.status_code >= 400:
+        error = data.get("error") or {}
+        detail = error.get("error_user_msg") or error.get("message") or f"HTTP {response.status_code}"
+        return SubmitResult(False, None, None, str(detail)[:300])
+    problems = [str(e.get("message", e)) for e in data.get("validation_errors") or []]
+    return SubmitResult(
+        not problems,
+        str(data["id"]) if data.get("id") else None,
+        data.get("status"),
+        "; ".join(problems)[:300] or None,
+    )
 
 
 @dataclass(frozen=True)
@@ -187,11 +325,12 @@ class InboundMessage:
     message_id: str
     from_e164: str
     at: datetime
-    kind: str  # text, button, interactive, other
-    text: str  # the message body, or the button's text
-    payload: str | None  # a quick-reply button's payload
+    kind: str  # text, button (a template's quick reply), interactive, flow (a finished Flow), other
+    text: str  # the message body, or the button's or row's title
+    payload: str | None  # a button's payload, or the id we gave a reply button or list row
     context_message_id: str | None  # the message this one replies to
     raw: dict[str, Any]
+    form: dict[str, Any] | None = None  # a finished Flow's answers
 
     @property
     def external_id(self) -> str:
@@ -225,15 +364,20 @@ def parse_webhook(payload: dict[str, Any]) -> Iterator[StatusEvent | InboundMess
                 )
             for message in value.get("messages", []) or []:
                 kind = str(message.get("type", "other"))
-                text, payload_value = "", None
+                text, payload_value, form = "", None, None
                 if kind == "text":
                     text = str((message.get("text") or {}).get("body", ""))
                 elif kind == "button":
                     button = message.get("button") or {}
                     text, payload_value = str(button.get("text", "")), button.get("payload")
                 elif kind == "interactive":
-                    reply = (message.get("interactive") or {}).get("button_reply") or {}
-                    text, payload_value = str(reply.get("title", "")), reply.get("id")
+                    interactive = message.get("interactive") or {}
+                    if interactive.get("type") == "nfm_reply":
+                        kind, form = "flow", _form(interactive.get("nfm_reply") or {})
+                        text = str((interactive.get("nfm_reply") or {}).get("body", ""))
+                    else:
+                        reply = interactive.get("button_reply") or interactive.get("list_reply") or {}
+                        text, payload_value = str(reply.get("title", "")), reply.get("id")
                 else:
                     kind = "other"
                 sender = str(message.get("from", ""))
@@ -247,4 +391,14 @@ def parse_webhook(payload: dict[str, Any]) -> Iterator[StatusEvent | InboundMess
                     payload=str(payload_value)[:200] if payload_value else None,
                     context_message_id=(message.get("context") or {}).get("id"),
                     raw=message,
+                    form=form,
                 )
+
+
+def _form(reply: dict[str, Any]) -> dict[str, Any]:
+    """A finished Flow's answers: response_json is a JSON string, and anything else is ignored."""
+    try:
+        answers = json.loads(str(reply.get("response_json") or "{}"))
+    except ValueError:
+        return {}
+    return answers if isinstance(answers, dict) else {}

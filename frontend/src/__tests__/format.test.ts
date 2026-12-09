@@ -2,13 +2,29 @@ import { describe, expect, it } from "vitest";
 import { formatMinutes } from "../pages/campaigns/setupParts";
 import {
   actorName,
+  daysBetween,
   formatDuration,
   formatRelative,
   humanize,
   isoToIstLocal,
   istLocalToIso,
+  istToday,
   trimSeconds,
 } from "../lib/format";
+
+describe("enquiry dates", () => {
+  it("takes today's date in IST, not the browser's zone", () => {
+    // 20:00 UTC on 7 Dec is already 01:30 on 8 Dec in India.
+    expect(istToday(Date.parse("2026-12-07T20:00:00Z"))).toBe("2026-12-08");
+    expect(istToday(Date.parse("2026-12-08T10:00:00Z"))).toBe("2026-12-08");
+  });
+
+  it("counts whole days, so an enquiry 7 days back is past the calling period", () => {
+    expect(daysBetween("2026-12-01", "2026-12-08")).toBe(7);
+    expect(daysBetween("2026-12-02", "2026-12-08")).toBe(6);
+    expect(daysBetween("2026-12-08", "2026-12-08")).toBe(0);
+  });
+});
 
 describe("IST conversion", () => {
   it("reads a datetime-local value as IST", () => {

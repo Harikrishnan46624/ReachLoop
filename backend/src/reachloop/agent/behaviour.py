@@ -1,13 +1,15 @@
-"""The agent's behaviour that needs no LiveKit: voices, the opening line, the instructions,
-the grounding filter on streamed replies, the transcript and the call's system outcome.
+"""The agent's behaviour: voices, the opening line, the instructions, the grounding filter on
+streamed replies, the transcript and the call's system outcome.
 
-Everything here is pure, so it is unit-tested; the LiveKit worker only wires it to audio.
+Everything here is pure, so it is unit-tested. The agent itself runs on Sarvam Voice Agents: the
+dialler sends it the opening line and the instructions built here, and Sarvam's result is turned
+into a transcript and an outcome with the recorder and conversation_outcome below.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -19,7 +21,7 @@ from uuid import UUID
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from reachloop.agent.contract import UsageReport, VoiceSettings
+from reachloop.agent.contract import VoiceSettings
 from reachloop.domain.calls.results import SystemOutcome
 from reachloop.domain.calls.transcript import Speaker, ToolCall, Transcript, Turn
 from reachloop.domain.campaigns.spec import CampaignSpec, ToolName
@@ -55,21 +57,30 @@ def voices_for(spec: CampaignSpec) -> dict[str, VoiceSettings]:
 # --- Opening line ----------------------------------------------------------------------------
 
 
-def subject_name(spec: CampaignSpec, contact_name: str, fields: Mapping[str, Any]) -> str:
+def subject_name(spec: CampaignSpec, contact_name: str | None, fields: Mapping[str, Any]) -> str:
     key = spec.audience.subject_name_field or ("student_name" if spec.field("student_name") else None)
     value = fields.get(key) if key else None
-    return str(value).strip() if value else contact_name
+    return str(value).strip() if value else (contact_name or "")
 
 
 def render_opening(
-    spec: CampaignSpec, language: Language, contact_name: str, fields: Mapping[str, Any]
+    spec: CampaignSpec, language: Language, contact_name: str | None, fields: Mapping[str, Any]
 ) -> str:
-    """The approved disclosure line with its placeholders filled in. Spoken verbatim."""
-    line = spec.disclosure.opening[language]
+    """The approved disclosure line with its placeholders filled in. Spoken verbatim.
+
+    Without a contact name the line written for that case is spoken; the spec guarantees one for
+    every language whenever the name is optional.
+    """
+    contact_name = (contact_name or "").strip() or None
+    line = None
+    if contact_name is None:
+        line = spec.disclosure.opening_without_contact_name.get(language)
+    if line is None:
+        line = spec.disclosure.opening[language]
     values = {
         "persona_name": spec.persona.name,
         "institution_name": spec.institution_name,
-        "contact_name": contact_name,
+        "contact_name": contact_name or "",
         "subject_name": subject_name(spec, contact_name, fields),
     }
     return re.sub(r"\{([a-z_]+)\}", lambda m: values[m.group(1)], " ".join(line.split()))
@@ -95,15 +106,24 @@ FAREWELL: dict[Language, str] = {
 def call_context(
     spec: CampaignSpec,
     *,
-    contact_name: str,
+    contact_name: str | None,
     fields: Mapping[str, Any],
     subject_is_minor: bool,
     now: datetime,
+    memory: str = "",
 ) -> str:
-    """The per-call part of the prompt: the date and only the fields the script uses."""
+    """The per-call part of the prompt: the date and only the fields the script uses.
+
+    A field the list left empty is not listed, so the agent asks for it instead of assuming it.
+    `memory` is the person's earlier conversations, WhatsApp and calls
+    (services/contact_memory.call_memory_text); it ends the context, so the agent carries on from it.
+    """
     local = now.astimezone(IST)
     lines = [f"Now: {local:%A %d %B %Y, %H:%M} India time."]
-    lines.append(f"Contact name: {contact_name}")
+    if contact_name and contact_name.strip():
+        lines.append(f"Contact name: {contact_name.strip()}")
+    else:
+        lines.append("Contact name: not given in the enquiry. Do not guess or invent a name.")
     for contact_field in spec.contact_fields:
         if contact_field.in_prompt and contact_field.key != "contact_name":
             value = fields.get(contact_field.key)
@@ -111,6 +131,8 @@ def call_context(
                 lines.append(f"{contact_field.label}: {value}")
     if subject_is_minor:
         lines.append("The student is a minor: speak only with the parent or guardian.")
+    if memory.strip():
+        lines += ["", memory.strip()]
     return "\n".join(lines)
 
 
@@ -271,8 +293,6 @@ class TranscriptRecorder:
 
 # --- System outcome --------------------------------------------------------------------------
 
-MACHINE_CATEGORIES = frozenset({"machine-vm", "machine-ivr", "machine-screening", "machine-unavailable"})
-
 
 def conversation_outcome(tool_calls: Sequence[ToolCall]) -> tuple[SystemOutcome, datetime | None]:
     """A conversation that reached a person: do-not-call wins, then a callback unless a visit
@@ -284,28 +304,3 @@ def conversation_outcome(tool_calls: Sequence[ToolCall]) -> tuple[SystemOutcome,
     if callbacks and not booked:
         return SystemOutcome.CALL_BACK_LATER, datetime.fromisoformat(callbacks[-1].result["callback_at"])
     return SystemOutcome.CONNECTED, None
-
-
-def usage_report(model_usage: Iterable[Any], *, session_seconds: float, sip_seconds: float) -> UsageReport:
-    """Sum a session's per-model usage (LiveKit's model_usage entries) into the dial's report.
-
-    Text-to-speech characters are kept per voice model, as Malayalam's model costs more.
-    """
-    report = UsageReport(session_seconds=round(session_seconds, 1), sip_seconds=round(sip_seconds, 1))
-    for usage in model_usage:
-        kind = getattr(usage, "type", "")
-        model = str(getattr(usage, "model", "") or "")[:100]
-        if kind == "llm_usage":
-            report.llm_input_tokens += int(usage.input_tokens or 0)
-            report.llm_cached_tokens += int(usage.input_cached_tokens or 0)
-            report.llm_output_tokens += int(usage.output_tokens or 0)
-        elif kind == "tts_usage":
-            characters = int(usage.characters_count or 0)
-            report.tts_characters += characters
-            if model and characters:
-                by_model = report.tts_characters_by_model
-                by_model[model] = by_model.get(model, 0) + characters
-        elif kind == "stt_usage":
-            report.stt_seconds += float(usage.audio_duration or 0)
-            report.stt_model = model or report.stt_model
-    return report

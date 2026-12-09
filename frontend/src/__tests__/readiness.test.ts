@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { CallerId, CampaignSpec, KnowledgeSet, WhatsAppTemplateRecord, Workspace } from "../api/types";
+import type {
+  CallerId,
+  CampaignSpec,
+  KnowledgeSet,
+  PlatformCallerId,
+  WhatsAppTemplateRecord,
+  Workspace,
+} from "../api/types";
 import { readinessChecks } from "../pages/campaigns/CampaignPublish";
 
 const workspace: Workspace = {
@@ -96,6 +103,31 @@ describe("readinessChecks", () => {
       "service_needs_regulated_entity",
       "caller_id_series_mismatch",
     ]);
+  });
+
+  it("falls back to ReachLoop's number when no caller ID is attached", () => {
+    const platform: PlatformCallerId = {
+      number_e164: "+911409876543",
+      series: "140",
+      declared: true,
+      trunks_configured: true,
+    };
+    const withPlatform = (s: CampaignSpec, p: PlatformCallerId) =>
+      readinessChecks(s, workspace, [caller], [knowledge], [template], p)
+        .filter((c) => !c.ok)
+        .map((c) => c.code);
+    expect(withPlatform(spec({ caller_id_ids: [] }), platform)).toEqual([]);
+    expect(withPlatform(spec({ caller_id_ids: [] }), { ...platform, declared: false })).toEqual([
+      "caller_id_not_declared",
+    ]);
+    expect(withPlatform(spec({ caller_id_ids: [] }), { ...platform, series: null })).toEqual([
+      "caller_id_series_mismatch",
+    ]);
+    expect(withPlatform(spec({ caller_id_ids: [] }), { ...platform, number_e164: null })).toEqual([
+      "caller_id_missing",
+    ]);
+    // An attached caller ID of the workspace's own is used, whatever ReachLoop's number is.
+    expect(withPlatform(spec(), { ...platform, series: null, declared: false })).toEqual([]);
   });
 
   it("ignores declared templates the playbook never sends", () => {

@@ -1,7 +1,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { useCallerIds, useKnowledgeSets, useWorkspace } from "../../api/queries";
+import { useCallerIds, useKnowledgeSets, usePlatformCallerId, useWorkspace } from "../../api/queries";
 import type {
   CallingRules,
   CampaignDetail,
@@ -129,9 +129,15 @@ function fillOpening(line: string, values: Record<string, string>): string {
 }
 
 function Agent({ campaign, spec, readOnly }: SectionProps) {
-  const draft = useDraftState({ persona: spec.persona, opening: spec.disclosure.opening });
+  const draft = useDraftState({
+    persona: spec.persona,
+    opening: spec.disclosure.opening,
+    unnamed: spec.disclosure.opening_without_contact_name ?? {},
+  });
   const save = useSaveDraft(campaign);
-  const { persona, opening } = draft.value;
+  const { persona, opening, unnamed } = draft.value;
+  // A list may leave the contact's name out, so the agent needs a line that does not use it.
+  const nameOptional = !spec.contact_fields.some((f) => f.key === "contact_name" && f.required);
 
   const setPersona = (next: Partial<Persona>) => draft.set((d) => ({ ...d, persona: { ...d.persona, ...next } }));
 
@@ -151,12 +157,19 @@ function Agent({ campaign, spec, readOnly }: SectionProps) {
   function submit() {
     const voices: Persona["voices"] = {};
     const openings: CampaignSpec["disclosure"]["opening"] = {};
+    const withoutName: CampaignSpec["disclosure"]["opening"] = {};
     for (const code of persona.languages) {
       voices[code] = persona.voices[code]?.trim() ?? "";
       openings[code] = opening[code]?.trim() ?? "";
+      // An empty line is left out, so the server names the language that still needs one.
+      const line = unnamed[code]?.trim();
+      if (line) withoutName[code] = line;
     }
     save.mutate(
-      { persona: { ...persona, name: persona.name.trim(), voices }, disclosure: { opening: openings } },
+      {
+        persona: { ...persona, name: persona.name.trim(), voices },
+        disclosure: { opening: openings, opening_without_contact_name: withoutName },
+      },
       { onSuccess: draft.saved },
     );
   }
@@ -276,6 +289,30 @@ function Agent({ campaign, spec, readOnly }: SectionProps) {
                 “{fillOpening(opening[code] ?? "", sample)}”
               </p>
             )}
+            {(nameOptional || unnamed[code]) && (
+              <div className="mt-4 grid gap-4 md:grid-cols-[12rem_1fr]">
+                <div className="text-xs text-slate-500 md:pt-7">For contacts imported without a name.</div>
+                <Field
+                  label="Opening line without the contact's name"
+                  htmlFor={`opening-unnamed-${code}`}
+                  hint="Placeholders: {persona_name}, {institution_name}, {subject_name}."
+                >
+                  <Textarea
+                    id={`opening-unnamed-${code}`}
+                    rows={3}
+                    maxLength={2000}
+                    disabled={readOnly}
+                    value={unnamed[code] ?? ""}
+                    onChange={(e) => draft.set((d) => ({ ...d, unnamed: { ...d.unnamed, [code]: e.target.value } }))}
+                  />
+                </Field>
+              </div>
+            )}
+            {unnamed[code] && (
+              <p className="mt-3 rounded bg-slate-50 px-3 py-2 text-sm text-slate-600 italic">
+                “{fillOpening(unnamed[code] ?? "", sample)}”
+              </p>
+            )}
           </div>
         ))}
       </div>
@@ -367,9 +404,18 @@ function Links({ campaign, spec, readOnly }: SectionProps) {
   const draft = useDraftState({ knowledge: spec.knowledge, caller_id_ids: spec.caller_id_ids });
   const save = useSaveDraft(campaign);
   const callerIds = useCallerIds();
+  const platform = usePlatformCallerId();
   const knowledgeSets = useKnowledgeSets();
   const series = spec.campaign_type === "promotional" ? "140" : "1600";
   const { knowledge, caller_id_ids } = draft.value;
+  const platformNumber = platform.data?.number_e164;
+  const platformProblems = platform.data
+    ? [
+        platform.data.series !== series &&
+          (platform.data.series ? `${platform.data.series}-series` : "not 140 or 1600"),
+        !platform.data.declared && "not declared",
+      ].filter(Boolean)
+    : [];
   const chosenSet = knowledgeSets.data?.find((k) => k.id === knowledge.knowledge_set_id);
 
   return (
@@ -388,8 +434,21 @@ function Links({ campaign, spec, readOnly }: SectionProps) {
       }}
       onSave={() => save.mutate({ knowledge, caller_id_ids }, { onSuccess: draft.saved })}
     >
-      <fieldset>
+      <fieldset className="space-y-2">
         <legend className="mb-2 text-sm font-medium text-slate-700">Caller IDs</legend>
+        {caller_id_ids.length === 0 &&
+          (platformNumber ? (
+            <Notice tone={platformProblems.length ? "amber" : "blue"}>
+              No caller ID of your own is ticked, so calls go out from ReachLoop&apos;s number{" "}
+              <span className="font-mono">{platformNumber}</span>
+              {platformProblems.length ? ` (${platformProblems.join(", ")})` : ""}. Tick one of yours to call from it
+              instead.
+            </Notice>
+          ) : platform.data ? (
+            <Notice tone="amber">
+              ReachLoop&apos;s calling number is not set up yet, so tick a caller ID of your own.
+            </Notice>
+          ) : null)}
         {callerIds.data?.length ? (
           <div className="space-y-2">
             {callerIds.data.map((c) => {
@@ -427,13 +486,13 @@ function Links({ campaign, spec, readOnly }: SectionProps) {
             })}
           </div>
         ) : (
-          <Notice tone="amber">
-            No caller IDs yet.{" "}
+          <p className="text-sm text-slate-600">
+            You have no caller IDs of your own.{" "}
             <Link to="/settings" className="font-medium underline">
               Register one in Settings
-            </Link>
-            .
-          </Notice>
+            </Link>{" "}
+            to call from your own number.
+          </p>
         )}
       </fieldset>
       <Field

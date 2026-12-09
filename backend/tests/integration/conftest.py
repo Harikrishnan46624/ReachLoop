@@ -65,13 +65,32 @@ def migrated() -> None:
 
 @pytest.fixture(scope="session")
 def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
+    # WhatsApp is pinned to recording mode and calling to no number, whatever the developer's .env
+    # says: a test must never send from, sync templates of, or call from the real platform number.
     return Settings(
+        platform_caller_number=None,
+        platform_caller_declaration_ref=None,
+        sarvam_agents_api_key=None,
+        sarvam_org_id=None,
+        sarvam_workspace_id=None,
+        sarvam_app_id=None,
+        sarvam_app_version=None,
+        sarvam_connection_id=None,
         env="test",
         database_url=APP_URL,
         admin_database_url=ADMIN_URL,
         object_dir=tmp_path_factory.mktemp("objects"),
         phone_hash_key=os.environ["REACHLOOP_PHONE_HASH_KEY"],
         master_key=os.environ["REACHLOOP_MASTER_KEY"],
+        whatsapp_mode="recording",
+        whatsapp_phone_number_id=None,
+        whatsapp_business_account_id=None,
+        whatsapp_access_token=None,
+        whatsapp_display_number=None,
+        whatsapp_app_secret=None,
+        whatsapp_verify_token=None,
+        # The rule-only conversation; test_whatsapp_assistant.py turns the assistant on itself.
+        whatsapp_assistant=False,
     )
 
 

@@ -3,9 +3,18 @@ import { Plus, RefreshCw, ShieldOff } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "../api/endpoints";
-import { keys, useCallerIds, useCredits, useWhatsappAccount, useWhatsappTemplates, useWorkspace } from "../api/queries";
-import type { OptOutIn, TemplateStatus, WhatsAppTemplateRecord } from "../api/types";
+import {
+  keys,
+  useCallerIds,
+  useCredits,
+  usePlatformCallerId,
+  useWhatsappNumber,
+  useWhatsappTemplates,
+  useWorkspace,
+} from "../api/queries";
+import type { OptOutIn, TemplateStatus, WhatsAppAccountIn, WhatsAppTemplateRecord } from "../api/types";
 import { ErrorBox, useToast } from "../components/feedback";
+import { MessageLibrary, WhatsAppDetails } from "../components/WhatsAppMessages";
 import {
   Badge,
   Button,
@@ -188,6 +197,29 @@ function RegisterCallerId({ open, onClose }: { open: boolean; onClose: () => voi
   );
 }
 
+function PlatformCallerNotice() {
+  const platform = usePlatformCallerId();
+  if (!platform.data) return null;
+  const p = platform.data;
+  if (!p.number_e164) {
+    return (
+      <Notice tone="amber">
+        ReachLoop&apos;s own calling number is not set up yet, so register a number of your own to make calls.
+      </Notice>
+    );
+  }
+  const ready = p.declared && p.series !== null && p.trunks_configured;
+  return (
+    <Notice tone={ready ? "blue" : "amber"}>
+      Optional: a campaign that attaches none of your caller IDs calls from ReachLoop&apos;s number{" "}
+      <span className="font-mono">{p.number_e164}</span>
+      {p.series ? ` (${p.series}-series)` : " (neither 140- nor 1600-series, so calls from it are blocked)"}
+      {!p.declared && ", which is not declared yet"}
+      {!p.trunks_configured && ", which has no outbound line yet"}. Register your own number to call from it instead.
+    </Notice>
+  );
+}
+
 function CallerIds() {
   const callerIds = useCallerIds();
   const [open, setOpen] = useState(false);
@@ -195,13 +227,16 @@ function CallerIds() {
     <Card>
       <CardHeader
         title="Caller IDs"
-        description="Numbers the agent calls from. Each must be declared with the operator; 140-series for promotional calls, 1600-series for service calls."
+        description="Your own numbers for the agent to call from. Each must be declared with the operator; 140-series for promotional calls, 1600-series for service calls."
         actions={
           <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setOpen(true)}>
             Register
           </Button>
         }
       />
+      <CardBody className="pb-0">
+        <PlatformCallerNotice />
+      </CardBody>
       {callerIds.isLoading ? (
         <Spinner />
       ) : callerIds.error ? (
@@ -247,7 +282,9 @@ function CallerIds() {
           </table>
         </div>
       ) : (
-        <EmptyState title="No caller IDs">Register the numbers your SIP trunk provider allotted.</EmptyState>
+        <EmptyState title="No caller IDs of your own">
+          Register the numbers your SIP trunk provider allotted, or let campaigns call from ReachLoop&apos;s number.
+        </EmptyState>
       )}
       <RegisterCallerId key={String(open)} open={open} onClose={() => setOpen(false)} />
     </Card>
@@ -256,132 +293,204 @@ function CallerIds() {
 
 // --- WhatsApp -------------------------------------------------------------------------------
 
-function WhatsAppAccount() {
-  const account = useWhatsappAccount();
+const NO_ACCOUNT: WhatsAppAccountIn = { phone_number_id: "", waba_id: "", display_number: "", access_token: "" };
+
+function ConnectWhatsappNumber({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState({ phone_number_id: "", waba_id: "", display_number: "", access_token: "" });
+  const [form, setForm] = useState(NO_ACCOUNT);
   const connect = useMutation({
-    mutationFn: () => api.connectWhatsappAccount({ ...form, display_number: form.display_number.trim() }),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(keys.whatsappAccount, updated);
-      setEditing(false);
-      setForm({ phone_number_id: "", waba_id: "", display_number: "", access_token: "" });
-      toast("WhatsApp number connected.");
+    mutationFn: () =>
+      api.connectWhatsappAccount({
+        ...form,
+        display_number: form.display_number.trim(),
+        access_token: form.access_token.trim(),
+      }),
+    onSuccess: (number) => {
+      queryClient.setQueryData(keys.whatsappNumber, number);
+      queryClient.invalidateQueries({ queryKey: keys.whatsappTemplates });
+      setForm(NO_ACCOUNT);
+      toast("Your WhatsApp number is connected. Follow-ups now go out from it.");
+      onDone();
     },
   });
-  const set = (key: keyof typeof form) => (e: { target: { value: string } }) =>
+  const set = (key: keyof WhatsAppAccountIn) => (e: { target: { value: string } }) =>
     setForm({ ...form, [key]: e.target.value });
+  return (
+    <form
+      className="grid gap-4 sm:grid-cols-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        connect.mutate();
+      }}
+    >
+      <Field label="Display number" htmlFor="wa-display">
+        <Input
+          id="wa-display"
+          value={form.display_number}
+          minLength={8}
+          maxLength={20}
+          onChange={set("display_number")}
+          placeholder="+91 98xxx xxxxx"
+          required
+        />
+      </Field>
+      <Field label="Phone number ID" htmlFor="wa-phone-id" hint="From the WhatsApp Manager.">
+        <Input
+          id="wa-phone-id"
+          value={form.phone_number_id}
+          inputMode="numeric"
+          pattern="\d{5,40}"
+          onChange={set("phone_number_id")}
+          required
+        />
+      </Field>
+      <Field label="WhatsApp Business account ID" htmlFor="wa-waba">
+        <Input
+          id="wa-waba"
+          value={form.waba_id}
+          inputMode="numeric"
+          pattern="\d{5,40}"
+          onChange={set("waba_id")}
+          required
+        />
+      </Field>
+      <Field
+        label="Access token"
+        htmlFor="wa-token"
+        hint="A system-user token. It is stored encrypted and never shown again."
+      >
+        <Input
+          id="wa-token"
+          type="password"
+          autoComplete="off"
+          value={form.access_token}
+          minLength={20}
+          maxLength={1000}
+          onChange={set("access_token")}
+          required
+        />
+      </Field>
+      <p className="text-xs text-slate-500 sm:col-span-2">
+        For replies and STOP to reach you, subscribe this number&apos;s WhatsApp Business account to ReachLoop&apos;s
+        webhook. Message templates then come from this account: sync them below.
+      </p>
+      {connect.error ? <ErrorBox error={connect.error} className="sm:col-span-2" /> : null}
+      <div className="flex justify-end gap-2 sm:col-span-2">
+        <Button onClick={onCancel} disabled={connect.isPending}>
+          Cancel
+        </Button>
+        <Button type="submit" variant="primary" loading={connect.isPending}>
+          Connect
+        </Button>
+      </div>
+    </form>
+  );
+}
 
-  if (account.isLoading) return <Spinner />;
-  if (account.error) return <ErrorBox error={account.error} />;
-  const a = account.data;
+// Follow-ups go out from ReachLoop's WhatsApp number unless the workspace connects its own.
+function WhatsAppNumberCard() {
+  const number = useWhatsappNumber();
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [connecting, setConnecting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const disconnect = useMutation({
+    mutationFn: api.disconnectWhatsappAccount,
+    onSuccess: (updated) => {
+      queryClient.setQueryData(keys.whatsappNumber, updated);
+      queryClient.invalidateQueries({ queryKey: keys.whatsappTemplates });
+      setConfirming(false);
+      toast("Follow-ups now go out from ReachLoop's WhatsApp number.");
+    },
+    onError: () => setConfirming(false),
+  });
+  if (number.isLoading) return <Spinner />;
+  if (number.error) return <ErrorBox error={number.error} />;
+  const n = number.data!;
+  const own = n.source === "own" ? n.own_account : null;
+  const platformName = n.platform_display_number ?? "ReachLoop's WhatsApp number";
   return (
     <Card>
       <CardHeader
-        title="WhatsApp Business number"
-        description="Follow-ups go out from this number through the WhatsApp Cloud API."
+        title="WhatsApp number"
+        description="Confirmations and reminders go out from ReachLoop's WhatsApp number, with your institution's name in each message. You can connect a WhatsApp Business number of your own instead, and go back at any time."
         actions={
-          a &&
-          !editing && (
-            <Button size="sm" onClick={() => setEditing(true)}>
-              Replace
-            </Button>
+          !connecting && (
+            <>
+              <Button size="sm" onClick={() => setConnecting(true)}>
+                {own ? "Replace your number" : "Use your own number"}
+              </Button>
+              {own && (
+                <Button size="sm" onClick={() => setConfirming(true)}>
+                  Use ReachLoop&apos;s number
+                </Button>
+              )}
+            </>
           )
         }
       />
-      <CardBody>
-        {a && !editing ? (
+      <CardBody className="space-y-4">
+        {connecting ? (
+          <ConnectWhatsappNumber onDone={() => setConnecting(false)} onCancel={() => setConnecting(false)} />
+        ) : (
           <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
             <div>
-              <dt className="text-xs text-slate-500">Number</dt>
-              <dd className="font-medium">{a.display_number}</dd>
+              <dt className="text-xs text-slate-500">Sending from</dt>
+              <dd className="font-medium">{own ? own.display_number : platformName}</dd>
             </div>
             <div>
-              <dt className="text-xs text-slate-500">Phone number ID</dt>
-              <dd className="font-mono text-xs">{a.phone_number_id}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-slate-500">Business account ID</dt>
-              <dd className="font-mono text-xs">{a.waba_id}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-slate-500">Status</dt>
+              <dt className="text-xs text-slate-500">Whose number</dt>
               <dd>
-                <StatusBadge status={a.status} />
+                <Badge tone={own ? "green" : "gray"}>{own ? "Your own" : "ReachLoop's"}</Badge>
               </dd>
             </div>
-          </dl>
-        ) : (
-          <form
-            className="grid gap-4 sm:grid-cols-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              connect.mutate();
-            }}
-          >
-            <Field label="Display number" htmlFor="wa-display">
-              <Input
-                id="wa-display"
-                value={form.display_number}
-                minLength={8}
-                maxLength={20}
-                onChange={set("display_number")}
-                placeholder="+91 98xxx xxxxx"
-                required
-              />
-            </Field>
-            <Field label="Phone number ID" htmlFor="wa-phone-id" hint="From the WhatsApp Manager.">
-              <Input
-                id="wa-phone-id"
-                value={form.phone_number_id}
-                inputMode="numeric"
-                pattern="\d{5,40}"
-                onChange={set("phone_number_id")}
-                required
-              />
-            </Field>
-            <Field label="WhatsApp Business account ID" htmlFor="wa-waba">
-              <Input
-                id="wa-waba"
-                value={form.waba_id}
-                inputMode="numeric"
-                pattern="\d{5,40}"
-                onChange={set("waba_id")}
-                required
-              />
-            </Field>
-            <Field
-              label="Access token"
-              htmlFor="wa-token"
-              hint="A system-user token. It is stored encrypted and never shown again."
-            >
-              <Input
-                id="wa-token"
-                type="password"
-                autoComplete="off"
-                value={form.access_token}
-                minLength={20}
-                maxLength={1000}
-                onChange={set("access_token")}
-                required
-              />
-            </Field>
-            {connect.error ? <ErrorBox error={connect.error} className="sm:col-span-2" /> : null}
-            <div className="flex justify-end gap-2 sm:col-span-2">
-              {a && (
-                <Button onClick={() => setEditing(false)} disabled={connect.isPending}>
-                  Cancel
-                </Button>
-              )}
-              <Button type="submit" variant="primary" loading={connect.isPending}>
-                Connect
-              </Button>
+            <div>
+              <dt className="text-xs text-slate-500">Sending</dt>
+              <dd>
+                <Badge tone={n.sending ? "green" : "amber"}>{n.sending ? "Live" : "Not live yet"}</Badge>
+              </dd>
             </div>
-          </form>
+            <div>
+              <dt className="text-xs text-slate-500">Replies</dt>
+              <dd>
+                <Badge tone={n.receiving_replies ? "green" : "amber"}>
+                  {n.receiving_replies ? "Received" : "Not set up yet"}
+                </Badge>
+              </dd>
+            </div>
+            {own && (
+              <>
+                <div>
+                  <dt className="text-xs text-slate-500">Phone number ID</dt>
+                  <dd className="font-mono text-xs">{own.phone_number_id}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-slate-500">Business account ID</dt>
+                  <dd className="font-mono text-xs">{own.waba_id}</dd>
+                </div>
+              </>
+            )}
+          </dl>
         )}
+        {!n.sending && (
+          <Notice tone="amber">
+            WhatsApp messages are recorded but not sent yet. ReachLoop turns sending on for every workspace at once.
+          </Notice>
+        )}
+        {disconnect.error ? <ErrorBox error={disconnect.error} /> : null}
       </CardBody>
+      <ConfirmDialog
+        open={confirming}
+        title="Go back to ReachLoop's WhatsApp number?"
+        confirmLabel="Use ReachLoop's number"
+        loading={disconnect.isPending}
+        onConfirm={() => disconnect.mutate()}
+        onCancel={() => setConfirming(false)}
+      >
+        Follow-ups will go out from {platformName}. Your number&apos;s token is erased; replies and STOP sent to your
+        number still reach you. You can connect it again later.
+      </ConfirmDialog>
     </Card>
   );
 }
@@ -770,7 +879,9 @@ export function Settings() {
       )}
       {tab === "whatsapp" && (
         <div className="space-y-6">
-          <WhatsAppAccount />
+          <WhatsAppNumberCard />
+          <MessageLibrary />
+          <WhatsAppDetails />
           <WhatsAppTemplates />
         </div>
       )}

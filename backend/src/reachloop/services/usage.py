@@ -4,8 +4,8 @@ Every vendor cost is one UsageRecord, written in the same transaction as the wor
 A line carries its journey (campaign and contact) and its step (call attempt, journey job), the
 quantity and unit it was priced on, and the version of the price list that priced it:
 
-- a dial: speech-to-text, text-to-speech per voice model, the in-call model, the LiveKit session,
-  the SIP leg, noise cancellation and the SIP trunk; an unanswered dial still costs its ringing;
+- a dial: the Sarvam voice agent and the telephony line, per connected minute; speech-to-text,
+  text-to-speech per voice model and the in-call model only when an agent reports them itself;
 - a knowledge lookup during the call: the query's embedding;
 - an analysis job: each billed model request, retries included;
 - a WhatsApp step: the message.
@@ -21,7 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
-from reachloop.agent.contract import SttSettings, UsageReport
+from reachloop.agent.contract import UsageReport
 from reachloop.costs.rates import RateCard
 from reachloop.db.models import CallAttempt, JourneyJob, UsageRecord
 from reachloop.domain.campaigns.spec import TemplateCategory
@@ -29,6 +29,8 @@ from reachloop.llm.registry import ModelRegistry
 from reachloop.llm.types import ModelCall, TokenUsage
 
 SECOND, CHARACTER, TOKEN, MESSAGE = "second", "character", "token", "message"
+# Prices speech-to-text seconds an agent reports without naming the model.
+DEFAULT_STT_MODEL = "saaras:v4"
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +140,7 @@ def call_lines(
     lines: list[UsageRecord] = []
 
     if usage.stt_seconds > 0:
-        model = usage.stt_model or SttSettings().model
+        model = usage.stt_model or DEFAULT_STT_MODEL
         lines.append(
             owner.line(
                 "voice:stt",
@@ -184,9 +186,8 @@ def call_lines(
             )
         )
 
-    seconds = {"session": usage.session_seconds, "sip": usage.sip_seconds, "connected": connected_seconds}
     for kind, rate in card.call_lines.items():
-        billed = rate.billed_seconds(seconds[rate.basis])
+        billed = rate.billed_seconds(connected_seconds)
         if billed:
             lines.append(
                 owner.line(

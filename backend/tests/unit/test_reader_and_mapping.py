@@ -107,16 +107,27 @@ def test_messy_headers_map_by_synonym_and_specific_names_win():
     assert mapping["notes"] == "Remarks"
 
 
+def test_a_lone_name_column_is_the_students():
+    fields = admissions_spec().contact_fields
+    mapping = suggest_mapping(["Name", "Mobile"], fields)
+    assert mapping["student_name"] == "Name"
+    assert mapping["phone"] == "Mobile"
+    assert mapping["contact_name"] is None
+    # Only the student's name and the number are needed.
+    assert validate_mapping(mapping, ["Name", "Mobile"], fields) == []
+
+
 def test_mapping_validation_reports_every_problem():
     fields = admissions_spec().contact_fields
     problems = validate_mapping(
-        {"phone": "Mobile", "contact_name": "Mobile", "bogus": "Name", "student_name": "Missing"},
+        {"phone": "Mobile", "contact_name": "Mobile", "bogus": "Name"},
         ["Mobile", "Name"],
         fields,
     )
     text = " ".join(problems)
     assert "Unknown field 'bogus'" in text
     assert "mapped to both" in text
-    assert "not a column" in text
-    assert "Enquiry date" in text  # required and unmapped
+    assert "Student name" in text  # required and unmapped
+    assert "Enquiry date" not in text  # optional
+    assert "not a column" in " ".join(validate_mapping({"student_name": "Missing"}, ["Mobile"], fields))
     assert validate_mapping(suggest_mapping(PRODUCT_DOC_HEADERS, fields), PRODUCT_DOC_HEADERS, fields) == []

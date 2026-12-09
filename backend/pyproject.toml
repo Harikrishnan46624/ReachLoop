@@ -32,11 +32,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The voice agent worker and the dialler's LiveKit dispatcher.
+# The tools ReachLoop's agent app runs on Sarvam Voice Agents (reachloop.agent.sarvam_tools), and
+# their tests. The dialler itself places calls with httpx alone.
 agent = [
-    "livekit-agents>=1.9,<2",
-    "livekit-plugins-sarvam>=1.9,<2",
-    "livekit-api>=2,<3",
+    "sarvam-conv-ai-sdk>=1.1.1,<2",
 ]
 dev = [
     "pytest>=8.3",
@@ -48,7 +47,6 @@ dev = [
 reachloop = "reachloop.cli:main"
 reachloop-worker = "reachloop.worker:main"
 reachloop-dialler = "reachloop.dialler:main"
-reachloop-agent = "reachloop.agent.livekit_worker:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -60,6 +58,8 @@ reachloop = [
     "llm/models.yaml",
     "agent/voices.yaml",
     "costs/rate_card.yaml",
+    "channels/library/*.yaml",
+    "channels/library/flows/*.json",
 ]
 
 [tool.pytest.ini_options]

@@ -1,4 +1,4 @@
-"""The WhatsApp Cloud API adapter, inbound reply rules, agent tokens, billing and the agent's client."""
+"""The WhatsApp Cloud API adapter, inbound reply rules, agent tokens and billing."""
 
 from __future__ import annotations
 
@@ -12,8 +12,6 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from reachloop.agent.client import TOOL_FAILED, ControlPlane
-from reachloop.agent.contract import CallResult
 from reachloop.channels.whatsapp import ChannelError, TemplateMessage, WhatsAppCredentials
 from reachloop.channels.whatsapp_cloud import (
     CloudApiWhatsAppSender,
@@ -22,15 +20,15 @@ from reachloop.channels.whatsapp_cloud import (
     parse_webhook,
     valid_signature,
 )
-from reachloop.domain.calls.results import SystemOutcome
 from reachloop.domain.replies import ReplyAction, classify_reply, next_status
 from reachloop.security.agent_tokens import InvalidAgentToken, issue_agent_token, verify_agent_token
 from reachloop.services.billing import call_charge
-from reachloop.services.whatsapp_accounts import our_language
-from tests.factories import NOW, make_transcript
+from reachloop.services.whatsapp_templates import our_language
+from tests.factories import NOW
 
 # --- WhatsApp Cloud API ----------------------------------------------------------------------
 
+# The platform's number: workspaces without a number of their own send from it.
 CREDENTIALS = WhatsAppCredentials("1065550001", "EAAG-test-token")
 
 
@@ -42,13 +40,14 @@ def _message(**changes) -> TemplateMessage:
         "category": "utility",
         "parameters": {"contact_name": "Ramesh", "visit_time": "Sat 12 Dec, 10:30 AM"},
         "idempotency_key": "job-1:visit_confirmation",
-        "credentials": CREDENTIALS,
     }
     return TemplateMessage(**{**base, **changes})
 
 
 def _sender(handler) -> CloudApiWhatsAppSender:
-    return CloudApiWhatsAppSender(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    return CloudApiWhatsAppSender(
+        CREDENTIALS, client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
 
 
 async def test_a_template_send_uses_named_parameters_and_returns_the_message_id():
@@ -85,6 +84,29 @@ async def test_only_certainly_unsent_requests_are_retryable(response, code, retr
     assert (caught.value.code, caught.value.retryable) == (code, retryable)
 
 
+async def test_a_workspaces_own_number_sends_instead_of_the_platforms():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"], seen["auth"] = str(request.url), request.headers["authorization"]
+        return httpx.Response(200, json={"messages": [{"id": "wamid.OWN"}]})
+
+    own = WhatsAppCredentials("2065550002", "EAAG-own-token")
+    await _sender(handler).send_template(_message(credentials=own))
+    assert seen == {
+        "url": "https://graph.facebook.com/v23.0/2065550002/messages",
+        "auth": "Bearer EAAG-own-token",
+    }
+    assert "EAAG-own-token" not in repr(_message(credentials=own))
+
+    # With no platform number either, there is nothing to send from, and nothing is retried.
+    nowhere = CloudApiWhatsAppSender(None, client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    with pytest.raises(ChannelError) as caught:
+        await nowhere.send_template(_message())
+    assert (caught.value.code, caught.value.retryable) == ("whatsapp_number_missing", False)
+    assert (await nowhere.send_template(_message(credentials=own))).provider_message_id == "wamid.OWN"
+
+
 async def test_connection_refused_is_retryable_but_a_timeout_is_not():
     def refuse(request):
         raise httpx.ConnectError("refused", request=request)
@@ -98,8 +120,6 @@ async def test_connection_refused_is_retryable_but_a_timeout_is_not():
     with pytest.raises(ChannelError) as caught:
         await _sender(time_out).send_template(_message())
     assert (caught.value.code, caught.value.retryable) == ("delivery_unknown", False)
-    with pytest.raises(ChannelError, match="whatsapp_account_missing"):
-        await _sender(refuse).send_template(_message(credentials=None))
 
 
 async def test_template_sync_follows_pages_and_reads_named_variables():
@@ -126,7 +146,7 @@ async def test_template_sync_follows_pages_and_reads_named_variables():
         key = "next-page" if request.url.path.endswith("next-page") else None
         return httpx.Response(200, json=pages[key])
 
-    templates = await _sender(handler).list_templates("2000001", CREDENTIALS)
+    templates = await _sender(handler).list_templates("2000001")
     assert [(t.name, t.status, t.category) for t in templates] == [
         ("visit_confirmation", "approved", "utility"),
         ("thank_you", "rejected", "marketing"),
@@ -255,80 +275,3 @@ def test_agent_tokens_bind_one_attempt_and_expire():
 )
 def test_connected_time_is_billed_per_second_rounded_up_to_the_paisa(seconds, amount):
     assert call_charge(seconds, Decimal(5)) == Decimal(amount)
-
-
-# --- The agent's client ----------------------------------------------------------------------
-
-ATTEMPT = uuid.uuid4()
-
-
-def _plane(handler) -> ControlPlane:
-    return ControlPlane(
-        "http://api.test",
-        "agt.token",
-        ATTEMPT,
-        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
-    )
-
-
-@pytest.fixture(autouse=True)
-def no_sleep(monkeypatch):
-    async def instant(_: float) -> None:
-        return None
-
-    monkeypatch.setattr("reachloop.agent.client.asyncio.sleep", instant)
-
-
-async def test_a_tool_call_is_retried_only_when_the_connection_failed():
-    calls = []
-
-    def flaky(request):
-        calls.append(request.url.path)
-        if len(calls) == 1:
-            raise httpx.ConnectError("refused", request=request)
-        return httpx.Response(200, json={"ok": True, "result": {"slots": []}})
-
-    response = await _plane(flaky).tool(
-        "list_visit_slots", {"from_date": "2026-12-10", "to_date": "2026-12-12"}
-    )
-    assert response.ok and len(calls) == 2
-    assert calls[0] == f"/v1/agent/attempts/{ATTEMPT}/tools/list_visit_slots"
-
-    timeouts = []
-
-    def slow(request):
-        timeouts.append(1)
-        raise httpx.ReadTimeout("slow", request=request)
-
-    assert await _plane(slow).tool("book_visit", {"slot_id": "s", "visitors": 2}) == TOOL_FAILED
-    assert len(timeouts) == 1  # the booking may have happened: not sent again
-
-
-async def test_a_refused_report_falls_back_to_the_simplest_accepted_result():
-    bodies = []
-
-    def handler(request):
-        body = json.loads(request.content)
-        bodies.append(body["system_outcome"])
-        if body["system_outcome"] == "call_back_later":
-            return httpx.Response(422, json={"error": {"code": "callback_time_invalid"}})
-        return httpx.Response(
-            200, json={"attempt_id": str(ATTEMPT), "system_outcome": body["system_outcome"]}
-        )
-
-    result = CallResult(
-        system_outcome=SystemOutcome.CALL_BACK_LATER,
-        ended_at=NOW + timedelta(minutes=3),
-        answered_at=NOW,
-        transcript=make_transcript(ATTEMPT),
-        callback_at=NOW + timedelta(days=40),
-    )
-    assert await _plane(handler).report(result)
-    assert bodies == ["call_back_later", "connected"]
-
-
-async def test_a_report_is_retried_through_outages_and_a_duplicate_counts_as_delivered():
-    responses = iter([httpx.Response(503), httpx.Response(502), httpx.Response(409)])
-    assert await _plane(lambda _: next(responses)).report(
-        CallResult(system_outcome=SystemOutcome.NO_ANSWER, ended_at=NOW, sip_status=480)
-    )

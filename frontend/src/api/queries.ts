@@ -18,8 +18,12 @@ export const keys = {
   runs: (id: UUID) => ["campaigns", id, "runs"] as const,
   contactImport: (id: UUID) => ["contact-imports", id] as const,
   callerIds: ["caller-ids"] as const,
+  platformCallerId: ["platform-caller-id"] as const,
   whatsappTemplates: ["whatsapp-templates"] as const,
-  whatsappAccount: ["whatsapp-account"] as const,
+  // Under whatsappTemplates, so a sync or a status change refreshes the library's statuses too.
+  whatsappLibrary: ["whatsapp-templates", "library"] as const,
+  whatsappProfile: ["whatsapp-profile"] as const,
+  whatsappNumber: ["whatsapp-number"] as const,
   credits: ["credits"] as const,
   reviewQueue: ["review-queue"] as const,
   tasks: (status: TaskStatus) => ["tasks", status] as const,
@@ -81,19 +85,19 @@ export const useCallerIds = () => useQuery({ queryKey: keys.callerIds, queryFn: 
 export const useWhatsappTemplates = () =>
   useQuery({ queryKey: keys.whatsappTemplates, queryFn: api.whatsappTemplates });
 
-/** The connected WhatsApp number, or null when none is connected yet. */
-export const useWhatsappAccount = () =>
-  useQuery({
-    queryKey: keys.whatsappAccount,
-    queryFn: async () => {
-      try {
-        return await api.whatsappAccount();
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 404) return null;
-        throw error;
-      }
-    },
-  });
+/** Ready-made templates with their buttons, previewed in this workspace's name. */
+export const useWhatsappLibrary = () =>
+  useQuery({ queryKey: keys.whatsappLibrary, queryFn: api.whatsappLibrary, staleTime: 300_000 });
+
+export const useWhatsappProfile = () => useQuery({ queryKey: keys.whatsappProfile, queryFn: api.whatsappProfile });
+
+/** The number follow-ups go out from: the workspace's own WhatsApp number, or ReachLoop's. */
+export const useWhatsappNumber = () =>
+  useQuery({ queryKey: keys.whatsappNumber, queryFn: api.whatsappNumber, staleTime: 300_000 });
+
+/** ReachLoop's calling number, used by campaigns that attach no caller ID of their own. */
+export const usePlatformCallerId = () =>
+  useQuery({ queryKey: keys.platformCallerId, queryFn: api.platformCallerId, staleTime: 300_000 });
 
 export const useCredits = () => useQuery({ queryKey: keys.credits, queryFn: () => api.credits(50) });
 

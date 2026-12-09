@@ -10,6 +10,16 @@ database and cannot share its transaction:
 - A WhatsApp send stores the message as queued before calling the provider. If a run dies after
   that point, the next run cannot know whether the provider accepted the message, so it marks the
   delivery unknown for a person to check instead of risking a duplicate. Messages are at most once.
+
+A whatsapp_reply job sends the conversation's answer to a person's own message (services/
+conversations.py): one or more session messages, each at most once in the same way, and only
+while the 24-hour service window that message opened is still open.
+
+An assistant_turn job runs the WhatsApp assistant (services/assistant.py) in three steps: prepare
+in one transaction, ask the model outside any transaction, apply in a second one. Its model usage is
+recorded on its own as soon as the model answers, so a retry never loses what was spent. Every
+analysed call and every template sent is also written to the contact's timeline, and an analysed
+call queues an assistant turn so the conversation carries on from it.
 """
 
 from __future__ import annotations
@@ -29,7 +39,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.analysis.call_analyser import UNANALYSED, Analysis, CallAnalyser, placeholder_outcome
-from reachloop.channels.whatsapp import ChannelError, TemplateMessage, WhatsAppCredentials, WhatsAppSender
+from reachloop.channels.library import message_library
+from reachloop.channels.whatsapp import (
+    SESSION_CONTENT,
+    ChannelError,
+    SessionMessage,
+    TemplateMessage,
+    WhatsAppSender,
+)
 from reachloop.costs.rates import rate_card
 from reachloop.db.models import (
     CallAttempt,
@@ -40,7 +57,8 @@ from reachloop.db.models import (
     OptOut,
     Outcome,
     Task,
-    WhatsAppAccount,
+    VisitBooking,
+    VisitSlot,
     WhatsAppTemplateRecord,
 )
 from reachloop.db.session import Database
@@ -50,21 +68,36 @@ from reachloop.domain.compliance.windows import next_band_start
 from reachloop.domain.followups import SendFacts, next_send_time, send_blocks
 from reachloop.llm.registry import model_registry
 from reachloop.llm.types import Attribution, ModelCall
+from reachloop.services.assistant import (
+    MODEL_ATTEMPTS,
+    MODEL_RETRY_DELAY,
+    Settled,
+    WhatsAppAssistant,
+    enqueue_turn,
+)
+from reachloop.services.assistant import record_usage as record_assistant_usage
 from reachloop.services.billing import charge
 from reachloop.services.calls import CallService, campaign_link, load_spec, masked_from_last4
 from reachloop.services.common import SYSTEM, Actor, KeyRing, audit
+from reachloop.services.contact_memory import MemoryConflict, record_turn
 from reachloop.services.followup_plans import enqueue_playbook
+from reachloop.services.inbound import record_send
 from reachloop.services.opt_outs import block_phone_hash
 from reachloop.services.usage import CostOwner, message_line, model_call_lines
+from reachloop.services.whatsapp_accounts import own_credentials
 
 logger = logging.getLogger("reachloop.journeys")
 
+# Free-form replies are allowed for 24 hours after the person's last message.
+SERVICE_WINDOW = timedelta(hours=24)
 LEASE_SECONDS = 600  # longer than the analyser's worst case: 4 tries of 60 s plus backoff
 MAX_JOB_ATTEMPTS = 8
 # An analysis that fails for a retryable reason (a provider outage) is retried this many times
 # before the call goes to human review with no model answer.
 ANALYSIS_ATTEMPTS = 5
 AGENT_ACTOR = Actor("agent", "journey-runner", "owner")
+# The {{contact_name}} of a template for a contact imported without a name.
+UNNAMED_CONTACT = "Parent"
 
 
 class RetryLater(Exception):
@@ -93,6 +126,8 @@ class RunnerDeps:
     analyser: CallAnalyser
     whatsapp: WhatsAppSender
     clock: Callable[[], datetime]
+    # None: typed messages are not answered by the model, and calls queue no follow-up turn.
+    assistant: WhatsAppAssistant | None = None
 
 
 class JourneyRunner:
@@ -102,6 +137,8 @@ class JourneyRunner:
         self._handlers: dict[str, Callable[[JourneyJob], Awaitable[None]]] = {
             "analyse_call": self._analyse_call,
             "playbook_step": self._playbook_step,
+            "whatsapp_reply": self._whatsapp_reply,
+            "assistant_turn": self._assistant_turn,
         }
 
     # --- Scheduling ---------------------------------------------------------------------------
@@ -225,6 +262,7 @@ class JourneyRunner:
                 self._finish(row, "done", {"note": "outcome already recorded"})
                 return
             values = _outcome_values(analysis)
+            await self._remember_call(session, job, attempt, values, outcome_id, now)
             link = await campaign_link(session, job.campaign_id, job.contact_id, for_update=True)
             if values["outcome"] != UNANALYSED:
                 link.final_outcome = values["outcome"]
@@ -263,6 +301,75 @@ class JourneyRunner:
                 },
             )
             self._finish(row, "done", {"outcome_id": str(outcome_id), "status": analysis.status})
+
+    async def _remember_call(
+        self,
+        session: AsyncSession,
+        job: JourneyJob,
+        attempt: CallAttempt,
+        values: dict[str, Any],
+        outcome_id: uuid.UUID,
+        now: datetime,
+    ) -> None:
+        """Write the call to the contact's timeline, and let the assistant carry on from it."""
+        cipher = await self._d.keyring.cipher(session, job.workspace_id)
+        await record_turn(
+            session,
+            cipher,
+            workspace_id=job.workspace_id,
+            contact_id=job.contact_id,
+            campaign_id=job.campaign_id,
+            channel="call",
+            speaker="agent",
+            kind="call",
+            text=_call_turn_text(values),
+            at=attempt.ended_at or now,
+            source_ref=f"call:{attempt.id}",
+        )
+        if self._d.assistant is not None and values["outcome"] != UNANALYSED:
+            await enqueue_turn(
+                session,
+                workspace_id=job.workspace_id,
+                contact_id=job.contact_id,
+                campaign_id=job.campaign_id,
+                campaign_version_id=job.campaign_version_id,
+                step={"trigger": "call"},
+                key=f"assistant:call:{attempt.id}",
+                run_at=now,
+                call_attempt_id=attempt.id,
+                outcome_id=outcome_id,
+            )
+
+    # --- Assistant turns ----------------------------------------------------------------------
+
+    async def _assistant_turn(self, job: JourneyJob) -> None:
+        assistant = self._d.assistant
+        async with self._d.db.tenant(job.workspace_id) as session:
+            row = await self._job(session, job)
+            if assistant is None:
+                self._finish(row, "skipped", {"skipped": "assistant_off"})
+                return
+            prepared = await assistant.prepare(session, job, self._d.clock())
+            if isinstance(prepared, Settled):
+                self._finish(row, prepared.status, prepared.result)
+                return
+
+        asked = await assistant.ask(
+            prepared, Attribution(job.workspace_id, "journey_job", job.id), self._d.clock()
+        )
+        if asked.calls:
+            async with self._d.db.tenant(job.workspace_id) as session:
+                record_assistant_usage(session, job, asked.calls)
+        if asked.failure and asked.retryable and job.attempts < MODEL_ATTEMPTS:
+            raise RetryLater(asked.failure, MODEL_RETRY_DELAY)
+        try:
+            async with self._d.db.tenant(job.workspace_id) as session:
+                row = await self._job(session, job)
+                result = await assistant.apply(session, job, prepared, asked, self._d.clock())
+                self._finish(row, "done", result)
+        except MemoryConflict as exc:
+            # Another turn for this person saved its notes first: start again from them.
+            raise RetryLater("memory_changed", timedelta(seconds=2)) from exc
 
     # --- Playbook steps -----------------------------------------------------------------------
 
@@ -366,6 +473,10 @@ class JourneyRunner:
             if declared is None:
                 self._finish(row, "failed", {"error": "template_not_declared"})
                 return
+            if not await _booking_still_holds(session, job.step):
+                # A visit booked on WhatsApp was moved or cancelled after this step was planned.
+                self._finish(row, "skipped", {"skipped": "visit_changed"})
+                return
             blocks = send_blocks(
                 await _send_facts(session, contact, declared.name, declared.language.value, key, now)
             )
@@ -378,16 +489,11 @@ class JourneyRunner:
 
             cipher = await self._d.keyring.cipher(session, job.workspace_id)
             phone = cipher.decrypt_text(contact.phone_ciphertext, "contact.phone")
-            account = await session.scalar(select(WhatsAppAccount).where(WhatsAppAccount.status == "active"))
-            credentials = (
-                WhatsAppCredentials(
-                    account.phone_number_id,
-                    cipher.decrypt_text(account.access_token_ciphertext, "whatsapp.access_token"),
-                )
-                if account is not None
-                else None
-            )
-            fields = {}
+            phone_hash = contact.phone_hash
+            # The workspace's own number when it connected one; otherwise the platform's.
+            own = await own_credentials(session, self._d.keyring, job.workspace_id)
+            # A step planned from a WhatsApp booking carries the visit time; a call's comes from its outcome.
+            fields = dict(job.step.get("fields") or {})
             if job.outcome_id is not None:
                 outcome = await session.get(Outcome, job.outcome_id)
                 fields = (outcome.review or {}).get("fields", outcome.fields) if outcome else {}
@@ -398,13 +504,17 @@ class JourneyRunner:
                     WhatsAppTemplateRecord.language == declared.language.value,
                 )
             )
-            if record is not None and record.body_parameters is not None:
-                # The provider rejects a send whose variables differ from the approved body.
-                missing = [name for name in record.body_parameters if name not in parameters]
+            # The provider rejects a send whose variables differ from the approved body: use the
+            # synced body's variables, else the library's for a template from the library.
+            expected = record.body_parameters if record is not None else None
+            if expected is None and (known := message_library().template(template_name, declared.language)):
+                expected = known.variables
+            if expected is not None:
+                missing = [name for name in expected if name not in parameters]
                 if missing:
                     self._finish(row, "failed", {"error": "template_parameter_missing", "missing": missing})
                     return
-                parameters = {name: parameters[name] for name in record.body_parameters}
+                parameters = {name: parameters[name] for name in expected}
             if message is None:
                 message = Message(
                     workspace_id=job.workspace_id,
@@ -427,8 +537,9 @@ class JourneyRunner:
                 category=declared.category,
                 parameters=parameters,
                 idempotency_key=key,
-                credentials=credentials,
+                credentials=own[1] if own is not None else None,
             )
+            from_platform = own is None
 
         try:
             receipt = await self._d.whatsapp.send_template(outbound)
@@ -449,6 +560,23 @@ class JourneyRunner:
             assert stored is not None
             stored.status, stored.provider_message_id = "sent", receipt.provider_message_id
             stored.cost_inr, stored.sent_at = receipt.cost_inr, now
+            if from_platform:
+                # Webhooks for the shared number name no workspace; this routes them back here.
+                await record_send(session, job.workspace_id, receipt.provider_message_id, phone_hash, now)
+            known = message_library().template(template_name, declared.language)
+            await record_turn(
+                session,
+                await self._d.keyring.cipher(session, job.workspace_id),
+                workspace_id=job.workspace_id,
+                contact_id=job.contact_id,
+                campaign_id=job.campaign_id,
+                channel="whatsapp",
+                speaker="system",
+                kind="template",
+                text=known.render(parameters) if known is not None else f"[template {template_name}]",
+                at=now,
+                source_ref=f"wa-out:{message_id}",
+            )
             session.add(
                 message_line(
                     CostOwner.job(job, source_type="message", source_id=message_id),
@@ -466,8 +594,119 @@ class JourneyRunner:
             )
             self._finish(await self._job(session, job), "done", {"message_id": str(message_id)})
 
+    # --- Conversation replies -----------------------------------------------------------------
+
+    async def _whatsapp_reply(self, job: JourneyJob) -> None:
+        """Send the conversation's answer, one session message at a time, each at most once."""
+        step = job.step
+        contents = [SESSION_CONTENT.validate_python(c) for c in step["contents"]]
+        window_ends = datetime.fromisoformat(step["received_at"]) + SERVICE_WINDOW
+        own_number: str | None = step.get("own_number")
+        sent = 0
+        for index, content in enumerate(contents):
+            key = f"{job.idempotency_key}:{index}"
+            now = self._d.clock()
+            async with self._d.db.tenant(job.workspace_id) as session:
+                row = await self._job(session, job)
+                message = await session.scalar(select(Message).where(Message.idempotency_key == key))
+                if message is not None and message.status != "queued":
+                    sent += 1
+                    continue
+                if message is not None and message.error is None:
+                    # Stored as queued, then the run died during the send: the provider may have it.
+                    message.status, message.error = "failed", "delivery_unknown"
+                    self._finish(row, "failed", {"error": "delivery_unknown", "message_id": str(message.id)})
+                    return
+                contact = await session.get(Contact, job.contact_id)
+                assert contact is not None
+                skip = None
+                if now >= window_ends:
+                    skip = "service_window_closed"
+                elif contact.opted_out_at is not None or await session.scalar(
+                    select(
+                        exists().where(OptOut.phone_hash == contact.phone_hash, OptOut.reversed_at.is_(None))
+                    )
+                ):
+                    skip = "opted_out"
+                credentials = None
+                if skip is None and own_number is not None:
+                    own = await own_credentials(session, self._d.keyring, job.workspace_id)
+                    if own is None or own[0].phone_number_id != own_number:
+                        skip = "number_disconnected"  # the reply must come from the number they wrote to
+                    else:
+                        credentials = own[1]
+                if skip is not None:
+                    self._finish(row, "skipped" if sent == 0 else "done", {"skipped": skip, "sent": sent})
+                    return
+                cipher = await self._d.keyring.cipher(session, job.workspace_id)
+                phone = cipher.decrypt_text(contact.phone_ciphertext, "contact.phone")
+                phone_hash = contact.phone_hash
+                if message is None:
+                    message = Message(
+                        workspace_id=job.workspace_id,
+                        contact_id=job.contact_id,
+                        campaign_id=job.campaign_id,
+                        channel="whatsapp",
+                        kind="session",
+                        template_name=f"reply:{step.get('label', 'answer')}"[:100],
+                        idempotency_key=key,
+                        created_at=now,
+                    )
+                    session.add(message)
+                message.error = None
+                await session.flush()
+                message_id = message.id
+
+            outbound = SessionMessage(
+                to_e164=phone, content=content, idempotency_key=key, credentials=credentials
+            )
+            try:
+                receipt = await self._d.whatsapp.send_session(outbound)
+            except ChannelError as exc:
+                async with self._d.db.tenant(job.workspace_id) as session:
+                    stored = await session.get(Message, message_id, with_for_update=True)
+                    assert stored is not None
+                    stored.error = exc.code[:200]
+                    if not exc.retryable:
+                        stored.status = "failed"
+                        self._finish(
+                            await self._job(session, job), "failed", {"error": exc.code, "sent": sent}
+                        )
+                if exc.retryable:
+                    raise RetryLater(exc.code) from exc
+                return
+
+            async with self._d.db.tenant(job.workspace_id) as session:
+                stored = await session.get(Message, message_id, with_for_update=True)
+                assert stored is not None
+                stored.status, stored.provider_message_id = "sent", receipt.provider_message_id
+                stored.cost_inr, stored.sent_at = receipt.cost_inr, now
+                if own_number is None:
+                    # A tap on this reply must route back here from the shared number.
+                    await record_send(session, job.workspace_id, receipt.provider_message_id, phone_hash, now)
+            sent += 1
+
+        async with self._d.db.tenant(job.workspace_id) as session:
+            self._finish(await self._job(session, job), "done", {"sent": sent})
+
 
 # --- Helpers ---------------------------------------------------------------------------------
+
+
+async def _booking_still_holds(session: AsyncSession, step: dict[str, Any]) -> bool:
+    """For a step planned from a WhatsApp booking: is that visit still booked at the same time?"""
+    booking_id = step.get("booking_id")
+    if not booking_id:
+        return True
+    booking = await session.get(VisitBooking, uuid.UUID(str(booking_id)))
+    if booking is None or booking.status != "booked":
+        return False
+    slot = await session.get(VisitSlot, booking.slot_id)
+    planned_for = (step.get("fields") or {}).get("visit_slot")
+    try:
+        return slot is not None and datetime.fromisoformat(str(planned_for)) == slot.starts_at
+    except ValueError:
+        return False
 
 
 async def _outcome_exists(session: AsyncSession, attempt_id: uuid.UUID) -> bool:
@@ -545,6 +784,7 @@ async def _send_facts(
         .select_from(Message)
         .where(
             Message.contact_id == contact.id,
+            Message.kind == "template",  # free replies to a person's own message do not count
             Message.created_at > now - timedelta(hours=24),
             Message.status != "failed",
             Message.idempotency_key != key,
@@ -560,8 +800,15 @@ async def _send_facts(
 
 
 def _template_parameters(spec: CampaignSpec, contact: Contact, fields: dict[str, Any]) -> dict[str, str]:
-    """Only what a follow-up template can show: names, the institution and a booked visit time."""
-    parameters = {"contact_name": contact.name, "institution_name": spec.institution_name}
+    """Only what a follow-up template can show: names, the institution and a booked visit time.
+
+    WhatsApp refuses an empty variable, so a contact imported without a name is greeted as
+    "Parent" ("Hi Parent, ...").
+    """
+    parameters = {
+        "contact_name": (contact.name or "").strip() or UNNAMED_CONTACT,
+        "institution_name": spec.institution_name,
+    }
     if student := contact.fields.get("student_name"):
         parameters["student_name"] = str(student)
     slot = fields.get("visit_slot")
@@ -571,6 +818,19 @@ def _template_parameters(spec: CampaignSpec, contact: Contact, fields: dict[str,
                 datetime.fromisoformat(slot).astimezone(IST).strftime("%a %d %b, %I:%M %p")
             )
     return parameters
+
+
+def _call_turn_text(values: dict[str, Any]) -> str:
+    """An analysed call as one line of the timeline: its outcome, summary and what it recorded."""
+    if values["outcome"] == UNANALYSED:
+        return "The call connected; it is waiting for a reviewer, so no summary yet."
+    sub = values.get("sub_label")
+    label = values["outcome"] if sub in (None, "", NO_SUB_LABEL) else f"{values['outcome']} ({sub})"
+    recorded = {k: v for k, v in (values.get("fields") or {}).items() if v not in (None, "", [], False)}
+    text = f"Outcome: {label}. {values.get('summary') or 'No summary.'}"
+    if recorded:
+        text += " Recorded: " + "; ".join(f"{k}: {v}" for k, v in recorded.items())
+    return text
 
 
 def _task_reason(spec: CampaignSpec, step: dict[str, Any], *, review: bool) -> str:

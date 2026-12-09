@@ -14,6 +14,7 @@ import pytest
 from reachloop.agent.behaviour import (
     StreamingGrounder,
     TranscriptRecorder,
+    call_context,
     conversation_outcome,
     opening_language,
     render_opening,
@@ -225,6 +226,28 @@ def test_opening_line_names_the_institution_and_the_student():
     assert opening_language(spec, "hi-IN") in spec.persona.languages
     assert opening_language(spec, "ta-IN") is spec.persona.default_language
     assert set(voices_for(spec)) == {language.value for language in spec.persona.voices}
+    assert "Ramesh Nair" in line
+
+
+def test_without_a_contact_name_the_opening_asks_for_the_students_parent():
+    spec = admissions_spec(institution_name="Greenfield Academy")
+    for name in (None, "", "  "):
+        for language in spec.persona.languages:
+            line = render_opening(spec, language, name, {"student_name": "Ananya"})
+            assert "Ananya" in line and "Greenfield Academy" in line and "{" not in line
+    line = render_opening(spec, Language.ENGLISH, None, {"student_name": "Ananya"})
+    assert "Ananya's parent or guardian" in line
+
+
+def test_call_context_says_when_the_contact_name_is_unknown():
+    spec = admissions_spec()
+    fields = {"student_name": "Ananya", "grade": None}
+    context = call_context(spec, contact_name=None, fields=fields, subject_is_minor=True, now=NOW)
+    assert "Contact name: not given" in context
+    assert "Student name: Ananya" in context
+    assert "Grade" not in context  # empty fields are left out, so the agent asks for them
+    named = call_context(spec, contact_name="Ramesh Nair", fields=fields, subject_is_minor=True, now=NOW)
+    assert "Contact name: Ramesh Nair" in named
 
 
 def test_tool_schemas_are_strict_and_arguments_are_validated():

@@ -137,6 +137,8 @@ class VisitBookingOut(_Out):
 
 
 class WhatsAppAccountIn(BaseModel):
+    """A WhatsApp Business number of the workspace's own, to send from instead of the platform's."""
+
     phone_number_id: str = Field(pattern=r"^\d{5,40}$")
     waba_id: str = Field(pattern=r"^\d{5,40}$")
     display_number: str = Field(min_length=8, max_length=20)
@@ -152,10 +154,55 @@ class WhatsAppAccountOut(_Out):
     updated_at: datetime
 
 
+class WhatsAppNumberOut(BaseModel):
+    """The number the workspace's follow-ups go out from: its own, if it connected one, or the platform's."""
+
+    source: Literal["own", "platform"]
+    display_number: str | None  # the number in use; None when the platform's has no display number set
+    sending: bool  # False while the platform only records messages instead of sending them
+    receiving_replies: bool  # the webhook endpoint is set up, so replies and STOP reach the workspace
+    platform_display_number: str | None  # the platform's number, which the workspace falls back to
+    own_account: WhatsAppAccountOut | None  # the connected number; None while using the platform's
+
+
 class TemplateSyncOut(BaseModel):
     added: int
     updated: int
     skipped: int
+
+
+class LibraryButtonOut(BaseModel):
+    text: str
+    action: str  # the id the button carries
+    does: str  # what the conversation does when it is tapped
+
+
+class LibraryTemplateOut(BaseModel):
+    """A ready-made template, with a preview in this workspace's name and its approval status."""
+
+    name: str
+    category: Literal["utility", "marketing"]
+    language: str
+    purpose: str
+    header: str | None
+    body: str
+    footer: str | None
+    preview: str  # the body with sample values and this workspace's name filled in
+    variables: list[str]
+    buttons: list[LibraryButtonOut]
+    status: Literal["pending", "approved", "rejected", "paused"] | None  # None: not recorded here yet
+
+
+class LibraryFlowOut(BaseModel):
+    name: str
+    purpose: str
+
+
+class WhatsAppLibraryOut(BaseModel):
+    templates: list[LibraryTemplateOut]
+    flows: list[LibraryFlowOut]
+    # Flows open in replies from the platform's number once they are published and turned on.
+    flows_enabled: bool
 
 
 # --- Credits ----------------------------------------------------------------------------------

@@ -54,8 +54,18 @@ routes:
     max_output_tokens: 6000
     temperature: 0.1
 
-  # The in-call model, used here by text-mode conversation simulations. Live calls reach it
-  # through the LiveKit Sarvam plugin with the same budgets (technical design, "Model gateway").
+  # The WhatsApp assistant: one structured answer per message burst or finished call (reply,
+  # action, memory). The conversations model is the fallback when the primary is down.
+  whatsapp_assistant:
+    models: [sarvam-105b, sarvam-105b-conversations]
+    timeout_seconds: 25
+    retries: 1
+    max_input_tokens: 20000
+    max_output_tokens: 1800
+    temperature: 0.3
+
+  # The in-call model, used here by text-mode conversation simulations. Live calls run on Sarvam
+  # Voice Agents, whose app sets its own model; keep the two the same (technical design, "Model gateway").
   voice_agent:
     models: [sarvam-105b-conversations]
     timeout_seconds: 8

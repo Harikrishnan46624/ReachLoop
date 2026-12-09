@@ -7,10 +7,15 @@ python -m reachloop.cli top-up --workspace <id> --amount 5000 --ref "invoice 202
 python -m reachloop.cli costs summary --campaign <id>
 python -m reachloop.cli costs journey --campaign <id> --contact <id>
 python -m reachloop.cli costs export --level steps --out steps.csv [--workspace <id>] [--campaign <id>]
+python -m reachloop.cli whatsapp library
+python -m reachloop.cli whatsapp submit-templates [--only visit_reminder] [--dry-run]
+python -m reachloop.cli whatsapp publish-flows [--dry-run]
 
 Credits are added here, by the platform operator after payment, and never through the API: a
 workspace's own key must not be able to grant itself credit. Cost to serve is read here too: vendor
-prices and margin are the platform's figures, not the workspace's.
+prices and margin are the platform's figures, not the workspace's. The WhatsApp message library
+is submitted here to the platform number's business account, where every workspace without a
+number of its own sends from.
 """
 
 from __future__ import annotations
@@ -30,10 +35,12 @@ from typing import Any
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from reachloop.channels.library import message_library
 from reachloop.config import get_settings
 from reachloop.db.models import ROLES, DndEntry
 from reachloop.db.session import Database
 from reachloop.domain.phone import normalize_phone
+from reachloop.runtime import build_whatsapp_cloud
 from reachloop.security.crypto import LocalKeyWrapper, keyed_hash
 from reachloop.services import cost_analysis
 from reachloop.services.billing import PAISA, balance, top_up
@@ -228,7 +235,85 @@ def _add_costs(commands: Any) -> None:
     export.set_defaults(run=_costs_export)
 
 
+def _whatsapp_library(args: argparse.Namespace) -> None:
+    library = message_library()
+    for template in library.templates:
+        buttons = " | ".join(b.text for b in template.buttons)
+        print(f"{template.name} ({template.category.value}, {template.language.value}): {template.purpose}")
+        print(f"    {template.render(library.samples)!r}")
+        if buttons:
+            print(f"    buttons: {buttons}")
+    for flow in library.flows:
+        print(f"flow {flow.name} ({flow.category}): {flow.purpose}")
+
+
+def _platform_account() -> tuple[Any, str]:
+    settings = get_settings()
+    cloud = build_whatsapp_cloud(settings)
+    if cloud is None or not settings.whatsapp_business_account_id:
+        raise SystemExit(
+            "needs REACHLOOP_WHATSAPP_MODE=cloud_api, the platform number's access token and "
+            "REACHLOOP_WHATSAPP_BUSINESS_ACCOUNT_ID"
+        )
+    return cloud, settings.whatsapp_business_account_id
+
+
+async def _submit_templates(args: argparse.Namespace) -> None:
+    library = message_library()
+    chosen = [t for t in library.templates if not args.only or t.name in args.only]
+    if args.only and len(chosen) != len(set(args.only)):
+        raise SystemExit(f"unknown template in {args.only}; see `whatsapp library`")
+    if args.dry_run:
+        _print_json([t.creation_payload(library.samples) for t in chosen])
+        return
+    cloud, waba_id = _platform_account()
+    for template in chosen:
+        result = await cloud.create_template(waba_id, template.creation_payload(library.samples))
+        state = result.status or "submitted" if result.ok else "refused"
+        print(f"{template.name}: {state}" + (f" ({result.error})" if result.error else ""))
+
+
+async def _publish_flows(args: argparse.Namespace) -> None:
+    library = message_library()
+    if args.dry_run:
+        _print_json({f.name: f.definition for f in library.flows})
+        return
+    cloud, waba_id = _platform_account()
+    for flow in library.flows:
+        result = await cloud.create_flow(waba_id, flow.name, [flow.category], flow.definition)
+        state = f"published as {result.provider_id}" if result.ok else "refused"
+        print(f"{flow.name}: {state}" + (f" ({result.error})" if result.error else ""))
+    print("Set REACHLOOP_WHATSAPP_FLOWS=true once every Flow above is published.")
+
+
+def _add_whatsapp(commands: Any) -> None:
+    whatsapp = commands.add_parser("whatsapp", help="The platform's WhatsApp templates and Flows")
+    which = whatsapp.add_subparsers(dest="whatsapp_command", required=True)
+
+    library = which.add_parser("library", help="List the ready-made templates and Flows")
+    library.set_defaults(run=_whatsapp_library_async)
+
+    submit = which.add_parser(
+        "submit-templates", help="Submit the templates for approval on the platform number"
+    )
+    submit.add_argument("--only", nargs="+", help="Template names; all of them when left out")
+    submit.add_argument("--dry-run", action="store_true", help="Print the requests instead of sending them")
+    submit.set_defaults(run=_submit_templates)
+
+    flows = which.add_parser("publish-flows", help="Create and publish the Flows on the platform number")
+    flows.add_argument("--dry-run", action="store_true", help="Print the Flow JSON instead of sending it")
+    flows.set_defaults(run=_publish_flows)
+
+
+async def _whatsapp_library_async(args: argparse.Namespace) -> None:
+    _whatsapp_library(args)
+
+
 def main(argv: list[str] | None = None) -> None:
+    # Template bodies hold emoji, which a Windows console's code page cannot print.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(prog="reachloop")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -260,6 +345,7 @@ def main(argv: list[str] | None = None) -> None:
     credit.set_defaults(run=_top_up)
 
     _add_costs(commands)
+    _add_whatsapp(commands)
 
     args = parser.parse_args(argv)
     try:

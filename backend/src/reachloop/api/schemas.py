@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -105,6 +105,13 @@ class ContactImportCommit(BaseModel):
     keep_unmapped_columns: bool = Field(
         False, description="Keep columns that map to no field. Off by default to keep only what calls need."
     )
+    stated_enquiry_date: date | None = Field(
+        None,
+        description=(
+            "The enquiry date for rows without one, as the uploader states it; recorded as such in the "
+            "consent proof. Rows with neither are added but not called by a promotional campaign."
+        ),
+    )
 
 
 # --- Workspace, caller IDs, WhatsApp templates, opt-outs -------------------------------------
@@ -139,6 +146,15 @@ class CallerIdOut(_Out):
     declared_at: datetime | None
     status: str
     created_at: datetime
+
+
+class PlatformCallerIdOut(BaseModel):
+    """The platform's calling number. A campaign that attaches no caller ID of its own calls from it."""
+
+    number_e164: str | None  # None while the platform has no calling number set up
+    series: str | None  # "140" or "1600"; None for a number in neither series
+    declared: bool
+    trunks_configured: bool  # False while the platform has no Sarvam calling connection to call on
 
 
 class WhatsAppTemplateIn(BaseModel):

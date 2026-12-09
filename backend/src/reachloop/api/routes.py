@@ -31,6 +31,7 @@ from reachloop.api.schemas import (
     FieldOut,
     OptOutIn,
     OptOutOut,
+    PlatformCallerIdOut,
     TemplateDetail,
     TemplateSummary,
     WhatsAppTemplateIn,
@@ -44,6 +45,7 @@ from reachloop.domain.campaigns.templates import TemplateNotFound
 from reachloop.domain.languages import Language
 from reachloop.services import workspaces
 from reachloop.services.common import invalid, not_found
+from reachloop.services.dial_facts import platform_number
 from reachloop.services.opt_outs import record_opt_out
 
 router = APIRouter(prefix="/v1")
@@ -204,6 +206,7 @@ async def commit_contact_import(import_id: UUID, body: ContactImportCommit, ctx:
             import_id,
             mapping=body.mapping,
             keep_unmapped=body.keep_unmapped_columns,
+            stated_enquiry_date=body.stated_enquiry_date,
             now=ctx.now(),
         )
     return _import_out(record)
@@ -252,6 +255,23 @@ async def register_caller_id(body: CallerIdIn, ctx: Admin):
 async def list_caller_ids(ctx: Reader):
     async with ctx.session() as session:
         return list(await session.scalars(select(CallerId).order_by(CallerId.created_at)))
+
+
+@router.get(
+    "/platform-caller-id",
+    response_model=PlatformCallerIdOut,
+    tags=["workspace"],
+    summary="The platform's calling number, used by campaigns that attach no caller ID of their own",
+)
+async def get_platform_caller_id(ctx: Reader) -> PlatformCallerIdOut:
+    settings = ctx.container.settings
+    number = platform_number(settings)
+    return PlatformCallerIdOut(
+        number_e164=number.number_e164 if number else None,
+        series=number.series if number else None,
+        declared=bool(number and number.declared),
+        trunks_configured=settings.sarvam_calling_configured,
+    )
 
 
 @router.put(

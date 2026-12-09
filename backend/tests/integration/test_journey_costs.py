@@ -66,35 +66,25 @@ async def test_every_step_of_a_journey_is_costed_and_rolled_up(
     clock = Clock(NOW + timedelta(minutes=3))
     runner, _, _ = make_runner(answer(), clock=clock)
 
-    # Ramesh answers after ten seconds of ringing and talks for 150 seconds.
+    # Ramesh answers after ten seconds of ringing and talks for 150 seconds. Sarvam prices the
+    # call per connected minute, speech and model included, so its usage report is empty.
     talked = await dial(app_container, workspace_id, campaign_id, ramesh, NOW)
     spoke = CallResult(
         system_outcome=SystemOutcome.CONNECTED,
         answered_at=NOW + timedelta(seconds=10),
         ended_at=NOW + timedelta(seconds=160),
-        amd_result="human",
         transcript=make_transcript(talked),
-        usage=UsageReport(
-            stt_seconds=150,
-            stt_model="saaras:v4",
-            tts_characters=1200,
-            tts_characters_by_model={"bulbul:v4-flash": 1200},
-            llm_input_tokens=9000,
-            llm_output_tokens=400,
-            session_seconds=165,
-            sip_seconds=160,
-        ),
+        usage=UsageReport(),
     )
     for _ in range(2):  # the same report twice records its lines once
         await agent_report(app_container, workspace_id, talked, spoke, clock.now)
 
-    # Leela's phone rings out: nobody is charged, but the ringing still cost us.
+    # Leela's phone rings out: nobody is charged, and an unanswered dial costs us nothing.
     missed = await dial(app_container, workspace_id, campaign_id, leela, NOW)
     rang = CallResult(
         system_outcome=SystemOutcome.NO_ANSWER,
         ended_at=NOW + timedelta(seconds=32),
-        sip_status=480,
-        usage=UsageReport(session_seconds=34, sip_seconds=31),
+        usage=UsageReport(),
     )
     for _ in range(2):
         await agent_report(app_container, workspace_id, missed, rang, clock.now)
@@ -115,19 +105,10 @@ async def test_every_step_of_a_journey_is_costed_and_rolled_up(
         assert line["campaign_id"] == campaign_id and line["price_version"] is not None
         by_step.setdefault((line["step"], line["contact_id"]), []).append(line)
     assert sorted(line["kind"] for line in by_step["call", str(ramesh)]) == [
-        "livekit:agent_session",
-        "livekit:noise_cancellation",
-        "livekit:sip",
-        "llm:voice_agent",
-        "telephony:sip_trunk",
-        "voice:stt",
-        "voice:tts",
+        "sarvam:voice_agent",
+        "telephony:sarvam_line",
     ]
-    assert sorted(line["kind"] for line in by_step["call", str(leela)]) == [
-        "livekit:agent_session",
-        "livekit:noise_cancellation",
-        "livekit:sip",
-    ]
+    assert ("call", str(leela)) not in by_step
     [analysis] = by_step["analyse_call", str(ramesh)]
     assert analysis["call_attempt_id"] == str(talked) and analysis["journey_job_id"] is not None
     assert analysis["kind"] == "llm:call_analysis" and analysis["unit"] == "token"
@@ -152,7 +133,9 @@ async def test_every_step_of_a_journey_is_costed_and_rolled_up(
         assert Decimal(step["cost_inr"]) == sum(Decimal(step[c]) for c in cost_analysis.CATEGORY_COLUMNS)
     call_step = ramesh_steps[0]
     assert (call_step["connected_seconds"], call_step["charged_inr"]) == (150, Decimal("12.5000"))
-    assert call_step["telephony_inr"] == Decimal("1.250000")  # 150 connected seconds at ₹0.50 a minute
+    # 150 connected seconds, billed as 3 started minutes.
+    assert call_step["sarvam_inr"] == Decimal("10.500000")  # at ₹3.50 a minute
+    assert call_step["telephony_inr"] == Decimal("1.500000")  # at ₹0.50 a minute
 
     # Journeys: one per contact, each the sum of its steps, beside what the workspace paid.
     assert len(journeys) == 5
@@ -166,7 +149,7 @@ async def test_every_step_of_a_journey_is_costed_and_rolled_up(
     assert hot["charged_inr"] == Decimal("12.6150")  # ₹12.50 for 150 s at ₹5, plus the message at cost
     assert hot["margin_inr"] == hot["charged_inr"] - hot["cost_inr"] > 0
     assert (cold["dials"], cold["answered"], cold["charged_inr"]) == (1, 0, Decimal(0))
-    assert cold["margin_inr"] == -cold["cost_inr"] < 0
+    assert cold["cost_inr"] == cold["margin_inr"] == 0
     others = [j for c, j in journeys.items() if c not in (str(ramesh), str(leela))]
     assert {(j["dials"], j["cost_inr"]) for j in others} == {(0, Decimal(0))}
 
@@ -179,9 +162,9 @@ async def test_every_step_of_a_journey_is_costed_and_rolled_up(
     assert summary["cost_per_connected_minute_inr"] == per_minute.quantize(Decimal("0.0001"))
     assert summary["by_step"]["call"]["steps"] == 2
     assert summary["by_step"]["playbook:create_task"]["cost_inr"] == 0
-    assert summary["by_kind"]["telephony:sip_trunk"]["quantity"] == 150
+    assert summary["by_kind"]["telephony:sarvam_line"]["quantity"] == 180
     assert summary["price_versions"] == sorted([rate_card().version, model_registry().version])
-    assert [len(s["lines"]) for s in detail["journey_steps"] if s["step"] == "call"] == [7]
+    assert [len(s["lines"]) for s in detail["journey_steps"] if s["step"] == "call"] == [2]
 
     # The operator's CSV export: the same figures, and no names or numbers.
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
