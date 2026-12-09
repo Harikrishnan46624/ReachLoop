@@ -525,6 +525,7 @@ class CallAttempt(Base):
         CheckConstraint(
             f"system_outcome IS NULL OR {_one_of('system_outcome', SYSTEM_OUTCOMES)}", name="outcome"
         ),
+        CheckConstraint(_one_of("direction", ("outbound", "inbound")), name="direction"),
         Index(None, "campaign_id", "created_at"),
         Index(None, "contact_id"),
     )
@@ -535,6 +536,8 @@ class CallAttempt(Base):
     campaign_version_id: Mapped[uuid.UUID]
     contact_id: Mapped[uuid.UUID]
     caller_id_id: Mapped[uuid.UUID | None]
+    # outbound: we called the person; inbound: they called one of our inbound lines.
+    direction: Mapped[str] = mapped_column(String(10), server_default="outbound")
     attempt_no: Mapped[int]
     band: Mapped[str | None] = mapped_column(String(24))
     room_name: Mapped[str | None] = mapped_column(String(100))
@@ -785,6 +788,35 @@ class ToolInvocation(Base):
     error: Mapped[str | None] = mapped_column(String(500))
     latency_ms: Mapped[int]
     created_at: Mapped[datetime] = _created()
+
+
+# --- Inbound calling lines ---------------------------------------------------------------------
+
+
+class InboundLine(Base):
+    """A phone number people call, answered by the agent of one of the workspace's campaigns.
+
+    The agent answers from `answer_campaign_id`, an archived "[inbound] <name>" copy of
+    `source_campaign_id` made when the line was switched on, so the dialler never dials it. A
+    number answers for one workspace only; inbound_line_workspace, a SECURITY DEFINER lookup,
+    finds that workspace for an incoming call.
+    """
+
+    __tablename__ = "inbound_lines"
+    __table_args__ = (
+        UniqueConstraint("number_e164"),
+        _tenant_fk(["source_campaign_id"], "campaigns"),
+        _tenant_fk(["answer_campaign_id"], "campaigns"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    number_e164: Mapped[str] = mapped_column(String(20))
+    source_campaign_id: Mapped[uuid.UUID]
+    answer_campaign_id: Mapped[uuid.UUID]
+    enabled_by: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
 
 
 # --- WhatsApp numbers, routing and inbound events ---------------------------------------------

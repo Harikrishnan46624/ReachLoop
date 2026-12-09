@@ -74,6 +74,30 @@ The voice agent is an app on Sarvam Voice Agents (apps.sarvam.ai). Set it up onc
 6. **Commit a version** and put its number in `REACHLOOP_SARVAM_APP_VERSION`, with the org, workspace and app ids and the Voice Agents API key in the other `REACHLOOP_SARVAM_*` settings.
 7. **Reachable API.** Set `REACHLOOP_PUBLIC_API_URL` to a public HTTPS address of the API: Sarvam calls it for every tool call and posts every result to `/v1/webhooks/sarvam/calls`.
 
+### A test call to your own phone
+
+Until the platform has a declared 140- or 1600-series number, the dial checks block every campaign. To hear the agent anyway, list the team's phones in `REACHLOOP_TEST_CALL_NUMBERS` (development only; refused in production) and, with the API reachable at `REACHLOOP_PUBLIC_API_URL`:
+
+```powershell
+.venv\Scripts\python -m reachloop.cli test-call --workspace <id> --campaign <id> --to 98XXXXXXXX --name "Your name"
+```
+
+It rings that phone from `REACHLOOP_PLATFORM_CALLER_NUMBER` with the campaign's current draft. Only the caller-ID checks and WhatsApp template approval are set aside; the draft must pass every other publish check. The call runs on a separate archived campaign, `[test] <name>`, so the real campaign's versions, contacts and results are untouched, and it gets the real instructions, tools and result webhook. Run the worker to see the call analysed. Calling hours are not applied, and a number that opted out is never rung.
+
+From the console: open the campaign, **Phone** tab, **Test call**. It offers the phones in `REACHLOOP_TEST_CALL_NUMBERS`, masked, and links to the call's page once it rings.
+
+### Incoming calls: people call the platform's number
+
+A landline cannot call people for a campaign, but anyone may call it. In the console, a campaign's **Phone** tab › **Incoming calls** › **Answer calls with this campaign** snapshots the draft (every publish check except the calling number's) into an archived `[inbound] <name>` campaign, and the agent answers calls to `REACHLOOP_PLATFORM_CALLER_NUMBER` with that campaign's persona, knowledge, languages and tools. One workspace answers a number. A caller becomes a contact on their first call; the call is recorded, analysed and followed up like an outbound one, and charged per connected minute. Callers are never dialled back automatically. When credit is below `REACHLOOP_MIN_CREDIT_BALANCE_INR`, or the line is off, callers hear that the line cannot take calls and nothing is recorded. The agent follows the `voice_agent_inbound` prompt, and opens with "Thank you for calling …, I'm …, a virtual assistant, and this call is recorded" (English, Hindi, Malayalam; the last two await native-speaker review).
+
+Set up once on Sarvam (the docs do not describe the on-start API's request and response, so check these against the dashboard):
+
+1. Put a long random value in `REACHLOOP_SARVAM_INBOUND_KEY` and restart the API.
+2. In the agent app, add the agent variables `opening_line` and `opening_language`, and set the first message to `{{opening_line}}`. Outbound calls override the first message, so they are unaffected.
+3. In the app's **on-start API**, call `POST {REACHLOOP_PUBLIC_API_URL}/v1/webhooks/sarvam/inbound/start` with the header `X-ReachLoop-Key: <the key>` (or `?key=<the key>` on the URL), sending the caller's number as `user_phone_number` and the number dialled as `agent_phone_number`. Map each field of the answer to the agent variable of the same name: `call_instructions`, `contact_name`, `reachloop_api_url`, `reachloop_attempt_id`, `reachloop_token`, `opening_line`, `opening_language`.
+4. Commit a new app version and put it in `REACHLOOP_SARVAM_APP_VERSION`.
+5. **Deploy › Inbounds › Create Inbound**: the app and that version, the platform's connection and number, the hours to answer, and the webhook `{REACHLOOP_PUBLIC_API_URL}/v1/webhooks/sarvam/inbound`. The result is accepted only with the call's token, which the on-start API set.
+
 ## A campaign end to end
 
 1. `POST /v1/campaigns` with `{"name": "2027-28 intake"}` creates a draft from the Admissions template.
@@ -216,8 +240,9 @@ These are the platform's own figures (vendor prices and margin), so the workspac
 | Conversations | `/v1/contacts/{id}/conversation` (audited), `PUT /v1/contacts/{id}/assistant` |
 | Reporting | `/v1/campaigns/{id}/analytics`, `/export.csv` (audited) |
 | Workspace | `/v1/workspace`, `/v1/caller-ids`, `/v1/platform-caller-id`, `/v1/whatsapp-number`, `PUT` and `DELETE /v1/whatsapp-account`, `/v1/whatsapp-templates`, `/sync`, `/v1/whatsapp-library`, `GET` and `PUT /v1/whatsapp-profile` |
+| Phone | `GET`, `PUT` and `DELETE /v1/inbound-line`; development only: `GET /v1/test-calls`, `POST /v1/campaigns/{id}/test-calls` |
 | Agent (per-call token) | `/v1/agent/attempts/{id}/context`, `/tools/{name}`, `/result` |
-| Webhooks | `GET` and `POST /v1/webhooks/whatsapp` |
+| Webhooks | `GET` and `POST /v1/webhooks/whatsapp`; Sarvam: `/v1/webhooks/sarvam/calls`, `/v1/webhooks/sarvam/inbound/start` (inbound key), `/v1/webhooks/sarvam/inbound` |
 
 ## Tests, CI and evaluations
 

@@ -23,7 +23,12 @@ from reachloop.db.models import (
     WhatsAppTemplateRecord,
     Workspace,
 )
-from reachloop.domain.campaigns.publish_checks import CallerIdInfo, PublishContext, run_publish_checks
+from reachloop.domain.campaigns.publish_checks import (
+    CallerIdInfo,
+    CheckFailure,
+    PublishContext,
+    run_publish_checks,
+)
 from reachloop.domain.campaigns.spec import CampaignSpec
 from reachloop.domain.campaigns.templates import TemplateNotFound, TemplateRegistry
 from reachloop.domain.compliance.eligibility import evaluate_dial
@@ -156,7 +161,7 @@ class CampaignService:
         if version != expected:
             raise conflict("version_mismatch", f"The next version of this campaign is {expected}.")
         spec = CampaignSpec.model_validate(campaign.draft_spec)
-        failures = run_publish_checks(spec, await self._publish_context(session, workspace_id, spec))
+        failures = await self.readiness(session, workspace_id, spec)
         if failures:
             raise invalid(
                 "publish_blocked",
@@ -200,6 +205,12 @@ class CampaignService:
         if found is None:
             raise not_found("Campaign version")
         return found
+
+    async def readiness(
+        self, session: AsyncSession, workspace_id: uuid.UUID, spec: CampaignSpec
+    ) -> list[CheckFailure]:
+        """What still stops `spec` from being published; empty when it is ready."""
+        return run_publish_checks(spec, await self._publish_context(session, workspace_id, spec))
 
     async def _publish_context(
         self, session: AsyncSession, workspace_id: uuid.UUID, spec: CampaignSpec

@@ -20,18 +20,20 @@ import {
 } from "../../components/ui";
 import { formatDateTime, humanize } from "../../lib/format";
 import { CampaignHistory } from "./CampaignHistory";
+import { CampaignPhone } from "./CampaignPhone";
 import { CampaignPublish } from "./CampaignPublish";
 import { CampaignResults } from "./CampaignResults";
 import { CampaignSetup } from "./CampaignSetup";
 import { ContactImport } from "./ContactImport";
 
-type Tab = "results" | "setup" | "contacts" | "publish" | "history";
+type Tab = "results" | "setup" | "contacts" | "publish" | "phone" | "history";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "results", label: "Results" },
   { key: "setup", label: "Setup" },
   { key: "contacts", label: "Contacts" },
   { key: "publish", label: "Publish" },
+  { key: "phone", label: "Phone" },
   { key: "history", label: "History" },
 ];
 
@@ -209,6 +211,7 @@ export function CampaignDetail() {
       {tab === "setup" && <CampaignSetup campaign={c} />}
       {tab === "contacts" && <ContactImport campaign={c} />}
       {tab === "publish" && <CampaignPublish campaign={c} />}
+      {tab === "phone" && <CampaignPhone campaign={c} />}
       {tab === "history" && <CampaignHistory campaign={c} runs={runs.data} runsError={runs.error} />}
     </>
   );

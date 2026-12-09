@@ -73,3 +73,11 @@ def test_the_platform_calling_number_is_optional_and_its_series_comes_from_the_n
     assert platform_number(declared).declared  # type: ignore[union-attr]
     with pytest.raises(ValidationError):
         Settings(_env_file=None, platform_caller_number="1401234567")  # type: ignore[call-arg]
+
+
+def test_test_call_numbers_are_refused_in_production(monkeypatch):
+    monkeypatch.setenv("REACHLOOP_TEST_CALL_NUMBERS", "+919810000099")
+    assert Settings(_env_file=None).test_call_numbers == "+919810000099"
+    monkeypatch.setenv("REACHLOOP_ENV", "prod")
+    with pytest.raises(ValidationError, match="REACHLOOP_TEST_CALL_NUMBERS"):
+        Settings(_env_file=None)

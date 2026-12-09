@@ -294,6 +294,40 @@ export interface PlatformCallerId {
   trunks_configured: boolean;
 }
 
+/** Development only: whether the console can ring a team phone with a campaign's agent. */
+export interface TestCallSetup {
+  available: boolean;
+  /** Why test calls are not available, when they are not. */
+  reason: string | null;
+  from_number: string | null;
+  /** The team's phones (REACHLOOP_TEST_CALL_NUMBERS), masked, picked by index. */
+  phones: { index: number; masked: string }[];
+}
+
+export interface TestCallOut {
+  attempt_id: UUID;
+  test_campaign_id: UUID;
+  version: number;
+  to_masked: string;
+}
+
+/** The number people call, and which of the workspace's campaigns answers it. */
+export interface InboundLine {
+  /** Null while ReachLoop has no phone number. */
+  number_e164: string | null;
+  calling_configured: boolean;
+  /** Another workspace answers this number. */
+  held_elsewhere: boolean;
+  enabled: boolean;
+  source_campaign_id: UUID | null;
+  source_campaign_name: string | null;
+  /** The archived "[inbound]" copy the calls are recorded on. */
+  answer_campaign_id: UUID | null;
+  version: number | null;
+  enabled_by: string | null;
+  updated_at: string | null;
+}
+
 export type TemplateStatus = "pending" | "approved" | "rejected" | "paused";
 
 export interface WhatsAppTemplateRecord {

@@ -15,6 +15,7 @@ import type {
   Eligibility,
   Fact,
   Funnel,
+  InboundLine,
   KnowledgeDocument,
   KnowledgeSet,
   KnowledgeSetDetail,
@@ -30,6 +31,8 @@ import type {
   TemplateDetail,
   TemplateStatus,
   TemplateSummary,
+  TestCallOut,
+  TestCallSetup,
   Transcript,
   UUID,
   VisitBooking,
@@ -82,6 +85,18 @@ export const api = {
       method: "POST",
       body: action === "pause" && reason ? { reason } : undefined,
     }),
+
+  // Phone: test calls (development only) and the inbound line
+  testCallSetup: () => request<TestCallSetup>("/v1/test-calls"),
+  placeTestCall: (campaignId: UUID, phoneIndex: number, name?: string) =>
+    request<TestCallOut>(`/v1/campaigns/${id(campaignId)}/test-calls`, {
+      method: "POST",
+      body: { phone_index: phoneIndex, name: name || null },
+    }),
+  inboundLine: () => request<InboundLine>("/v1/inbound-line"),
+  answerInbound: (campaignId: UUID) =>
+    request<InboundLine>("/v1/inbound-line", { method: "PUT", body: { campaign_id: campaignId } }),
+  switchOffInbound: () => request<InboundLine>("/v1/inbound-line", { method: "DELETE" }),
 
   // Contact imports
   uploadImport: (campaignId: UUID, file: File) => {

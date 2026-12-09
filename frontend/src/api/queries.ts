@@ -25,6 +25,8 @@ export const keys = {
   whatsappProfile: ["whatsapp-profile"] as const,
   whatsappNumber: ["whatsapp-number"] as const,
   credits: ["credits"] as const,
+  testCalls: ["test-calls"] as const,
+  inboundLine: ["inbound-line"] as const,
   reviewQueue: ["review-queue"] as const,
   tasks: (status: TaskStatus) => ["tasks", status] as const,
   allTasks: ["tasks"] as const,
@@ -98,6 +100,13 @@ export const useWhatsappNumber = () =>
 /** ReachLoop's calling number, used by campaigns that attach no caller ID of their own. */
 export const usePlatformCallerId = () =>
   useQuery({ queryKey: keys.platformCallerId, queryFn: api.platformCallerId, staleTime: 300_000 });
+
+/** Development only: the team phones a test call may ring. */
+export const useTestCallSetup = () =>
+  useQuery({ queryKey: keys.testCalls, queryFn: api.testCallSetup, staleTime: 300_000 });
+
+/** The number people call and the campaign that answers it. */
+export const useInboundLine = () => useQuery({ queryKey: keys.inboundLine, queryFn: api.inboundLine });
 
 export const useCredits = () => useQuery({ queryKey: keys.credits, queryFn: () => api.credits(50) });
 

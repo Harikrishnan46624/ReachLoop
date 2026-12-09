@@ -15,8 +15,11 @@ from reachloop.api.agent_routes import webhooks as agent_webhooks
 from reachloop.api.conversation_routes import router as conversation_router
 from reachloop.api.deps import Container
 from reachloop.api.mvp_routes import router as mvp_router
+from reachloop.api.phone_routes import router as phone_router
+from reachloop.api.phone_routes import webhooks as phone_webhooks
 from reachloop.api.post_call_routes import router as post_call_router
 from reachloop.api.routes import router
+from reachloop.channels.sarvam_voice import SarvamVoiceClient
 from reachloop.config import Settings, get_settings
 from reachloop.db.session import Database
 from reachloop.domain.campaigns.templates import template_registry
@@ -35,9 +38,11 @@ from reachloop.services.common import KeyRing, ServiceError
 from reachloop.services.contact_imports import ContactImportService
 from reachloop.services.conversations import Conversation
 from reachloop.services.dial_facts import platform_number
-from reachloop.services.dialler import RunService
+from reachloop.services.dialler import RunService, SarvamDispatcher
 from reachloop.services.inbound import WhatsAppInbox
+from reachloop.services.inbound_calls import InboundCallService
 from reachloop.services.knowledge import KnowledgeService
+from reachloop.services.test_calls import TestCallService
 from reachloop.services.workspaces import TableDndRegistry
 from reachloop.storage.objects import LocalObjectStore
 
@@ -60,16 +65,22 @@ def build_container(settings: Settings) -> Container:
         reranker=build_reranker(settings),
         max_upload_bytes=settings.max_upload_bytes,
     )
+    campaigns = CampaignService(templates, platform_number=platform_number(settings))
+    agent_calls = AgentCallService(settings, keyring, calls, knowledge, templates)
+    dispatcher = test_calls = None
+    if settings.sarvam_calling_configured and settings.env != "prod":
+        dispatcher = SarvamDispatcher(SarvamVoiceClient.from_settings(settings))
+        test_calls = TestCallService(settings, db, keyring, calls, agent_calls, campaigns, dispatcher)
     return Container(
         settings=settings,
         db=db,
         keyring=keyring,
         templates=templates,
-        campaigns=CampaignService(templates, platform_number=platform_number(settings)),
+        campaigns=campaigns,
         imports=ContactImportService(settings, keyring, store, TableDndRegistry()),
         calls=calls,
         knowledge=knowledge,
-        agent_calls=AgentCallService(settings, keyring, calls, knowledge, templates),
+        agent_calls=agent_calls,
         runs=RunService(settings),
         inbox=WhatsAppInbox(
             db,
@@ -81,6 +92,9 @@ def build_container(settings: Settings) -> Container:
             assistant_delay=timedelta(seconds=settings.assistant_debounce_seconds),
         ),
         whatsapp_cloud=build_whatsapp_cloud(settings),
+        inbound_calls=InboundCallService(settings, db, keyring, calls, agent_calls, campaigns),
+        test_calls=test_calls,
+        dispatcher=dispatcher,
     )
 
 
@@ -91,6 +105,8 @@ def create_app(settings: Settings | None = None, container: Container | None = N
         try:
             yield
         finally:
+            if app.state.container.dispatcher is not None:
+                await app.state.container.dispatcher.close()
             await app.state.container.db.dispose()
 
     app = FastAPI(title="ReachLoop API", version=__version__, lifespan=lifespan)
@@ -112,4 +128,6 @@ def create_app(settings: Settings | None = None, container: Container | None = N
     app.include_router(agent_router)
     app.include_router(conversation_router)
     app.include_router(agent_webhooks)
+    app.include_router(phone_router)
+    app.include_router(phone_webhooks)
     return app

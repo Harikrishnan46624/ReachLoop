@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     fact_sheet_prompt_version: str = "1.0.0"
     # 1.1.0 carries on from the person's earlier WhatsApp chats and calls.
     agent_prompt_version: str = "1.1.0"
+    # The agent that answers a call someone makes to an inbound line (services/inbound_calls.py).
+    agent_inbound_prompt_version: str = "1.0.0"
     assistant_prompt_version: str = "1.0.0"
 
     # Embeddings for knowledge search. "hashing" is a development stand-in that the app refuses in
@@ -101,6 +103,10 @@ class Settings(BaseSettings):
     # same dial checks as a workspace's: a number outside both series is blocked for every campaign.
     platform_caller_number: str | None = Field(default=None, pattern=r"^\+\d{8,15}$")
     platform_caller_declaration_ref: str | None = Field(default=None, max_length=200)
+    # Development only: the team's own phones, comma-separated, that `reachloop test-call` may ring
+    # from the platform's number while that number cannot pass the caller-ID dial checks yet (an
+    # ordinary landline, no declaration). Refused in production; campaigns never use it.
+    test_call_numbers: str | None = Field(default=None, max_length=500)
 
     # Sarvam Voice Agents (apps.sarvam.ai): the voice agent runs on Sarvam, which places each call
     # from the number on a telephony connection and posts the result to /v1/webhooks/sarvam/calls.
@@ -114,6 +120,10 @@ class Settings(BaseSettings):
     sarvam_app_version: int | None = Field(default=None, ge=1)  # a committed version of the app
     sarvam_connection_id: str | None = Field(default=None, pattern=SARVAM_ID)  # the platform's number
     sarvam_call_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    # Incoming calls. Sarvam's inbound deployment calls the on-start API
+    # (/v1/webhooks/sarvam/inbound/start) before the agent speaks, and it must send this key, in
+    # the X-ReachLoop-Key header or as ?key=. Unset: the on-start API refuses every call.
+    sarvam_inbound_key: SecretStr | None = None
 
     # WhatsApp Cloud API, reached directly or through a Business Solution Provider that exposes it.
     # This is the platform's number: every workspace sends from it and receives replies on it,
@@ -158,6 +168,12 @@ class Settings(BaseSettings):
                 "REACHLOOP_WHATSAPP_MODE=cloud_api needs REACHLOOP_WHATSAPP_PHONE_NUMBER_ID and "
                 "REACHLOOP_WHATSAPP_ACCESS_TOKEN"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _check_test_calls(self) -> Settings:
+        if self.env == "prod" and self.test_call_numbers:
+            raise ValueError("REACHLOOP_TEST_CALL_NUMBERS is for development only; unset it in production")
         return self
 
     @property

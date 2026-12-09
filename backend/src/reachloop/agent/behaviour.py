@@ -86,6 +86,36 @@ def render_opening(
     return re.sub(r"\{([a-z_]+)\}", lambda m: values[m.group(1)], " ".join(line.split()))
 
 
+# The fixed line that answers a call to an inbound line: who is speaking, that it is a virtual
+# assistant, and that the call is recorded. Hindi and Malayalam await native-speaker review; other
+# languages answer in English, and the agent switches when the caller speaks another.
+INBOUND_OPENING: dict[Language, str] = {
+    Language.ENGLISH: (
+        "Thank you for calling {institution_name}. I'm {persona_name}, a virtual assistant, "
+        "and this call is recorded. How can I help you?"
+    ),
+    Language.HINDI: (
+        "{institution_name} को कॉल करने के लिए धन्यवाद। मैं {persona_name} हूँ, एक वर्चुअल असिस्टेंट, "
+        "और यह कॉल रिकॉर्ड की जा रही है। बताइए, मैं आपकी कैसे मदद करूँ?"
+    ),
+    Language.MALAYALAM: (
+        "{institution_name}-ലേക്ക് വിളിച്ചതിന് നന്ദി. ഞാൻ {persona_name}, ഒരു വെർച്വൽ അസിസ്റ്റന്റ് ആണ്. "
+        "ഈ കോൾ റെക്കോർഡ് ചെയ്യുന്നുണ്ട്. ഞാൻ എങ്ങനെ സഹായിക്കണം?"
+    ),
+}
+
+
+def render_inbound_opening(spec: CampaignSpec, language: Language) -> tuple[Language, str]:
+    """The line that answers an incoming call, and the language it is in."""
+    if language not in INBOUND_OPENING:
+        language = Language.ENGLISH
+    values = {
+        "persona_name": spec.persona.name,
+        "institution_name": spec.institution_name or "us",
+    }
+    return language, INBOUND_OPENING[language].format_map(values)
+
+
 def opening_language(spec: CampaignSpec, preferred: str | None) -> Language:
     for language in spec.persona.languages:
         if language.value == preferred:

@@ -26,6 +26,7 @@ from reachloop.agent.behaviour import (
     conversation_outcome,
     keyterms,
     opening_language,
+    render_inbound_opening,
     render_opening,
     voices_for,
 )
@@ -166,7 +167,11 @@ class AgentCallService:
         version, spec = await load_spec(session, attempt.campaign_version_id)
         contact = await session.get(Contact, attempt.contact_id)
         assert contact is not None
-        number = await attempt_number(session, attempt, spec, platform_number(self._settings))
+        inbound = attempt.direction == "inbound"
+        # A caller reached us on an inbound line: no number of ours dials out.
+        number = (
+            None if inbound else await attempt_number(session, attempt, spec, platform_number(self._settings))
+        )
         cipher = await self._keyring.cipher(session, attempt.workspace_id)
         call_to = cipher.decrypt_text(contact.phone_ciphertext, "contact.phone")
 
@@ -178,7 +183,10 @@ class AgentCallService:
 
         template = self._templates.get(version.template_key, version.template_version)
         language = opening_language(spec, contact.language)
-        opening = render_opening(spec, language, contact.name, contact.fields)
+        if inbound:
+            language, opening = render_inbound_opening(spec, language)
+        else:
+            opening = render_opening(spec, language, contact.name, contact.fields)
         context_text = call_context(
             spec,
             contact_name=contact.name,
@@ -187,7 +195,11 @@ class AgentCallService:
             now=now,
             memory=await call_memory_text(session, cipher, contact.id, attempt.campaign_id, now=now),
         )
-        prompt = prompt_registry().get("voice_agent", self._settings.agent_prompt_version)
+        prompt = (
+            prompt_registry().get("voice_agent_inbound", self._settings.agent_inbound_prompt_version)
+            if inbound
+            else prompt_registry().get("voice_agent", self._settings.agent_prompt_version)
+        )
         instructions = build_instructions(
             prompt,
             spec,
@@ -213,6 +225,7 @@ class AgentCallService:
             data={
                 "prompt": prompt.ref,
                 "language": language.value,
+                "direction": attempt.direction,
                 "number_source": number.source if number else None,
             },
         )

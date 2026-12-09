@@ -24,9 +24,11 @@ from reachloop.services.calls import CallService
 from reachloop.services.campaigns import CampaignService
 from reachloop.services.common import Actor, KeyRing
 from reachloop.services.contact_imports import ContactImportService
-from reachloop.services.dialler import RunService
+from reachloop.services.dialler import RunService, SarvamDispatcher
 from reachloop.services.inbound import WhatsAppInbox
+from reachloop.services.inbound_calls import InboundCallService
 from reachloop.services.knowledge import KnowledgeService
+from reachloop.services.test_calls import TestCallService
 
 
 @dataclass
@@ -44,6 +46,10 @@ class Container:
     inbox: WhatsAppInbox
     # The Cloud API client on the platform's number, for template sync; None in recording mode.
     whatsapp_cloud: CloudApiWhatsAppSender | None = None
+    inbound_calls: InboundCallService | None = None
+    # Development only, and only with Sarvam calling configured: test calls from the console.
+    test_calls: TestCallService | None = None
+    dispatcher: SarvamDispatcher | None = None
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
 
 

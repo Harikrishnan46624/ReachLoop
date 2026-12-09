@@ -44,13 +44,8 @@ def build_dispatcher(settings: Settings) -> Dispatcher:
     return RecordingDispatcher()
 
 
-def build_dialler(
-    settings: Settings,
-    *,
-    db: Database,
-    dispatcher: Dispatcher,
-    clock: Callable[[], datetime] | None = None,
-) -> Dialler:
+def build_call_services(settings: Settings) -> tuple[KeyRing, CallService, AgentCallService]:
+    """What opening an attempt and building its agent context need, as the dialler has them."""
     if settings.env == "prod":
         raise RuntimeError("Production key management and object storage are not configured yet.")
     keyring = KeyRing(LocalKeyWrapper(settings.master_key_bytes))
@@ -64,6 +59,17 @@ def build_dialler(
         reranker=build_reranker(settings),
     )
     agent_calls = AgentCallService(settings, keyring, calls, knowledge, template_registry())
+    return keyring, calls, agent_calls
+
+
+def build_dialler(
+    settings: Settings,
+    *,
+    db: Database,
+    dispatcher: Dispatcher,
+    clock: Callable[[], datetime] | None = None,
+) -> Dialler:
+    _, calls, agent_calls = build_call_services(settings)
     return Dialler(settings, db, calls, agent_calls, dispatcher, clock or (lambda: datetime.now(UTC)))
 
 

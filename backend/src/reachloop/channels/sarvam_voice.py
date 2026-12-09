@@ -36,6 +36,10 @@ from reachloop.domain.languages import Language
 logger = logging.getLogger("reachloop.dialler")
 
 WEBHOOK_PATH = "/v1/webhooks/sarvam/calls"
+# Incoming calls (services/inbound_calls.py): Sarvam's inbound deployment calls the on-start API
+# before the agent speaks and posts each call's result to the inbound webhook.
+INBOUND_START_PATH = "/v1/webhooks/sarvam/inbound/start"
+INBOUND_RESULT_PATH = "/v1/webhooks/sarvam/inbound"
 
 # The names Sarvam uses for the starting language of a call.
 LANGUAGE_NAMES: dict[Language, str] = {
@@ -61,6 +65,11 @@ API_URL = "reachloop_api_url"
 ATTEMPT_ID = "reachloop_attempt_id"
 TOKEN = "reachloop_token"
 AGENT_VARIABLES = (CALL_INSTRUCTIONS, CONTACT_NAME, API_URL, ATTEMPT_ID, TOKEN)
+# Set only by the on-start API of an incoming call: the app's first message should be
+# {{opening_line}}. An outbound call overrides the first message itself, so it never reads it.
+OPENING_LINE = "opening_line"
+OPENING_LANGUAGE = "opening_language"
+INBOUND_VARIABLES = (*AGENT_VARIABLES, OPENING_LINE, OPENING_LANGUAGE)
 
 # A failed call whose reason names Sarvam's or the carrier's side, not the number: tried again
 # without using one of the contact's attempts.
@@ -254,3 +263,70 @@ def system_outcome_for_status(status: str, failure_reason: str | None) -> System
                 return SystemOutcome.TRUNK_FAILURE
             return SystemOutcome.NO_ANSWER
     return SystemOutcome.PLATFORM_FAILURE
+
+
+# --- Incoming calls ----------------------------------------------------------------------------
+
+# Sarvam does not document the on-start request, so the numbers are read from the field names its
+# webhooks and telephony use, at the top level or one object down, and from the query string.
+_CALLER_KEYS = (
+    "user_phone_number",
+    "caller_number",
+    "caller",
+    "from_number",
+    "from",
+    "customer_phone_number",
+)
+_DIALLED_KEYS = ("agent_phone_number", "called_number", "dialled_number", "to_number", "to")
+
+
+def _find(data: dict[str, Any], keys: tuple[str, ...]) -> str | None:
+    layers = [data, *(v for v in data.values() if isinstance(v, dict))]
+    for layer in layers:
+        for key in keys:
+            value = layer.get(key)
+            if isinstance(value, str | int) and str(value).strip():
+                return str(value).strip()[:40]
+    return None
+
+
+def inbound_numbers(body: Any, query: dict[str, str]) -> tuple[str | None, str | None]:
+    """The caller's number and the number they dialled, from an on-start request."""
+    data = {**query, **body} if isinstance(body, dict) else dict(query)
+    return _find(data, _CALLER_KEYS), _find(data, _DIALLED_KEYS)
+
+
+class SarvamInboundResult(_Vendor):
+    """What Sarvam posts when a call to an inbound deployment ends. It names no status: a call
+    the agent answered for any time at all is connected."""
+
+    interaction_id: str = Field(max_length=200)
+    app_id: str | None = Field(default=None, max_length=200)
+    app_version: int | None = None
+    deployment_id: str | None = Field(default=None, max_length=200)
+    duration: float | None = Field(default=None, ge=0, le=86_400)
+    final_agent_variables: dict[str, Any] | None = None
+    interaction_transcript: list[SarvamTurn] | None = Field(default=None, max_length=1000)
+
+    def reachloop_ref(self) -> tuple[UUID, str] | None:
+        """The attempt id and token the on-start API set as agent variables, if they are there."""
+        variables = self.final_agent_variables or {}
+        attempt, token = variables.get(ATTEMPT_ID), variables.get(TOKEN)
+        if not isinstance(attempt, str) or not isinstance(token, str) or not token:
+            return None
+        try:
+            return UUID(attempt), token
+        except ValueError:
+            return None
+
+    def as_call_result(self) -> SarvamCallResult:
+        return SarvamCallResult(
+            attempt_id=self.interaction_id,
+            status="connected" if (self.duration or 0) > 0 else "no_answer",
+            app_id=self.app_id,
+            app_version=self.app_version,
+            duration=self.duration,
+            interaction_id=self.interaction_id,
+            final_agent_variables=self.final_agent_variables,
+            interaction_transcript=self.interaction_transcript,
+        )

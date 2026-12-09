@@ -10,6 +10,7 @@ python -m reachloop.cli costs export --level steps --out steps.csv [--workspace 
 python -m reachloop.cli whatsapp library
 python -m reachloop.cli whatsapp submit-templates [--only visit_reminder] [--dry-run]
 python -m reachloop.cli whatsapp publish-flows [--dry-run]
+python -m reachloop.cli test-call --workspace <id> --campaign <id> --to 98XXXXXXXX [--name "Your name"]
 
 Credits are added here, by the platform operator after payment, and never through the API: a
 workspace's own key must not be able to grant itself credit. Cost to serve is read here too: vendor
@@ -28,7 +29,7 @@ import sys
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -120,6 +121,50 @@ async def _top_up(args: argparse.Namespace) -> None:
     finally:
         await db.dispose()
     print(f"credited INR {amount}; balance INR {total.quantize(PAISA)}")
+
+
+async def _test_call(args: argparse.Namespace) -> None:
+    """Development only: ring one of the team's phones with a campaign's agent (services/test_calls)."""
+    from reachloop.channels.sarvam_voice import SarvamVoiceClient
+    from reachloop.dialler import build_call_services
+    from reachloop.domain.campaigns.templates import template_registry
+    from reachloop.services.campaigns import CampaignService
+    from reachloop.services.dial_facts import platform_number
+    from reachloop.services.dialler import DispatchError, SarvamDispatcher
+    from reachloop.services.test_calls import TestCallService
+
+    settings = get_settings()
+    if not settings.sarvam_calling_configured:
+        raise SystemExit("Sarvam calling is not configured: set the six REACHLOOP_SARVAM_* calling settings")
+    keyring, calls, agent_calls = build_call_services(settings)
+    db = Database(settings.database_url, pool_size=1)
+    dispatcher = SarvamDispatcher(SarvamVoiceClient.from_settings(settings))
+    try:
+        service = TestCallService(
+            settings,
+            db,
+            keyring,
+            calls,
+            agent_calls,
+            CampaignService(template_registry(), platform_number=platform_number(settings)),
+            dispatcher,
+        )
+        try:
+            call = await service.place(
+                uuid.UUID(args.workspace),
+                uuid.UUID(args.campaign),
+                phone=args.to,
+                name=args.name,
+                now=datetime.now(UTC),
+            )
+        except DispatchError as exc:
+            raise SystemExit(f"Sarvam did not place the call: {exc}") from None
+    finally:
+        await dispatcher.close()
+        await db.dispose()
+    print(f"Ringing {call.to_masked} from {settings.platform_caller_number}.")
+    print(f"call attempt: {call.attempt_id}")
+    print(f"test campaign: {call.test_campaign_id} (version {call.version})")
 
 
 # --- Cost to serve ----------------------------------------------------------------------------
@@ -343,6 +388,16 @@ def main(argv: list[str] | None = None) -> None:
     credit.add_argument("--amount", required=True, help="Rupees, e.g. 5000")
     credit.add_argument("--ref", required=True, help="Payment or invoice reference; each is credited once")
     credit.set_defaults(run=_top_up)
+
+    test_call = commands.add_parser(
+        "test-call",
+        help="Development only: ring a phone in REACHLOOP_TEST_CALL_NUMBERS with a campaign's agent",
+    )
+    test_call.add_argument("--workspace", required=True)
+    test_call.add_argument("--campaign", required=True, help="The real campaign; its draft is tested")
+    test_call.add_argument("--to", required=True, help="A number listed in REACHLOOP_TEST_CALL_NUMBERS")
+    test_call.add_argument("--name", help="The name the agent greets you by")
+    test_call.set_defaults(run=_test_call)
 
     _add_costs(commands)
     _add_whatsapp(commands)
