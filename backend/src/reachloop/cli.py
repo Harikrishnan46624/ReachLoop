@@ -11,6 +11,7 @@ python -m reachloop.cli whatsapp library
 python -m reachloop.cli whatsapp submit-templates [--only visit_reminder] [--dry-run]
 python -m reachloop.cli whatsapp publish-flows [--dry-run]
 python -m reachloop.cli test-call --workspace <id> --campaign <id> --to 98XXXXXXXX [--name "Your name"]
+python -m reachloop.cli import-transcripts [--dry-run]
 
 Credits are added here, by the platform operator after payment, and never through the API: a
 workspace's own key must not be able to grant itself credit. Cost to serve is read here too: vendor
@@ -165,6 +166,39 @@ async def _test_call(args: argparse.Namespace) -> None:
     print(f"Ringing {call.to_masked} from {settings.platform_caller_number}.")
     print(f"call attempt: {call.attempt_id}")
     print(f"test campaign: {call.test_campaign_id} (version {call.version})")
+
+
+async def _import_transcripts(args: argparse.Namespace) -> None:
+    """Copy transcripts written as files before the call_transcripts table into it."""
+    from reachloop.services.common import KeyRing
+    from reachloop.services.transcript_import import import_transcripts
+    from reachloop.storage.objects import LocalObjectStore
+
+    settings = get_settings()
+    if settings.env == "prod":
+        raise SystemExit("Transcript files exist only in development object storage.")
+    root = settings.object_dir
+    if not root.is_dir():
+        raise SystemExit(f"No object folder at {root.resolve()}; set REACHLOOP_OBJECT_DIR")
+    db = Database(settings.admin_database_url, pool_size=1)
+    try:
+        report = await import_transcripts(
+            db,
+            KeyRing(LocalKeyWrapper(settings.master_key_bytes)),
+            LocalObjectStore(root),
+            root,
+            dry_run=args.dry_run,
+        )
+    finally:
+        await db.dispose()
+    verb = "would import" if args.dry_run else "imported"
+    print(f"{verb}: {report.imported}")
+    print(f"already in the database: {report.already_in_database}")
+    print(f"call no longer exists: {report.call_not_found}")
+    for failure in report.failed:
+        print(f"failed: {failure}")
+    if report.failed:
+        raise SystemExit(1)
 
 
 # --- Cost to serve ----------------------------------------------------------------------------
@@ -398,6 +432,13 @@ def main(argv: list[str] | None = None) -> None:
     test_call.add_argument("--to", required=True, help="A number listed in REACHLOOP_TEST_CALL_NUMBERS")
     test_call.add_argument("--name", help="The name the agent greets you by")
     test_call.set_defaults(run=_test_call)
+
+    transcripts = commands.add_parser(
+        "import-transcripts",
+        help="Copy call transcripts stored as files in REACHLOOP_OBJECT_DIR into the database",
+    )
+    transcripts.add_argument("--dry-run", action="store_true", help="Check and count; write nothing")
+    transcripts.set_defaults(run=_import_transcripts)
 
     _add_costs(commands)
     _add_whatsapp(commands)

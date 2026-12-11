@@ -1,9 +1,10 @@
 """Call attempts: open one for a dial, then record what happened and queue what comes next.
 
 The dialler opens an attempt after evaluate_dial allows the call. At hang-up the agent (or the
-dialler, for a failed dial) records the result: the transcript is stored encrypted, attempts and
-time bands are counted, and the contact's journey gets its next job: analysis for a conversation,
-a retry in an unused band, a callback, or a block on every channel.
+dialler, for a failed dial) records the result: the transcript is stored encrypted in the
+call_transcripts table, attempts and time bands are counted, and the contact's journey gets its
+next job: analysis for a conversation, a retry in an unused band, a callback, or a block on every
+channel.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from reachloop.db.models import (
     CallAttempt,
     CallerId,
+    CallTranscript,
     Campaign,
     CampaignContact,
     CampaignVersion,
@@ -30,18 +32,46 @@ from reachloop.domain.calls.results import UNREACHED, USES_ATTEMPT, SystemOutcom
 from reachloop.domain.calls.transcript import Transcript
 from reachloop.domain.campaigns.spec import CampaignSpec, SystemTrigger
 from reachloop.domain.compliance.windows import band_at, next_band_start
-from reachloop.services.common import Actor, KeyRing, conflict, invalid, not_found, object_context
+from reachloop.security.crypto import FieldCipher
+from reachloop.services.common import Actor, KeyRing, conflict, invalid, not_found
 from reachloop.services.followup_plans import enqueue_playbook
 from reachloop.services.opt_outs import block_phone_hash
-from reachloop.storage.objects import ObjectStore
 
 MAX_CALLBACK_AHEAD = timedelta(days=14)
 # A short wait before redialling after our own failure, so a broken trunk is not hammered.
 FAILURE_RETRY_DELAY = timedelta(minutes=2)
 
 
-def transcript_key(workspace_id: uuid.UUID, attempt_id: uuid.UUID) -> str:
-    return f"{workspace_id}/calls/{attempt_id}/transcript.json"
+def transcript_context(attempt_id: uuid.UUID) -> str:
+    """Bound to the ciphertext, so a transcript copied onto another call fails to decrypt."""
+    return f"transcript:{attempt_id}"
+
+
+def transcript_row(cipher: FieldCipher, workspace_id: uuid.UUID, transcript: Transcript) -> CallTranscript:
+    """The call_transcripts row for a transcript: encrypted content, times and counts in clear."""
+    content = transcript.model_dump_json().encode()
+    return CallTranscript(
+        workspace_id=workspace_id,
+        call_attempt_id=transcript.call_attempt_id,
+        schema_version=transcript.schema_version,
+        started_at=transcript.started_at,
+        ended_at=transcript.ended_at,
+        opening_language=transcript.opening_language,
+        end_reason=transcript.end_reason,
+        turn_count=len(transcript.turns),
+        caller_words=transcript.caller_words(),
+        tool_call_count=len(transcript.tool_calls),
+        tools_used=sorted({call.name.value for call in transcript.tool_calls if call.ok}),
+        content_ciphertext=cipher.encrypt(content, transcript_context(transcript.call_attempt_id)),
+        size_bytes=len(content),
+    )
+
+
+async def has_transcript(session: AsyncSession, attempt_id: uuid.UUID) -> bool:
+    found = await session.scalar(
+        select(CallTranscript.id).where(CallTranscript.call_attempt_id == attempt_id)
+    )
+    return found is not None
 
 
 def masked_from_last4(last4: str) -> str:
@@ -82,17 +112,17 @@ async def campaign_link(
 
 
 class CallService:
-    def __init__(self, keyring: KeyRing, store: ObjectStore) -> None:
+    def __init__(self, keyring: KeyRing) -> None:
         self._keyring = keyring
-        self._store = store
 
     async def load_transcript(self, session: AsyncSession, attempt: CallAttempt) -> Transcript:
-        if attempt.transcript_key is None:
+        content = await session.scalar(
+            select(CallTranscript.content_ciphertext).where(CallTranscript.call_attempt_id == attempt.id)
+        )
+        if content is None:
             raise not_found("Transcript")
         cipher = await self._keyring.cipher(session, attempt.workspace_id)
-        blob = await self._store.get(attempt.transcript_key)
-        data = cipher.decrypt(blob, object_context(attempt.transcript_key))
-        return Transcript.model_validate_json(data)
+        return Transcript.model_validate_json(cipher.decrypt(content, transcript_context(attempt.id)))
 
     async def open_attempt(
         self,
@@ -177,12 +207,8 @@ class CallService:
         if report.transcript is not None:
             if report.transcript.call_attempt_id != attempt_id:
                 raise invalid("transcript_mismatch", "The transcript belongs to another call attempt.")
-            key = transcript_key(workspace_id, attempt_id)
             cipher = await self._keyring.cipher(session, workspace_id)
-            await self._store.put(
-                key, cipher.encrypt(report.transcript.model_dump_json().encode(), object_context(key))
-            )
-            attempt.transcript_key = key
+            session.add(transcript_row(cipher, workspace_id, report.transcript))
 
         attempt.system_outcome = outcome.value
         attempt.sip_status = report.sip_status

@@ -19,6 +19,7 @@ from reachloop.api.deps import (
 from reachloop.api.schemas import CallOut, OutcomeOut, ReviewIn, ReviewItem, TaskOut
 from reachloop.db.models import CallAttempt, Outcome
 from reachloop.services import reviews
+from reachloop.services.calls import has_transcript
 from reachloop.services.common import audit, not_found
 
 router = APIRouter(prefix="/v1")
@@ -36,8 +37,9 @@ async def get_call(attempt_id: UUID, ctx: Reader) -> CallOut:
         if attempt is None:
             raise not_found("Call attempt")
         outcome = await session.scalar(select(Outcome).where(Outcome.call_attempt_id == attempt_id))
+        transcript = await has_transcript(session, attempt_id)
     call = CallOut.model_validate(attempt)
-    call.has_transcript = attempt.transcript_key is not None
+    call.has_transcript = transcript
     call.outcome = OutcomeOut.model_validate(outcome) if outcome else None
     return call
 

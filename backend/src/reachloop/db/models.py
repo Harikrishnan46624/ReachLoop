@@ -550,8 +550,41 @@ class CallAttempt(Base):
     duration_seconds: Mapped[int | None]
     cost_inr: Mapped[Decimal | None]
     recording_key: Mapped[str | None] = mapped_column(String(300))
-    transcript_key: Mapped[str | None] = mapped_column(String(300))
     turn_latency: Mapped[dict[str, Any] | None]
+    created_at: Mapped[datetime] = _created()
+
+
+class CallTranscript(Base):
+    """What was said on one call, written once at hang-up.
+
+    `content_ciphertext` is the whole transcript (turns and tool log) as JSON, encrypted with the
+    workspace key: it holds what the person said. The columns beside it are times and counts in
+    clear, so calls can be listed, filtered and measured without decrypting anything. Rows go with
+    the call attempt, and so with the contact when it is erased.
+    """
+
+    __tablename__ = "call_transcripts"
+    __table_args__ = (
+        UniqueConstraint("call_attempt_id"),
+        _tenant_fk(["call_attempt_id"], "call_attempts"),
+        Index(None, "workspace_id", "started_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    call_attempt_id: Mapped[uuid.UUID]
+    schema_version: Mapped[int]
+    started_at: Mapped[datetime]
+    ended_at: Mapped[datetime]
+    opening_language: Mapped[str] = mapped_column(String(10))
+    end_reason: Mapped[str | None] = mapped_column(String(100))
+    turn_count: Mapped[int]
+    caller_words: Mapped[int]
+    tool_call_count: Mapped[int]
+    # Names of the tools the agent used successfully, e.g. {lookup_knowledge,book_visit}.
+    tools_used: Mapped[list[str]] = mapped_column(ARRAY(String(40)))
+    content_ciphertext: Mapped[bytes]
+    size_bytes: Mapped[int]
     created_at: Mapped[datetime] = _created()
 
 

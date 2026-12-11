@@ -26,6 +26,7 @@ from reachloop.channels.whatsapp_cloud import CloudApiWhatsAppSender
 from reachloop.db.models import (
     AuditEvent,
     CallAttempt,
+    CallTranscript,
     Campaign,
     CampaignContact,
     CampaignRun,
@@ -239,7 +240,9 @@ async def test_a_run_is_approved_then_the_agent_books_a_visit_and_the_call_is_bi
         assert reported.status_code == 200, reported.text
         assert reported.json()["system_outcome"] == "connected"  # a visit was booked on the call
     [called] = await rows(admin_db, workspace_id, CallAttempt, CallAttempt.id == ramesh_job.attempt_id)
-    assert called.duration_seconds == 150 and called.transcript_key is not None
+    assert called.duration_seconds == 150
+    [stored] = await rows(admin_db, workspace_id, CallTranscript, CallTranscript.call_attempt_id == called.id)
+    assert stored.turn_count == len(transcript.turns)
     [provider] = await rows(admin_db, workspace_id, AuditEvent, AuditEvent.action == "call.provider_result")
     assert provider.data["provider_attempt_id"] == "sarvam-attempt-1"
     ledger = await rows(

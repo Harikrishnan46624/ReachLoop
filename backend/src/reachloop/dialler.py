@@ -50,7 +50,7 @@ def build_call_services(settings: Settings) -> tuple[KeyRing, CallService, Agent
         raise RuntimeError("Production key management and object storage are not configured yet.")
     keyring = KeyRing(LocalKeyWrapper(settings.master_key_bytes))
     store = LocalObjectStore(settings.object_dir)
-    calls = CallService(keyring, store)
+    calls = CallService(keyring)
     knowledge = KnowledgeService(
         keyring,
         store,

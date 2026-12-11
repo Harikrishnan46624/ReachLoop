@@ -278,7 +278,7 @@ flowchart TB
 | Contacts and consent | `contacts`, `consent_records`, `opt_outs`, `dnd_registry`, `contact_imports` | Phone encrypted, looked up by keyed hash; opt-outs cannot be deleted |
 | Campaigns | `campaigns`, `campaign_versions`, `campaign_contacts`, `campaign_runs` | The draft is editable under a revision number; each publish freezes an immutable version that pins the template version |
 | Numbers | `caller_ids`, `whatsapp_accounts`, `whatsapp_templates`, `whatsapp_sends` | Own numbers or the platform's; `whatsapp_sends` routes replies on the shared number |
-| Calling | `call_attempts`, `tool_invocations`, `outcomes` | Tool invocations are append-only |
+| Calling | `call_attempts`, `call_transcripts`, `tool_invocations`, `outcomes` | One encrypted transcript per call, with its times and counts in clear; transcripts and tool invocations are append-only |
 | Knowledge | `knowledge_sets`, `knowledge_documents`, `knowledge_chunks` | Calls use only approved sets |
 | Visits and tasks | `visit_slots`, `visit_bookings`, `tasks` | |
 | Messaging and memory | `messages`, `inbound_events`, `conversation_turns`, `contact_memories` | Webhook bodies and turns encrypted |
@@ -296,6 +296,7 @@ erDiagram
     CONTACT ||--o{ CAMPAIGN_CONTACT : "enrolled in"
     CONTACT ||--o{ CONSENT_RECORD : "proves consent"
     CAMPAIGN_CONTACT ||--o{ CALL_ATTEMPT : "dialled as"
+    CALL_ATTEMPT ||--o| CALL_TRANSCRIPT : "recorded as"
     CALL_ATTEMPT ||--o{ TOOL_INVOCATION : logs
     CALL_ATTEMPT ||--o| OUTCOME : "labelled by"
     OUTCOME ||--o{ JOURNEY_JOB : "plans"
@@ -311,7 +312,7 @@ erDiagram
 ### Integrity and immutability
 
 - **Composite foreign keys** `(workspace_id, id)` make a cross-workspace reference impossible even for code that forgets a filter.
-- **Append-only tables**: published campaign versions, audit events, tool invocations and the credit ledger. The application role has no `UPDATE` or `DELETE` grant on them, and triggers guard versions, audit events and tool logs.
+- **Append-only tables**: published campaign versions, audit events, tool invocations, call transcripts and the credit ledger. The application role has no `UPDATE` or `DELETE` grant on them, and triggers guard versions, audit events and tool logs.
 - **Opt-outs are never deleted**; the role has no `DELETE` on `opt_outs`. An erasure request keeps only the phone hash so the number is never called again.
 
 ### Retention (proposed, to confirm in legal review)
@@ -466,7 +467,7 @@ Under the DPDP Act the institution is the data fiduciary and ReachLoop its proce
 | Journey worker | `SKIP LOCKED` leasing, concurrency 5 per process | More processes; split queues by job kind | Analysis freshness SLO at risk |
 | Dialler | One loop; caps from `max_concurrent_calls` (per campaign) and `platform_max_concurrent_calls` (300); `dial_starts_per_tick` paces starts | Leader election with a Postgres advisory lock for failover; shard campaigns across instances | > 300 concurrent calls or a regional HA requirement |
 | Concurrent calls | Bound by Sarvam account capacity | Enterprise agreement with reserved capacity | 300-call peak |
-| Database | Single primary | Read replica for analytics; time partitioning for `usage_records`, `tool_invocations`, `audit_events`, `conversation_turns`; HNSW index on embeddings | Write IOPS or table size |
+| Database | Single primary | Read replica for analytics; time partitioning for `usage_records`, `tool_invocations`, `audit_events`, `conversation_turns`, `call_transcripts`; HNSW index on embeddings | Write IOPS or table size |
 | Workflows | Jobs table and polling loop | Temporal workflows per run and per journey | Complex timers or cross-service sagas |
 | Caching | None needed | Redis for rate counters and knowledge-pack cache | Hot-path DB reads |
 

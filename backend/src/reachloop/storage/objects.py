@@ -1,4 +1,4 @@
-"""Object storage for uploads, recordings and transcripts.
+"""Object storage for uploaded files (contact sheets, knowledge documents) and recordings.
 
 Development writes to a local folder. Production uses an S3-compatible bucket in the Mumbai
 region behind the same interface. Callers encrypt with the workspace key before storing,

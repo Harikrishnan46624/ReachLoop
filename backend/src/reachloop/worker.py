@@ -46,7 +46,7 @@ def build_runner(
     deps = RunnerDeps(
         db=db or Database(settings.database_url),
         keyring=keyring,
-        calls=CallService(keyring, store),
+        calls=CallService(keyring),
         analyser=build_analyser(settings, gateway),
         whatsapp=whatsapp or build_whatsapp_sender(settings),
         clock=clock or (lambda: datetime.now(UTC)),

@@ -23,6 +23,7 @@ from sqlalchemy import update
 from reachloop.db.models import (
     AuditEvent,
     CallAttempt,
+    CallTranscript,
     Campaign,
     CampaignVersion,
     Contact,
@@ -207,7 +208,11 @@ async def test_a_caller_reaches_the_campaigns_agent_and_the_call_is_recorded(
     again = await client.post(RESULT, json=payload)
     assert again.json()["system_outcome"] == SystemOutcome.CONNECTED.value
     [attempt] = await rows(admin_db, workspace_id, CallAttempt, CallAttempt.id == attempt_id)
-    assert attempt.transcript_key and attempt.duration_seconds is not None
+    assert attempt.duration_seconds is not None
+    [stored] = await rows(
+        admin_db, workspace_id, CallTranscript, CallTranscript.call_attempt_id == attempt_id
+    )
+    assert stored.turn_count > 0  # one row, however often the result is reported
 
     # The same person can call again.
     second = await start(client, PARENT, number)

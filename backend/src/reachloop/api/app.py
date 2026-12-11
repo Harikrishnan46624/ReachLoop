@@ -56,7 +56,7 @@ def build_container(settings: Settings) -> Container:
     templates = template_registry()
     store = LocalObjectStore(settings.object_dir)
     db = Database(settings.database_url)
-    calls = CallService(keyring, store)
+    calls = CallService(keyring)
     knowledge = KnowledgeService(
         keyring,
         store,

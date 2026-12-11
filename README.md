@@ -50,6 +50,8 @@ py -3.12 -m venv .venv
 .venv\Scripts\python -m reachloop.cli top-up --workspace <id> --amount 500 --ref dev-1
 ```
 
+Call transcripts are rows in `call_transcripts`, encrypted with the workspace key. A development database from before migration 0012 kept them as files under `REACHLOOP_OBJECT_DIR`; copy those in once with `.venv\Scripts\python -m reachloop.cli import-transcripts` (add `--dry-run` to count first). The files are left in place.
+
 Then run each process in its own terminal:
 
 | Process | Command | What it does |
@@ -276,7 +278,8 @@ backend/
   migrations/               Alembic: 0001 schema, 0002 row-level security, 0003 post-call loop, 0004 MVP loop,
                             0005 journey costs, 0006 platform WhatsApp number,
                             0007 workspaces' own WhatsApp numbers,
-                            0008 WhatsApp conversations
+                            0008 WhatsApp conversations, 0009 optional contact name,
+                            0010 contact memory, 0011 inbound lines, 0012 call transcripts
   evals/                    Datasets and gates: call_analysis/, retrieval/, conversations/
   src/reachloop/
     domain/                 Pure rules with no I/O, so every rule is unit-tested
