@@ -34,6 +34,24 @@ def outcome_json_schema(outcome: OutcomeSpec) -> dict[str, Any]:
     }
 
 
+def blank_fields(outcome: OutcomeSpec) -> dict[str, Any]:
+    """Details that say nothing: null, an empty list or false, wherever the schema allows it.
+
+    A field with no such value is left out, so validation asks the reviewer for it.
+    """
+    blanks: dict[str, Any] = {}
+    for name, schema in outcome.fields_schema.get("properties", {}).items():
+        types = schema.get("type")
+        types = types if isinstance(types, list) else [types]
+        if "null" in types:
+            blanks[name] = None
+        elif "array" in types:
+            blanks[name] = []
+        elif "boolean" in types:
+            blanks[name] = False
+    return blanks
+
+
 def validate_outcome(payload: Any, outcome: OutcomeSpec) -> list[str]:
     """Return every problem with an analyser result; an empty list means it is valid."""
     validator = Draft202012Validator(outcome_json_schema(outcome))

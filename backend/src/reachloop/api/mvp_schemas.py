@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from reachloop.api.schemas import Name
 from reachloop.knowledge.fact_sheet import Fact
 
 
@@ -39,7 +40,7 @@ class RunAction(BaseModel):
 
 
 class KnowledgeSetIn(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
+    name: Name
 
 
 class KnowledgeDocumentOut(_Out):

@@ -26,12 +26,13 @@ from typing import Any
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from reachloop.agent.contract import AgentContext
 from reachloop.config import Settings
 from reachloop.domain.calls.results import SystemOutcome
 from reachloop.domain.languages import Language
+from reachloop.domain.text import strip_nul
 
 logger = logging.getLogger("reachloop.dialler")
 
@@ -209,6 +210,11 @@ class _Vendor(BaseModel):
     # Sarvam may add fields; only the ones read here are checked.
     model_config = ConfigDict(extra="ignore")
 
+    @model_validator(mode="before")
+    @classmethod
+    def _storable(cls, data: Any) -> Any:
+        return strip_nul(data)
+
 
 class SarvamTurn(_Vendor):
     role: str = Field(max_length=20)
@@ -284,7 +290,7 @@ def _find(data: dict[str, Any], keys: tuple[str, ...]) -> str | None:
     layers = [data, *(v for v in data.values() if isinstance(v, dict))]
     for layer in layers:
         for key in keys:
-            value = layer.get(key)
+            value = strip_nul(layer.get(key))
             if isinstance(value, str | int) and str(value).strip():
                 return str(value).strip()[:40]
     return None

@@ -838,28 +838,30 @@ function Outcomes({ spec }: { spec: CampaignSpec }) {
       {spec.whatsapp_templates.length > 0 && (
         <div>
           <div className="mb-2 text-sm font-medium text-slate-700">WhatsApp templates this playbook needs</div>
-          <table className="table rounded-md border border-slate-200">
-            <thead>
-              <tr>
-                <th>Template</th>
-                <th>Category</th>
-                <th>Language</th>
-                <th>Purpose</th>
-              </tr>
-            </thead>
-            <tbody>
-              {spec.whatsapp_templates.map((t) => (
-                <tr key={t.name}>
-                  <td className="font-mono text-xs">{t.name}</td>
-                  <td>
-                    <StatusBadge status={t.category} />
-                  </td>
-                  <td>{languageName(t.language)}</td>
-                  <td className="text-slate-600">{t.purpose}</td>
+          <div className="overflow-x-auto">
+            <table className="table rounded-md border border-slate-200">
+              <thead>
+                <tr>
+                  <th>Template</th>
+                  <th>Category</th>
+                  <th>Language</th>
+                  <th>Purpose</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {spec.whatsapp_templates.map((t) => (
+                  <tr key={t.name}>
+                    <td className="font-mono text-xs">{t.name}</td>
+                    <td>
+                      <StatusBadge status={t.category} />
+                    </td>
+                    <td>{languageName(t.language)}</td>
+                    <td className="text-slate-600">{t.purpose}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

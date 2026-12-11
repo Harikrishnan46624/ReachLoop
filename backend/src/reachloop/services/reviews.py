@@ -15,8 +15,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from reachloop.analysis.call_analyser import UNANALYSED
 from reachloop.db.models import CallAttempt, Outcome, Task
-from reachloop.domain.campaigns.outcome_schema import validate_outcome
+from reachloop.domain.campaigns.outcome_schema import blank_fields, validate_outcome
 from reachloop.services.calls import campaign_link, load_spec
 from reachloop.services.common import Actor, audit, conflict, invalid, not_found
 from reachloop.services.followup_plans import enqueue_playbook
@@ -52,12 +53,17 @@ async def submit_review(
     assert attempt is not None
     _, spec = await load_spec(session, attempt.campaign_version_id)
 
+    fields = correction["fields"] if correction.get("fields") is not None else outcome.fields
+    if outcome.label == UNANALYSED:
+        # There is no analyser answer to keep, so what the reviewer leaves out is left blank.
+        fields = {**blank_fields(spec.outcome), **fields}
+
     candidate = {
         "outcome": correction["outcome"],
         "sub_label": correction["sub_label"],
         "confidence": 1.0,
         "language": correction.get("language") or outcome.language or "",
-        "fields": correction["fields"] if correction.get("fields") is not None else outcome.fields,
+        "fields": fields,
         "summary": correction.get("summary") or outcome.summary,
         "next_action": correction["next_action"],
     }

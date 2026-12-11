@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
 
 from reachloop import __version__
 from reachloop.api.agent_routes import router as agent_router
@@ -45,6 +47,8 @@ from reachloop.services.knowledge import KnowledgeService
 from reachloop.services.test_calls import TestCallService
 from reachloop.services.workspaces import TableDndRegistry
 from reachloop.storage.objects import LocalObjectStore
+
+logger = logging.getLogger("reachloop.api")
 
 
 def build_container(settings: Settings) -> Container:
@@ -98,6 +102,18 @@ def build_container(settings: Settings) -> Container:
     )
 
 
+VALUE_INVALID = "A value is too long, out of range, or holds characters that cannot be stored."
+WRITE_CONFLICT = "The change conflicts with what is already stored. Reload and try again."
+
+
+def _refused(request: Request, exc: DBAPIError, status: int, code: str, message: str) -> JSONResponse:
+    # The error's type only: its message quotes the values, which may be personal data.
+    logger.warning("database refused %s %s: %s", request.method, request.url.path, type(exc.orig).__name__)
+    return JSONResponse(
+        status_code=status, content={"error": {"code": code, "message": message, "details": []}}
+    )
+
+
 def create_app(settings: Settings | None = None, container: Container | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -117,6 +133,14 @@ def create_app(settings: Settings | None = None, container: Container | None = N
             status_code=exc.status,
             content={"error": {"code": exc.code, "message": exc.message, "details": exc.details}},
         )
+
+    @app.exception_handler(DataError)
+    async def _value_refused(request: Request, exc: DataError) -> JSONResponse:
+        return _refused(request, exc, 422, "value_invalid", VALUE_INVALID)
+
+    @app.exception_handler(IntegrityError)
+    async def _write_refused(request: Request, exc: IntegrityError) -> JSONResponse:
+        return _refused(request, exc, 409, "conflict", WRITE_CONFLICT)
 
     @app.get("/healthz", tags=["health"])
     async def healthz() -> dict[str, str]:

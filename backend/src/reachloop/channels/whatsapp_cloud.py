@@ -40,6 +40,7 @@ from reachloop.channels.whatsapp import (
     price_inr,
 )
 from reachloop.domain.phone import mask_e164
+from reachloop.domain.text import strip_nul
 
 logger = logging.getLogger("reachloop.whatsapp")
 
@@ -302,7 +303,8 @@ def valid_signature(app_secret: bytes, body: bytes, header: str | None) -> bool:
     if not header or not header.startswith("sha256="):
         return False
     expected = hmac.new(app_secret, body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, header.removeprefix("sha256="))
+    # As bytes: comparing strings raises on non-ASCII, which anyone can put in a header.
+    return hmac.compare_digest(expected.encode(), header.removeprefix("sha256=").encode())
 
 
 @dataclass(frozen=True)
@@ -340,20 +342,28 @@ class InboundMessage:
 def _when(value: Any) -> datetime:
     try:
         return datetime.fromtimestamp(int(value), UTC)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError, OSError):
         return datetime.now(UTC)
 
 
+def _object(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _objects(value: Any) -> list[dict[str, Any]]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
 def parse_webhook(payload: dict[str, Any]) -> Iterator[StatusEvent | InboundMessage]:
-    """The events in one webhook delivery. Anything unrecognised is skipped."""
-    for entry in payload.get("entry", []) or []:
-        for change in entry.get("changes", []) or []:
+    """The events in one webhook delivery. Anything unrecognised, or of the wrong type, is skipped."""
+    for entry in _objects(strip_nul(payload).get("entry")):
+        for change in _objects(entry.get("changes")):
             if change.get("field") != "messages":
                 continue
-            value = change.get("value", {}) or {}
-            phone_number_id = str((value.get("metadata") or {}).get("phone_number_id", ""))
-            for status in value.get("statuses", []) or []:
-                errors = status.get("errors") or []
+            value = _object(change.get("value"))
+            phone_number_id = str(_object(value.get("metadata")).get("phone_number_id", ""))
+            for status in _objects(value.get("statuses")):
+                errors = _objects(status.get("errors"))
                 yield StatusEvent(
                     phone_number_id=phone_number_id,
                     message_id=str(status.get("id", "")),
@@ -362,21 +372,22 @@ def parse_webhook(payload: dict[str, Any]) -> Iterator[StatusEvent | InboundMess
                     error_code=str(errors[0].get("code")) if errors else None,
                     raw=status,
                 )
-            for message in value.get("messages", []) or []:
+            for message in _objects(value.get("messages")):
                 kind = str(message.get("type", "other"))
                 text, payload_value, form = "", None, None
                 if kind == "text":
-                    text = str((message.get("text") or {}).get("body", ""))
+                    text = str(_object(message.get("text")).get("body", ""))
                 elif kind == "button":
-                    button = message.get("button") or {}
+                    button = _object(message.get("button"))
                     text, payload_value = str(button.get("text", "")), button.get("payload")
                 elif kind == "interactive":
-                    interactive = message.get("interactive") or {}
+                    interactive = _object(message.get("interactive"))
                     if interactive.get("type") == "nfm_reply":
-                        kind, form = "flow", _form(interactive.get("nfm_reply") or {})
-                        text = str((interactive.get("nfm_reply") or {}).get("body", ""))
+                        flow = _object(interactive.get("nfm_reply"))
+                        kind, form = "flow", _form(flow)
+                        text = str(flow.get("body", ""))
                     else:
-                        reply = interactive.get("button_reply") or interactive.get("list_reply") or {}
+                        reply = _object(interactive.get("button_reply") or interactive.get("list_reply"))
                         text, payload_value = str(reply.get("title", "")), reply.get("id")
                 else:
                     kind = "other"
@@ -389,7 +400,7 @@ def parse_webhook(payload: dict[str, Any]) -> Iterator[StatusEvent | InboundMess
                     kind=kind,
                     text=text[:4096],
                     payload=str(payload_value)[:200] if payload_value else None,
-                    context_message_id=(message.get("context") or {}).get("id"),
+                    context_message_id=_object(message.get("context")).get("id"),
                     raw=message,
                     form=form,
                 )
@@ -401,4 +412,4 @@ def _form(reply: dict[str, Any]) -> dict[str, Any]:
         answers = json.loads(str(reply.get("response_json") or "{}"))
     except ValueError:
         return {}
-    return answers if isinstance(answers, dict) else {}
+    return strip_nul(answers) if isinstance(answers, dict) else {}

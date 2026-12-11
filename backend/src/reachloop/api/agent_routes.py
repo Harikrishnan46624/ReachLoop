@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 from reachloop.agent.contract import AgentContext, CallResult, ToolRequest, ToolResponse
 from reachloop.api.deps import AgentRequest, Container, authenticate_agent, container
 from reachloop.channels.sarvam_voice import WEBHOOK_PATH, SarvamCallResult
+from reachloop.domain.text import strip_nul
 from reachloop.security.agent_tokens import InvalidAgentToken, verify_agent_token
 
 router = APIRouter(prefix="/v1/agent", tags=["agent"])
@@ -48,7 +49,7 @@ async def call_tool(attempt_id: UUID, name: str, body: ToolRequest, agent: Agent
         return ToolResponse(ok=False, error="The arguments are too long.")
     async with agent.session() as session:
         return await agent.container.agent_calls.run_tool(
-            session, attempt_id, name[:40], body.arguments, now=agent.now()
+            session, attempt_id, strip_nul(name)[:40], body.arguments, now=agent.now()
         )
 
 

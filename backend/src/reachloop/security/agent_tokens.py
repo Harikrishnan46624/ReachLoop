@@ -55,7 +55,8 @@ def verify_agent_token(key: bytes, token: str, *, now: datetime) -> AgentClaims:
     if len(parts) != 3 or parts[0] != PREFIX or len(token) > 400:
         raise InvalidAgentToken("malformed")
     _, body, signature = parts
-    if not hmac.compare_digest(signature, _sign(key, body)):
+    # As bytes: comparing strings raises on non-ASCII, which anyone can put in a token.
+    if not hmac.compare_digest(signature.encode(), _sign(key, body).encode()):
         raise InvalidAgentToken("bad signature")
     try:
         payload = json.loads(_unb64(body))

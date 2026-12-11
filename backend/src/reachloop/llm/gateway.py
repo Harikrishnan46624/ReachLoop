@@ -25,6 +25,7 @@ from typing import Any
 from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
 
+from reachloop.domain.text import strip_nul
 from reachloop.llm.providers import ChatProvider
 from reachloop.llm.registry import ModelRegistry, Route
 from reachloop.llm.types import (
@@ -236,7 +237,7 @@ def _parse_object(content: str) -> dict[str, Any] | None:
         value = json.loads(text)
     except ValueError:
         return None
-    return value if isinstance(value, dict) else None
+    return strip_nul(value) if isinstance(value, dict) else None
 
 
 def _summarise(calls: Sequence[ModelCall]) -> str:

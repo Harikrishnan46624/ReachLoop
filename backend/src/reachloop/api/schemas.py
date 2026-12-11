@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from reachloop.domain.campaigns.spec import TemplateCategory
 from reachloop.domain.compliance.rules import CallerIdSeries
+
+# A name people give something: spaces around it are dropped, and spaces alone are no name.
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
 class _Out(BaseModel):
@@ -34,7 +37,7 @@ class TemplateDetail(TemplateSummary):
 
 
 class CampaignCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
+    name: Name
     template_key: str = "admissions"
     template_version: str | None = None
 

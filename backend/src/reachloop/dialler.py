@@ -21,7 +21,13 @@ from reachloop.channels.sarvam_voice import SarvamVoiceClient
 from reachloop.config import Settings, get_settings
 from reachloop.db.session import Database
 from reachloop.domain.campaigns.templates import template_registry
-from reachloop.runtime import build_embedder, build_fact_sheet_extractor, build_gateway, build_reranker
+from reachloop.runtime import (
+    build_embedder,
+    build_fact_sheet_extractor,
+    build_gateway,
+    build_reranker,
+    stop_on_signals,
+)
 from reachloop.security.crypto import LocalKeyWrapper
 from reachloop.services.agent_calls import AgentCallService
 from reachloop.services.calls import CallService
@@ -95,9 +101,14 @@ async def serve(settings: Settings, stop: asyncio.Event) -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    stop = asyncio.Event()
     with contextlib.suppress(KeyboardInterrupt):
-        asyncio.run(serve(get_settings(), stop))
+        asyncio.run(_run())
+
+
+async def _run() -> None:
+    stop = asyncio.Event()
+    stop_on_signals(stop)
+    await serve(get_settings(), stop)
 
 
 if __name__ == "__main__":

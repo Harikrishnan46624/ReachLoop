@@ -133,7 +133,7 @@ Set up once on Sarvam (the docs do not describe the on-start API's request and r
 5. When the call ends, Sarvam posts its result to `POST /v1/webhooks/sarvam/calls`: the status (connected, no answer, busy, failed), the connected seconds and the transcript. Sarvam does not sign these webhooks, so the result is accepted only with the attempt's token, which the dialler put in the webhook metadata and Sarvam echoes back. A connected call's outcome comes from its logged tool calls: do-not-call, else a callback unless a visit was booked, else the analyser decides. A failed call whose reason is on Sarvam's or the carrier's side is retried without using one of the contact's attempts; any other failure uses one.
 6. The control plane records the result, charges connected seconds at ₹5 a minute (billed per second, rounded up to the paisa), and records the cost of the Sarvam agent and line per connected minute. A charge is keyed on the attempt, so a repeated delivery never charges twice. `POST /v1/agent/attempts/{id}/result` still accepts a result from any agent holding the token.
 
-The dialler also sweeps attempts with no result after 10 minutes as platform failures, pauses a run when credit runs out, and pauses it when more than 2% of at least 50 answered calls opt out.
+Someone in several running campaigns is never rung twice at once: while a call to them may still be going on, the dialler passes over them. The dialler also sweeps attempts with no result after 10 minutes as platform failures, pauses a run when credit runs out, and pauses it when more than 2% of at least 50 answered calls opt out.
 
 ## Own number or the platform's
 

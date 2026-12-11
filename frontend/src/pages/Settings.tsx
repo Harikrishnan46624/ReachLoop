@@ -821,34 +821,36 @@ function Credits() {
       <Card>
         <CardHeader title="Recent entries" />
         {c.recent.length ? (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>When</th>
-                <th>What</th>
-                <th>Reference</th>
-                <th className="text-right">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              {c.recent.map((e, i) => {
-                const delta = Number(e.delta_inr);
-                return (
-                  <tr key={i}>
-                    <td className="text-slate-600">{formatDateTime(e.created_at)}</td>
-                    <td>{humanize(e.reason)}</td>
-                    <td className="font-mono text-xs text-slate-500">{e.ref ?? "—"}</td>
-                    <td
-                      className={`text-right font-medium tabular-nums ${delta > 0 ? "text-emerald-700" : "text-slate-900"}`}
-                    >
-                      {delta > 0 ? "+" : ""}
-                      {formatInr(e.delta_inr)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>What</th>
+                  <th>Reference</th>
+                  <th className="text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {c.recent.map((e, i) => {
+                  const delta = Number(e.delta_inr);
+                  return (
+                    <tr key={i}>
+                      <td className="text-slate-600">{formatDateTime(e.created_at)}</td>
+                      <td>{humanize(e.reason)}</td>
+                      <td className="font-mono text-xs text-slate-500">{e.ref ?? "—"}</td>
+                      <td
+                        className={`text-right font-medium tabular-nums ${delta > 0 ? "text-emerald-700" : "text-slate-900"}`}
+                      >
+                        {delta > 0 ? "+" : ""}
+                        {formatInr(e.delta_inr)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         ) : (
           <EmptyState title="No entries yet" />
         )}

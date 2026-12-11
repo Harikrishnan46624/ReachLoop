@@ -24,7 +24,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Protocol
 
-from sqlalchemy import func, select, text
+from sqlalchemy import exists, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.agent.behaviour import voices_for
@@ -459,6 +459,10 @@ class Dialler:
             free = min(share, spec.calling.max_concurrent_calls - await self._live(session, run.campaign_id))
             if free <= 0:
                 return []
+            # A person can be in several campaigns. A call of theirs that may still be going on,
+            # in any of them, keeps them from being rung again until it has a result.
+            live_since = now - (timedelta(seconds=spec.calling.hard_stop_seconds) + STALE_AFTER)
+            on_a_call = (CallAttempt.system_outcome.is_(None), CallAttempt.started_at >= live_since)
             rows = (
                 await session.execute(
                     select(CampaignContact, Contact)
@@ -468,6 +472,7 @@ class Dialler:
                         CampaignContact.status == "pending",
                         (CampaignContact.next_eligible_at.is_(None))
                         | (CampaignContact.next_eligible_at <= now),
+                        ~exists().where(CallAttempt.contact_id == Contact.id, *on_a_call),
                     )
                     .order_by(
                         CampaignContact.callback_at.is_(None),
@@ -475,12 +480,22 @@ class Dialler:
                         CampaignContact.created_at,
                     )
                     .limit(free * 5)
-                    .with_for_update(of=CampaignContact, skip_locked=True)
+                    .with_for_update(of=(CampaignContact, Contact), skip_locked=True, key_share=True)
                 )
             ).all()
             if not rows:
                 await self._complete_if_done(session, run, now, report)
                 return []
+            # Asked again now that these people are locked: another dialler may have opened a
+            # call for one of them while the query above ran.
+            busy = set(
+                await session.scalars(
+                    select(CallAttempt.contact_id).where(
+                        CallAttempt.contact_id.in_([contact.id for _, contact in rows]), *on_a_call
+                    )
+                )
+            )
+            rows = [row for row in rows if row[1].id not in busy]
 
             number = await dialing_number(session, spec, self._platform_number)
             requested = frozenset(

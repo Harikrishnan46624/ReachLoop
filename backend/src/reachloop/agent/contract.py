@@ -14,10 +14,11 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from reachloop.domain.calls.results import SystemOutcome
 from reachloop.domain.calls.transcript import Transcript
+from reachloop.domain.text import strip_nul
 
 ModelName = Annotated[str, Field(min_length=1, max_length=100)]
 
@@ -72,6 +73,11 @@ class AgentContext(_Model):
 class ToolRequest(_Model):
     arguments: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("arguments", mode="before")
+    @classmethod
+    def _storable(cls, value: Any) -> Any:
+        return strip_nul(value)
+
 
 class ToolResponse(_Model):
     ok: bool
@@ -107,11 +113,16 @@ class UsageReport(_Model):
 
 class CallResult(_Model):
     system_outcome: SystemOutcome
-    ended_at: datetime
-    answered_at: datetime | None = None
+    ended_at: AwareDatetime
+    answered_at: AwareDatetime | None = None
     sip_status: int | None = None
     amd_result: str | None = None
     transcript: Transcript | None = None
-    callback_at: datetime | None = None
+    callback_at: AwareDatetime | None = None
     turn_latency: dict[str, Any] | None = None
     usage: UsageReport | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _storable(cls, data: Any) -> Any:
+        return strip_nul(data)

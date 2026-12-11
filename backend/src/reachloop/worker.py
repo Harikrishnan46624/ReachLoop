@@ -19,7 +19,13 @@ from reachloop.channels.whatsapp import WhatsAppSender
 from reachloop.config import Settings, get_settings
 from reachloop.db.session import Database
 from reachloop.llm.gateway import ModelGateway
-from reachloop.runtime import build_analyser, build_assistant, build_gateway, build_whatsapp_sender
+from reachloop.runtime import (
+    build_analyser,
+    build_assistant,
+    build_gateway,
+    build_whatsapp_sender,
+    stop_on_signals,
+)
 from reachloop.security.crypto import LocalKeyWrapper
 from reachloop.services.calls import CallService
 from reachloop.services.common import KeyRing
@@ -76,9 +82,14 @@ async def serve(settings: Settings, stop: asyncio.Event) -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    stop = asyncio.Event()
     with contextlib.suppress(KeyboardInterrupt):
-        asyncio.run(serve(get_settings(), stop))
+        asyncio.run(_run())
+
+
+async def _run() -> None:
+    stop = asyncio.Event()
+    stop_on_signals(stop)
+    await serve(get_settings(), stop)
 
 
 if __name__ == "__main__":

@@ -209,22 +209,24 @@ export function CampaignResults({ campaign, live }: { campaign: CampaignDetail; 
             </>
           }
         />
-        <table className="table">
-          <tbody>
-            <tr>
-              <td className="text-slate-600">Calls</td>
-              <td className="text-right font-medium tabular-nums">{formatInr(f.spend_inr.calls)}</td>
-            </tr>
-            <tr>
-              <td className="text-slate-600">WhatsApp</td>
-              <td className="text-right font-medium tabular-nums">{formatInr(f.spend_inr.whatsapp)}</td>
-            </tr>
-            <tr>
-              <td className="font-medium text-slate-900">Total</td>
-              <td className="text-right font-semibold tabular-nums">{formatInr(f.spend_inr.total)}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="table">
+            <tbody>
+              <tr>
+                <td className="text-slate-600">Calls</td>
+                <td className="text-right font-medium tabular-nums">{formatInr(f.spend_inr.calls)}</td>
+              </tr>
+              <tr>
+                <td className="text-slate-600">WhatsApp</td>
+                <td className="text-right font-medium tabular-nums">{formatInr(f.spend_inr.whatsapp)}</td>
+              </tr>
+              <tr>
+                <td className="font-medium text-slate-900">Total</td>
+                <td className="text-right font-semibold tabular-nums">{formatInr(f.spend_inr.total)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </Card>
     </div>
   );

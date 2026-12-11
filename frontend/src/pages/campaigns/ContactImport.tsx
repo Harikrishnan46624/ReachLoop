@@ -212,45 +212,47 @@ function MappingStep({
         title="Match columns to fields"
         description={`${record.filename} · ${formatCount(record.row_count)} rows. We suggested a match for each field; check them before adding the contacts.`}
       />
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Campaign field</th>
-            <th>Column in your file</th>
-          </tr>
-        </thead>
-        <tbody>
-          {fields.map((f) => (
-            <tr key={f.key}>
-              <td>
-                <div className="font-medium text-slate-900">
-                  {f.label}
-                  {f.required && <span className="ml-1 text-red-600">*</span>}
-                </div>
-                <div className="text-xs text-slate-500">
-                  {humanize(f.type)}
-                  {f.key === "whatsapp_opt_in" && " · a “yes” is recorded as consent to WhatsApp"}
-                </div>
-              </td>
-              <td className="w-1/2">
-                <Select
-                  aria-label={`Column for ${f.label}`}
-                  value={mapping[f.key] ?? ""}
-                  onChange={(e) => setMapping({ ...mapping, [f.key]: e.target.value || null })}
-                  className={cn(f.required && !mapping[f.key] && "border-red-300")}
-                >
-                  <option value="">— Leave empty —</option>
-                  {record.headers.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </Select>
-              </td>
+      <div className="overflow-x-auto">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Campaign field</th>
+              <th>Column in your file</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {fields.map((f) => (
+              <tr key={f.key}>
+                <td>
+                  <div className="font-medium text-slate-900">
+                    {f.label}
+                    {f.required && <span className="ml-1 text-red-600">*</span>}
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {humanize(f.type)}
+                    {f.key === "whatsapp_opt_in" && " · a “yes” is recorded as consent to WhatsApp"}
+                  </div>
+                </td>
+                <td className="w-1/2">
+                  <Select
+                    aria-label={`Column for ${f.label}`}
+                    value={mapping[f.key] ?? ""}
+                    onChange={(e) => setMapping({ ...mapping, [f.key]: e.target.value || null })}
+                    className={cn(f.required && !mapping[f.key] && "border-red-300")}
+                  >
+                    <option value="">— Leave empty —</option>
+                    {record.headers.map((h) => (
+                      <option key={h} value={h}>
+                        {h}
+                      </option>
+                    ))}
+                  </Select>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <CardBody className="space-y-3 border-t border-slate-100">
         {askDate && (
           <StatedEnquiryDate
@@ -373,17 +375,19 @@ function ReportStep({
       <div className="grid gap-6 lg:grid-cols-[20rem_1fr]">
         <Card className="self-start">
           <CardHeader title="Breakdown" />
-          <table className="table">
-            <tbody>
-              {/* Only the counts the server reported: a missing count is unknown, not zero. */}
-              {IMPORT_COUNTS.filter((c) => typeof report[c.key] === "number").map((c) => (
-                <tr key={c.key}>
-                  <td className="text-slate-600">{c.label}</td>
-                  <td className="text-right font-medium tabular-nums">{formatCount(value(c.key))}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="table">
+              <tbody>
+                {/* Only the counts the server reported: a missing count is unknown, not zero. */}
+                {IMPORT_COUNTS.filter((c) => typeof report[c.key] === "number").map((c) => (
+                  <tr key={c.key}>
+                    <td className="text-slate-600">{c.label}</td>
+                    <td className="text-right font-medium tabular-nums">{formatCount(value(c.key))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </Card>
         <Card>
           <CardHeader

@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.costs.rates import rate_card
 from reachloop.db.models import KnowledgeChunk, KnowledgeDocument, KnowledgeSet
+from reachloop.domain.text import strip_nul
 from reachloop.knowledge.chunking import Chunk, chunk_sections
 from reachloop.knowledge.embeddings import Embedder, EmbeddingError
 from reachloop.knowledge.fact_sheet import (
@@ -168,7 +169,7 @@ class KnowledgeService:
                 "embedding_unavailable", "The embedding service failed; try again.", status=503
             ) from exc
         return PreparedDocument(
-            filename=filename[:255],
+            filename=strip_nul(filename)[:255],
             content_type=content_type,
             data=data,
             sha256=hashlib.sha256(data).hexdigest(),

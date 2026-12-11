@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from reachloop.domain.text import strip_nul
+
 MAX_SECTION_TITLE = 300
 
 
@@ -68,10 +70,11 @@ def _text(data: bytes) -> str:
 
 
 def _clean(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", strip_nul(text)).strip()
 
 
 def _clean_block(text: str) -> str:
+    text = strip_nul(text)
     lines = [re.sub(r"[ \t ]+", " ", line).strip() for line in text.splitlines()]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 

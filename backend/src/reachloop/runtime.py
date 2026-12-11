@@ -6,7 +6,10 @@ providers the same way.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
+import signal
 
 from reachloop.analysis.call_analyser import CallAnalyser
 from reachloop.channels.whatsapp import RecordingWhatsAppSender, WhatsAppCredentials, WhatsAppSender
@@ -26,6 +29,18 @@ from reachloop.services.knowledge import KnowledgeService
 from reachloop.storage.objects import ObjectStore
 
 logger = logging.getLogger("reachloop")
+
+
+def stop_on_signals(stop: asyncio.Event) -> None:
+    """Set `stop` on SIGTERM or SIGINT, so a process finishes its current work before it exits.
+
+    A redeploy sends SIGTERM; dying in the middle of a send would leave the message's delivery
+    unknown. Windows event loops take no signal handlers: there Ctrl+C interrupts as before.
+    """
+    loop = asyncio.get_running_loop()
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(signum, stop.set)
 
 
 def build_providers(settings: Settings, registry: ModelRegistry) -> dict[str, ChatProvider]:

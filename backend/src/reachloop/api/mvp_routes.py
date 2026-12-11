@@ -64,6 +64,7 @@ from reachloop.channels.whatsapp import ChannelError
 from reachloop.channels.whatsapp_cloud import valid_signature
 from reachloop.config import Settings
 from reachloop.db.models import (
+    Campaign,
     CreditEntry,
     KnowledgeSet,
     VisitBooking,
@@ -341,6 +342,9 @@ async def search_knowledge_set(set_id: UUID, body: SearchIn, ctx: Reader):
 )
 async def create_visit_slot(body: VisitSlotIn, ctx: Manager):
     async with ctx.session() as session:
+        # Row-level security hides other workspaces' campaigns, so theirs are "not found" too.
+        if body.campaign_id is not None and await session.get(Campaign, body.campaign_id) is None:
+            raise not_found("Campaign")
         slot = VisitSlot(workspace_id=ctx.workspace_id, **body.model_dump())
         session.add(slot)
         await session.flush()
