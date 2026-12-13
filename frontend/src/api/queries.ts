@@ -4,7 +4,19 @@
 import { QueryClient, useQuery } from "@tanstack/react-query";
 import { ApiError } from "./client";
 import { api } from "./endpoints";
-import type { TaskStatus, UUID } from "./types";
+import type { CampaignDetail, TaskStatus, UUID } from "./types";
+
+/**
+ * How many rows each list asks for. The API has no paging yet, so a screen whose list comes back
+ * this long says it may not be everything (see ListLimitNotice).
+ */
+export const LIST_LIMITS = {
+  reviewQueue: 200,
+  tasks: 200,
+  visitSlots: 500,
+  visitBookings: 500,
+  creditEntries: 50,
+} as const;
 
 export const keys = {
   workspace: ["workspace"] as const,
@@ -60,7 +72,16 @@ export function isForbidden(error: unknown): boolean {
 export const useWorkspace = () => useQuery({ queryKey: keys.workspace, queryFn: api.workspace, staleTime: 60_000 });
 export const useTemplates = () => useQuery({ queryKey: keys.templates, queryFn: api.templates, staleTime: 300_000 });
 export const useCampaigns = () => useQuery({ queryKey: keys.campaigns, queryFn: api.campaigns });
-export const useCampaign = (id: UUID) => useQuery({ queryKey: keys.campaign(id), queryFn: () => api.campaign(id) });
+const isLive = (campaign: CampaignDetail | undefined) =>
+  campaign?.status === "running" || campaign?.status === "paused";
+
+/** Polled while calling runs, so the status and run controls follow a run that ends on its own. */
+export const useCampaign = (id: UUID) =>
+  useQuery({
+    queryKey: keys.campaign(id),
+    queryFn: () => api.campaign(id),
+    refetchInterval: (query) => (isLive(query.state.data) ? 15_000 : false),
+  });
 
 export const useCampaignVersion = (id: UUID | undefined, version: number | null | undefined) =>
   useQuery({
@@ -108,18 +129,23 @@ export const useTestCallSetup = () =>
 /** The number people call and the campaign that answers it. */
 export const useInboundLine = () => useQuery({ queryKey: keys.inboundLine, queryFn: api.inboundLine });
 
-export const useCredits = () => useQuery({ queryKey: keys.credits, queryFn: () => api.credits(50) });
+export const useCredits = () =>
+  useQuery({ queryKey: keys.credits, queryFn: () => api.credits(LIST_LIMITS.creditEntries) });
 
 // Polled, except when the caller's role cannot see them at all.
 const poll = (ms: number) => (query: { state: { error: unknown } }) => (isForbidden(query.state.error) ? false : ms);
 
 export const useReviewQueue = () =>
-  useQuery({ queryKey: keys.reviewQueue, queryFn: () => api.reviewQueue(200), refetchInterval: poll(30_000) });
+  useQuery({
+    queryKey: keys.reviewQueue,
+    queryFn: () => api.reviewQueue(LIST_LIMITS.reviewQueue),
+    refetchInterval: poll(30_000),
+  });
 
 export const useTasks = (status: TaskStatus, enabled = true) =>
   useQuery({
     queryKey: keys.tasks(status),
-    queryFn: () => api.tasks(status),
+    queryFn: () => api.tasks(status, LIST_LIMITS.tasks),
     refetchInterval: poll(30_000),
     enabled,
   });
@@ -130,9 +156,13 @@ export const useKnowledgeSets = () => useQuery({ queryKey: keys.knowledgeSets, q
 export const useKnowledgeSet = (id: UUID) =>
   useQuery({ queryKey: keys.knowledgeSet(id), queryFn: () => api.knowledgeSet(id) });
 
-export const useVisitSlots = () => useQuery({ queryKey: keys.visitSlots, queryFn: () => api.visitSlots() });
+export const useVisitSlots = () =>
+  useQuery({ queryKey: keys.visitSlots, queryFn: () => api.visitSlots(undefined, LIST_LIMITS.visitSlots) });
 export const useVisitBookings = (campaignId?: UUID) =>
-  useQuery({ queryKey: keys.visitBookings(campaignId), queryFn: () => api.visitBookings(campaignId) });
+  useQuery({
+    queryKey: keys.visitBookings(campaignId),
+    queryFn: () => api.visitBookings(campaignId, LIST_LIMITS.visitBookings),
+  });
 
 /** The spec calls were made under: the latest published version, or the draft before the first publish. */
 export function useEffectiveSpec(campaignId: UUID | undefined) {

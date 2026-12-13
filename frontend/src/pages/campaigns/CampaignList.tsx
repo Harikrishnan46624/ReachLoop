@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Megaphone, Plus } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { api } from "../../api/endpoints";
 import { keys, useCampaigns, useTemplates } from "../../api/queries";
@@ -26,17 +26,15 @@ function NewCampaignDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [name, setName] = useState("");
-  const [templateKey, setTemplateKey] = useState("");
-
-  useEffect(() => {
-    if (!templateKey && templates.data?.[0]) setTemplateKey(templates.data[0].key);
-  }, [templates.data, templateKey]);
+  const [picked, setTemplateKey] = useState("");
+  // The first template is chosen until the person picks another.
+  const templateKey = picked || templates.data?.[0]?.key || "";
 
   const create = useMutation({
     mutationFn: () => api.createCampaign({ name: name.trim(), template_key: templateKey }),
     onSuccess: (campaign) => {
       queryClient.invalidateQueries({ queryKey: keys.campaigns });
-      navigate(`/campaigns/${campaign.id}?tab=setup`);
+      void navigate(`/campaigns/${campaign.id}?tab=setup`);
     },
   });
 
@@ -129,8 +127,13 @@ export function CampaignList() {
   function close() {
     setOpen(false);
     if (params.has("new")) {
-      params.delete("new");
-      setParams(params, { replace: true });
+      setParams(
+        (current) => {
+          current.delete("new");
+          return current;
+        },
+        { replace: true },
+      );
     }
   }
 

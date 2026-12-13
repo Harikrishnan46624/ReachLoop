@@ -194,11 +194,11 @@ export const api = {
     request<Passage[]>(`/v1/knowledge-sets/${id(setId)}/search`, { method: "POST", body: { query } }),
 
   // Visits
-  visitSlots: (startsAfter?: string) =>
-    request<VisitSlot[]>("/v1/visit-slots", { query: { starts_after: startsAfter, limit: 500 } }),
+  visitSlots: (startsAfter?: string, limit = 500) =>
+    request<VisitSlot[]>("/v1/visit-slots", { query: { starts_after: startsAfter, limit } }),
   createVisitSlot: (body: VisitSlotIn) => request<VisitSlot>("/v1/visit-slots", { method: "POST", body }),
   updateVisitSlot: (slotId: UUID, body: { status?: "open" | "closed"; capacity?: number }) =>
     request<VisitSlot>(`/v1/visit-slots/${id(slotId)}`, { method: "PATCH", body }),
-  visitBookings: (campaignId?: UUID) =>
-    request<VisitBooking[]>("/v1/visit-bookings", { query: { campaign_id: campaignId, limit: 500 } }),
+  visitBookings: (campaignId?: UUID, limit = 500) =>
+    request<VisitBooking[]>("/v1/visit-bookings", { query: { campaign_id: campaignId, limit } }),
 };

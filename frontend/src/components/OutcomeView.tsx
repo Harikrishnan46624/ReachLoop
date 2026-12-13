@@ -9,13 +9,17 @@ export function labelName(spec: CampaignSpec | undefined, key: string): string {
   return spec?.outcome.labels.find((l) => l.key === key)?.label ?? humanize(key);
 }
 
+/** One list item or scalar as text; anything structured as JSON rather than "[object Object]". */
+function scalar(v: unknown): string {
+  return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? String(v) : JSON.stringify(v);
+}
+
 function value(v: unknown): string {
   if (v === null || v === undefined || v === "") return "—";
   if (typeof v === "boolean") return v ? "Yes" : "No";
-  if (Array.isArray(v)) return v.length ? v.map((x) => humanize(String(x))).join(", ") : "—";
+  if (Array.isArray(v)) return v.length ? v.map((x) => humanize(scalar(x))).join(", ") : "—";
   if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T/.test(v)) return formatDateTime(v);
-  if (typeof v === "object") return JSON.stringify(v);
-  return String(v);
+  return scalar(v);
 }
 
 function strings(v: unknown): string[] {
@@ -25,8 +29,7 @@ function strings(v: unknown): string[] {
 /** The verdict that counts: the reviewer's where someone reviewed the call, otherwise the model's. */
 function verdict(outcome: Outcome) {
   const review = outcome.validation_status === "reviewed" ? (outcome.review ?? {}) : {};
-  const text = (key: string, fallback: string) =>
-    typeof review[key] === "string" ? (review[key] as string) : fallback;
+  const text = (key: string, fallback: string) => (typeof review[key] === "string" ? review[key] : fallback);
   const fields =
     review.fields && typeof review.fields === "object" ? (review.fields as Record<string, unknown>) : outcome.fields;
   return {

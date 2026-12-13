@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router";
 import { api } from "../api/endpoints";
 import {
   keys,
+  LIST_LIMITS,
   useCallerIds,
   useCredits,
   usePlatformCallerId,
@@ -823,7 +824,12 @@ function Credits() {
         command.
       </Notice>
       <Card>
-        <CardHeader title="Recent entries" />
+        <CardHeader
+          title="Recent entries"
+          description={
+            c.recent.length >= LIST_LIMITS.creditEntries ? `The latest ${LIST_LIMITS.creditEntries}.` : undefined
+          }
+        />
         {c.recent.length ? (
           <div className="overflow-x-auto">
             <table className="table">
@@ -870,29 +876,36 @@ export function Settings() {
     <>
       <PageHeader title="Settings" description="Most settings need the admin or owner role." />
       <Tabs
+        label="Settings sections"
         tabs={TABS}
         value={tab}
-        onChange={(key) => {
-          params.set("tab", key);
-          setParams(params, { replace: true });
-        }}
-      />
-      {tab === "compliance" && (
-        <div className="space-y-6">
-          <A2pDeclaration />
-          <CallerIds />
-        </div>
-      )}
-      {tab === "whatsapp" && (
-        <div className="space-y-6">
-          <WhatsAppNumberCard />
-          <MessageLibrary />
-          <WhatsAppDetails />
-          <WhatsAppTemplates />
-        </div>
-      )}
-      {tab === "opt-outs" && <OptOuts />}
-      {tab === "credits" && <Credits />}
+        onChange={(key) =>
+          setParams(
+            (current) => {
+              current.set("tab", key);
+              return current;
+            },
+            { replace: true },
+          )
+        }
+      >
+        {tab === "compliance" && (
+          <div className="space-y-6">
+            <A2pDeclaration />
+            <CallerIds />
+          </div>
+        )}
+        {tab === "whatsapp" && (
+          <div className="space-y-6">
+            <WhatsAppNumberCard />
+            <MessageLibrary />
+            <WhatsAppDetails />
+            <WhatsAppTemplates />
+          </div>
+        )}
+        {tab === "opt-outs" && <OptOuts />}
+        {tab === "credits" && <Credits />}
+      </Tabs>
     </>
   );
 }

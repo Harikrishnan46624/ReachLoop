@@ -54,7 +54,8 @@ function toIssues(details: unknown): Issue[] {
     }
     if (!isObject(item)) return { message: String(item) };
     // Pydantic prefixes a validator's own message with "Value error, ".
-    const message = String(item.message ?? item.msg ?? "Not valid.").replace(/^Value error, /, "");
+    const raw = item.message ?? item.msg;
+    const message = (typeof raw === "string" ? raw : "Not valid.").replace(/^Value error, /, "");
     if (typeof item.location === "string") return { where: item.location, message };
     if (Array.isArray(item.loc)) {
       const loc = item.loc.filter((part) => part !== "body").join(".");

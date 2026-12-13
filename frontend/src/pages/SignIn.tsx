@@ -4,6 +4,7 @@ import { useSession } from "../auth/session";
 import { ErrorBox } from "../components/feedback";
 import { Logo } from "../components/Logo";
 import { Button, Checkbox, Field, Input, Notice } from "../components/ui";
+import { useDocumentTitle } from "../lib/hooks";
 
 export function SignIn() {
   const { signIn, notice } = useSession();
@@ -11,6 +12,7 @@ export function SignIn() {
   const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  useDocumentTitle("Sign in");
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -34,7 +36,10 @@ export function SignIn() {
             Voice agents that call every enquiry in their own language and follow up on WhatsApp.
           </p>
         </div>
-        <form onSubmit={submit} className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
+        <form
+          onSubmit={(event) => void submit(event)}
+          className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm"
+        >
           <h1 className="text-lg font-semibold text-slate-900">Sign in to your workspace</h1>
           {notice && (
             <Notice tone="amber" className="mt-4">

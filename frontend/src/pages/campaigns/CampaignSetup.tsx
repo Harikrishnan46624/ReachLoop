@@ -381,6 +381,7 @@ function Script({ campaign, spec, readOnly }: SectionProps) {
           items={script.questions}
           disabled={readOnly}
           addLabel="Add a step"
+          itemLabel="Step"
           onChange={(questions) => draft.set((d) => ({ ...d, script: { ...d.script, questions } }))}
         />
       </div>
@@ -390,6 +391,7 @@ function Script({ campaign, spec, readOnly }: SectionProps) {
           items={script.guardrails}
           disabled={readOnly}
           addLabel="Add a guardrail"
+          itemLabel="Guardrail"
           placeholder="Never quote a fee that is not in the knowledge pack."
           onChange={(guardrails) => draft.set((d) => ({ ...d, script: { ...d.script, guardrails } }))}
         />
@@ -898,7 +900,7 @@ function Advanced({ campaign, spec, readOnly }: SectionProps) {
       return;
     }
     setParseError(null);
-    save.mutate({ [part]: parsed } as Partial<CampaignSpec>, { onSuccess: draft.saved });
+    save.mutate({ [part]: parsed }, { onSuccess: draft.saved });
   }
 
   return (

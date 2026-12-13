@@ -77,6 +77,12 @@ const failing = (s: CampaignSpec, callers = [caller], sets = [knowledge], templa
     .filter((c) => !c.ok)
     .map((c) => c.code);
 
+/** The failing check codes when the campaign falls back to the platform's calling number. */
+const withPlatform = (s: CampaignSpec, p: PlatformCallerId) =>
+  readinessChecks(s, workspace, [caller], [knowledge], [template], p)
+    .filter((c) => !c.ok)
+    .map((c) => c.code);
+
 describe("readinessChecks", () => {
   it("passes a ready campaign", () => {
     expect(failing(spec())).toEqual([]);
@@ -113,10 +119,6 @@ describe("readinessChecks", () => {
       any_series: false,
       trunks_configured: true,
     };
-    const withPlatform = (s: CampaignSpec, p: PlatformCallerId) =>
-      readinessChecks(s, workspace, [caller], [knowledge], [template], p)
-        .filter((c) => !c.ok)
-        .map((c) => c.code);
     expect(withPlatform(spec({ caller_id_ids: [] }), platform)).toEqual([]);
     expect(withPlatform(spec({ caller_id_ids: [] }), { ...platform, declared: false })).toEqual([
       "caller_id_not_declared",

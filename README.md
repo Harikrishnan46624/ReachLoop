@@ -249,7 +249,7 @@ These are the platform's own figures (vendor prices and margin), so the workspac
 
 ## Containers
 
-`backend/Dockerfile` builds one image for the API, the worker and the dialler (build it from the repository root); `frontend/Dockerfile` builds the console, served by nginx, which forwards `/v1` to the API on the same origin. To run the whole stack locally from the images:
+`backend/Dockerfile` builds one image for the API, the worker and the dialler (build it from the repository root); `frontend/Dockerfile` builds the console, served by nginx, which forwards `/v1` to the API on the same origin, compresses responses, and sends a strict Content-Security-Policy with the other security headers (`frontend/nginx/security-headers.conf`). To run the whole stack locally from the images:
 
 ```powershell
 docker compose --profile stack up -d --build    # console on http://127.0.0.1:8080, API on :8000

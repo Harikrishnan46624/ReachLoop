@@ -25,6 +25,7 @@ import {
   StatusBadge,
 } from "../components/ui";
 import { formatCount, formatDateTime, formatInr, formatRelative } from "../lib/format";
+import { useNow } from "../lib/hooks";
 
 function Check({ done, label, detail, to }: { done: boolean; label: string; detail: string; to: string }) {
   return (
@@ -58,6 +59,7 @@ export function Overview() {
   const review = useReviewQueue();
   const tasks = useTasks("open");
   const slots = useVisitSlots();
+  const now = useNow();
 
   if (workspace.isLoading) return <Spinner />;
   if (workspace.error) return <ErrorBox error={workspace.error} />;
@@ -71,7 +73,6 @@ export function Overview() {
   const approvedKnowledge = (knowledge.data ?? []).filter((k) => k.status === "approved");
   const approvedTemplates = (templates.data ?? []).filter((t) => t.status === "approved");
   const balance = Number(credits.data?.balance_inr ?? 0);
-  const now = Date.now();
   const overdue = (tasks.data ?? []).filter((t) => new Date(t.due_at).getTime() < now).length;
   const live = (campaigns.data ?? []).filter((c) => c.status === "running" || c.status === "paused");
   const upcoming = (slots.data ?? [])

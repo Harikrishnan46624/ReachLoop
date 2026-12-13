@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, FileSpreadsheet, Upload } from "lucide-react";
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useRef, useState, type DragEvent } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "../../api/endpoints";
 import { keys } from "../../api/queries";
@@ -317,12 +317,11 @@ function ReportStep({
   const report = record.report;
   if (!report) return null;
   const issues = report.issues ?? [];
-  const value = (key: string) => (typeof report[key] === "number" ? (report[key] as number) : 0);
+  const value = (key: string) => (typeof report[key] === "number" ? report[key] : 0);
   const stated = typeof report.stated_enquiry_date === "string" ? report.stated_enquiry_date : null;
   const undated = value("no_enquiry_date");
 
   function downloadIssues() {
-    const quote = (s: string) => `"${s.replace(/"/g, '""')}"`;
     const lines = [
       "row,field,severity,code,message",
       ...issues.map((i) => [i.row, i.field ?? "", i.severity, i.code, quote(i.message)].join(",")),
@@ -444,6 +443,9 @@ function ReportStep({
   );
 }
 
+/** One CSV cell, quoted. */
+const quote = (s: string) => `"${s.replace(/"/g, '""')}"`;
+
 export function ContactImport({ campaign }: { campaign: CampaignDetail }) {
   const [params, setParams] = useSearchParams();
   const queryClient = useQueryClient();
@@ -459,15 +461,16 @@ export function ContactImport({ campaign }: { campaign: CampaignDetail }) {
   });
   const record = fresh?.id === importId ? fresh : stored.data;
 
-  useEffect(() => {
-    if (!importId) setFresh(null);
-  }, [importId]);
-
   function show(next: Import | null) {
     setFresh(next);
-    if (next) params.set("import", next.id);
-    else params.delete("import");
-    setParams(params, { replace: true });
+    setParams(
+      (current) => {
+        if (next) current.set("import", next.id);
+        else current.delete("import");
+        return current;
+      },
+      { replace: true },
+    );
   }
 
   if (importId && !record) {

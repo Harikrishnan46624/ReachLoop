@@ -15,5 +15,6 @@ FROM nginx:1.27-alpine
 ENV REACHLOOP_API_URL=http://api:8000
 # The nginx image fills ${REACHLOOP_API_URL} in templates/*.template at start.
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY --from=build /web/dist /usr/share/nginx/html
 EXPOSE 80

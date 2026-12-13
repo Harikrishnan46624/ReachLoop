@@ -86,10 +86,10 @@ export function CampaignResults({ campaign, live }: { campaign: CampaignDetail; 
   }));
   const outcomes = Object.entries(f.outcomes)
     .map(([key, value]) => ({ key, label: labelName(key), value }))
-    .sort((a, b) => b.value - a.value);
+    .toSorted((a, b) => b.value - a.value);
   const systemOutcomes = Object.entries(f.calls.system_outcomes)
     .map(([key, value]) => ({ key, label: SYSTEM_OUTCOMES[key] ?? humanize(key), value }))
-    .sort((a, b) => b.value - a.value);
+    .toSorted((a, b) => b.value - a.value);
   const messages = Object.entries(f.whatsapp.by_status).map(([key, value]) => ({ key, label: humanize(key), value }));
 
   return (
@@ -193,7 +193,7 @@ export function CampaignResults({ campaign, live }: { campaign: CampaignDetail; 
                 size="sm"
                 variant="ghost"
                 icon={<RefreshCw className="size-3.5" />}
-                onClick={() => analytics.refetch()}
+                onClick={() => void analytics.refetch()}
                 loading={analytics.isFetching}
               >
                 Refresh

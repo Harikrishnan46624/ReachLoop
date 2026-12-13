@@ -138,7 +138,7 @@ export function readinessChecks(
 
 function FixLink({ code }: { code: string }) {
   const fix = PUBLISH_FIXES[code];
-  const [params, setParams] = useSearchParams();
+  const [, setParams] = useSearchParams();
   if (!fix) return null;
   if (fix.to.startsWith("/")) {
     return (
@@ -152,8 +152,10 @@ function FixLink({ code }: { code: string }) {
       type="button"
       className="text-sm font-medium whitespace-nowrap text-brand-700 hover:text-brand-800"
       onClick={() => {
-        params.set("tab", fix.to);
-        setParams(params);
+        setParams((current) => {
+          current.set("tab", fix.to);
+          return current;
+        });
       }}
     >
       {fix.where}

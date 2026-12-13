@@ -162,7 +162,7 @@ flowchart LR
     MIG --> IMP["Agent tools import"]
     IMP --> T["pytest: unit, integration<br/>against Postgres, retrieval eval"]
     T --> OE["Offline evaluations<br/>analyser and conversations oracles"]
-    OE --> FE["Frontend: typecheck,<br/>vitest, prettier, build"]
+    OE --> FE["Frontend: typecheck, oxlint,<br/>vitest, prettier, build"]
     FE --> SEC["Dependency and image scan,<br/>SBOM"]
     SEC --> REV["Code review,<br/>merge to main"]
     REV --> IMG["Build one image,<br/>tag with commit SHA"]

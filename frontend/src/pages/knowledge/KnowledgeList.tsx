@@ -29,7 +29,7 @@ export function KnowledgeList() {
     mutationFn: () => api.createKnowledgeSet(name.trim()),
     onSuccess: (set) => {
       queryClient.invalidateQueries({ queryKey: keys.knowledgeSets });
-      navigate(`/knowledge/${set.id}`);
+      void navigate(`/knowledge/${set.id}`);
     },
   });
 

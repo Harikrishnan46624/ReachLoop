@@ -3,7 +3,7 @@ import { CalendarDays, Plus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { api } from "../api/endpoints";
-import { keys, useCampaigns, useVisitBookings, useVisitSlots } from "../api/queries";
+import { keys, LIST_LIMITS, useCampaigns, useVisitBookings, useVisitSlots } from "../api/queries";
 import type { VisitSlot } from "../api/types";
 import { ErrorBox, useToast } from "../components/feedback";
 import {
@@ -17,12 +17,14 @@ import {
   EmptyState,
   Field,
   Input,
+  ListLimitNotice,
   PageHeader,
   Select,
   Spinner,
   StatusBadge,
 } from "../components/ui";
 import { formatDateTime, formatTime, istLocalToIso, isoToIstLocal, shortId } from "../lib/format";
+import { useNow } from "../lib/hooks";
 
 function nextMorning(): string {
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -246,7 +248,7 @@ export function Visits() {
   const bookings = useVisitBookings(campaignFilter || undefined);
   const [open, setOpen] = useState(false);
   const [showPast, setShowPast] = useState(false);
-  const now = Date.now();
+  const now = useNow();
   const campaignName = (id: string | null) =>
     id ? (campaigns.data?.find((c) => c.id === id)?.name ?? "Campaign") : "Any campaign";
   const visible = (slots.data ?? []).filter((s) => showPast || new Date(s.ends_at).getTime() >= now);
@@ -264,6 +266,8 @@ export function Visits() {
         }
       />
       <div className="space-y-6">
+        <ListLimitNotice shown={slots.data?.length ?? 0} limit={LIST_LIMITS.visitSlots} what="slots" />
+        <ListLimitNotice shown={bookings.data?.length ?? 0} limit={LIST_LIMITS.visitBookings} what="bookings" />
         <Card>
           <CardHeader
             title="Slots"
@@ -287,7 +291,9 @@ export function Visits() {
                     <th>Booked</th>
                     <th>Status</th>
                     <th>Places</th>
-                    <th />
+                    <th>
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>

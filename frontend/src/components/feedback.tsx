@@ -1,7 +1,7 @@
 // Error display and toasts.
 
-import { CheckCircle2, XCircle } from "lucide-react";
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { CheckCircle2, X, XCircle } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../api/client";
 import { cn } from "../lib/cn";
 import { Notice } from "./ui";
@@ -28,19 +28,22 @@ export function ErrorBox({ error, title, className }: { error: unknown; title?: 
       </Notice>
     );
   }
-  const message = error instanceof Error ? error.message : String(error);
   return (
     <Notice tone="red" title={title ?? "Something went wrong"} className={className}>
-      {message}
+      {errorMessage(error)}
     </Notice>
   );
 }
 
 export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  return "An unexpected error happened.";
 }
 
 // --- Toasts ---------------------------------------------------------------------------------
+// Errors are announced at once (role="alert"), confirmations politely (role="status"). A toast
+// stays while the pointer or keyboard focus is on the toasts, and each one can be dismissed.
 
 interface Toast {
   id: number;
@@ -48,38 +51,90 @@ interface Toast {
   message: string;
 }
 
+const DURATION_MS: Record<Toast["tone"], number> = { success: 5_000, error: 10_000 };
+
 const ToastContext = createContext<((message: string, tone?: Toast["tone"]) => void) | null>(null);
+
+function ToastItem({ toast, paused, onDismiss }: { toast: Toast; paused: boolean; onDismiss: (id: number) => void }) {
+  const remaining = useRef(DURATION_MS[toast.tone]);
+  useEffect(() => {
+    if (paused) return;
+    const started = Date.now();
+    const timer = setTimeout(() => onDismiss(toast.id), remaining.current);
+    return () => {
+      clearTimeout(timer);
+      remaining.current -= Date.now() - started;
+    };
+  }, [paused, onDismiss, toast.id]);
+
+  const error = toast.tone === "error";
+  return (
+    <div
+      className={cn(
+        "pointer-events-auto flex items-start gap-2 rounded-md border bg-white py-3 pr-2 pl-4 text-sm shadow-lg",
+        error ? "border-red-200" : "border-emerald-200",
+      )}
+    >
+      {error ? (
+        <XCircle className="mt-0.5 size-4 shrink-0 text-red-600" aria-hidden />
+      ) : (
+        <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-hidden />
+      )}
+      <span className="flex-1 text-slate-700">{toast.message}</span>
+      <button
+        type="button"
+        onClick={() => onDismiss(toast.id)}
+        aria-label="Dismiss"
+        className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+      >
+        <X className="size-4" aria-hidden />
+      </button>
+    </div>
+  );
+}
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const nextId = useRef(0);
+
   const push = useCallback((message: string, tone: Toast["tone"] = "success") => {
-    const id = Date.now() + Math.random();
+    const id = ++nextId.current;
     setToasts((current) => [...current, { id, tone, message }]);
-    setTimeout(() => setToasts((current) => current.filter((t) => t.id !== id)), tone === "error" ? 7000 : 4000);
   }, []);
-  const value = useMemo(() => push, [push]);
+  const dismiss = useCallback((id: number) => setToasts((current) => current.filter((t) => t.id !== id)), []);
+
+  const paused = hovered || focused;
+  const render = (tone: Toast["tone"]) =>
+    toasts
+      .filter((t) => t.tone === tone)
+      .map((toast) => <ToastItem key={toast.id} toast={toast} paused={paused} onDismiss={dismiss} />);
+
   return (
-    <ToastContext.Provider value={value}>
+    <ToastContext value={push}>
       {children}
-      <div className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-80 flex-col gap-2" aria-live="polite">
-        {toasts.map((toast) => (
-          <div
-            key={toast.id}
-            className={cn(
-              "pointer-events-auto flex items-start gap-2 rounded-md border bg-white px-4 py-3 text-sm shadow-lg",
-              toast.tone === "error" ? "border-red-200" : "border-emerald-200",
-            )}
-          >
-            {toast.tone === "error" ? (
-              <XCircle className="mt-0.5 size-4 shrink-0 text-red-600" aria-hidden />
-            ) : (
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-hidden />
-            )}
-            <span className="text-slate-700">{toast.message}</span>
-          </div>
-        ))}
-      </div>
-    </ToastContext.Provider>
+      {/* Hover and focus only pause the timers; they are not controls. */}
+      {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
+      <section
+        aria-label="Notifications"
+        className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-80 flex-col gap-2"
+        onPointerEnter={() => setHovered(true)}
+        onPointerLeave={() => setHovered(false)}
+        onFocus={() => setFocused(true)}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+        }}
+      >
+        {/* Live regions exist before any message, so screen readers announce what is added. */}
+        <div role="alert" className="flex flex-col gap-2">
+          {render("error")}
+        </div>
+        <div role="status" className="flex flex-col gap-2">
+          {render("success")}
+        </div>
+      </section>
+    </ToastContext>
   );
 }
 

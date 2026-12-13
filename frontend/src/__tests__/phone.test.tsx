@@ -48,7 +48,7 @@ function serve(routes: Record<string, Route>) {
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       const key = `${init?.method ?? "GET"} ${url}`;
-      calls.push({ key, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      calls.push({ key, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
       const route = routes[key];
       if (!route) return new Response(JSON.stringify({ error: { code: "not_found", message: key } }), { status: 404 });
       return new Response(JSON.stringify(route(init)), { status: 200 });

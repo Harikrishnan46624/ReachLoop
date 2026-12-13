@@ -3,7 +3,7 @@ import { ClipboardCheck, ExternalLink } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "../api/endpoints";
-import { isForbidden, keys, useCampaigns, useEffectiveSpec, useReviewQueue } from "../api/queries";
+import { isForbidden, keys, LIST_LIMITS, useCampaigns, useEffectiveSpec, useReviewQueue } from "../api/queries";
 import type { CampaignSpec, ReviewItem } from "../api/types";
 import { ErrorBox, useToast } from "../components/feedback";
 import { labelName, OutcomeView } from "../components/OutcomeView";
@@ -15,6 +15,7 @@ import {
   CardHeader,
   EmptyState,
   Field,
+  ListLimitNotice,
   Notice,
   PageHeader,
   Select,
@@ -225,9 +226,14 @@ export function ReviewQueue() {
   const campaignName = (id: string) => campaigns.data?.find((c) => c.id === id)?.name ?? "Campaign";
 
   function select(id: string | null) {
-    if (id) params.set("item", id);
-    else params.delete("item");
-    setParams(params, { replace: true });
+    setParams(
+      (current) => {
+        if (id) current.set("item", id);
+        else current.delete("item");
+        return current;
+      },
+      { replace: true },
+    );
   }
 
   function next() {
@@ -257,37 +263,42 @@ export function ReviewQueue() {
           </EmptyState>
         </Card>
       ) : (
-        <div className="grid gap-6 lg:grid-cols-[20rem_1fr]">
-          <Card className="self-start lg:sticky lg:top-6">
-            <CardHeader title={`${items.length} waiting`} />
-            <ul className="max-h-[70vh] divide-y divide-slate-100 overflow-y-auto">
-              {items.map((item) => (
-                <li key={item.outcome.id}>
-                  <button
-                    type="button"
-                    onClick={() => select(item.outcome.id)}
-                    className={cn(
-                      "block w-full px-4 py-3 text-left text-sm hover:bg-slate-50",
-                      item.outcome.id === selected?.outcome.id && "bg-brand-50 hover:bg-brand-50",
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-slate-900">{labelName(undefined, item.outcome.label)}</span>
-                      <span className="text-xs text-slate-500">{Math.round(item.outcome.confidence * 100)}%</span>
-                    </div>
-                    <div className="truncate text-xs text-slate-500">
-                      {campaignName(item.campaign_id)} · {formatRelative(item.outcome.created_at)}
-                    </div>
-                    {item.outcome.summary && (
-                      <p className="mt-1 line-clamp-2 text-xs text-slate-600">{item.outcome.summary}</p>
-                    )}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </Card>
-          {selected && <ReviewDetail key={selected.outcome.id} item={selected} onDone={next} />}
-        </div>
+        <>
+          <ListLimitNotice shown={items.length} limit={LIST_LIMITS.reviewQueue} what="outcomes, oldest first" />
+          <div className="grid gap-6 lg:grid-cols-[20rem_1fr]">
+            <Card className="self-start lg:sticky lg:top-6">
+              <CardHeader
+                title={items.length >= LIST_LIMITS.reviewQueue ? `${items.length}+ waiting` : `${items.length} waiting`}
+              />
+              <ul className="max-h-[70vh] divide-y divide-slate-100 overflow-y-auto">
+                {items.map((item) => (
+                  <li key={item.outcome.id}>
+                    <button
+                      type="button"
+                      onClick={() => select(item.outcome.id)}
+                      className={cn(
+                        "block w-full px-4 py-3 text-left text-sm hover:bg-slate-50",
+                        item.outcome.id === selected?.outcome.id && "bg-brand-50 hover:bg-brand-50",
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-slate-900">{labelName(undefined, item.outcome.label)}</span>
+                        <span className="text-xs text-slate-500">{Math.round(item.outcome.confidence * 100)}%</span>
+                      </div>
+                      <div className="truncate text-xs text-slate-500">
+                        {campaignName(item.campaign_id)} · {formatRelative(item.outcome.created_at)}
+                      </div>
+                      {item.outcome.summary && (
+                        <p className="mt-1 line-clamp-2 text-xs text-slate-600">{item.outcome.summary}</p>
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+            {selected && <ReviewDetail key={selected.outcome.id} item={selected} onDone={next} />}
+          </div>
+        </>
       )}
     </>
   );

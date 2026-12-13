@@ -8,9 +8,13 @@ import { api } from "../../api/endpoints";
 import { keys } from "../../api/queries";
 import type { CampaignDetail, CampaignSpec } from "../../api/types";
 import { ErrorBox, useToast } from "../../components/feedback";
+import { useUnsavedChanges } from "../../components/unsaved";
 import { Button, Card, CardBody, CardHeader, Textarea } from "../../components/ui";
 
-/** Local form state for one section. It follows the saved draft until the person edits it. */
+/**
+ * Local form state for one section. It follows the saved draft until the person edits it, and
+ * while it has unsaved edits, leaving the screen asks first.
+ */
 export function useDraftState<T>(source: T) {
   const sourceJson = JSON.stringify(source);
   const [value, setValue] = useState<T>(source);
@@ -20,6 +24,7 @@ export function useDraftState<T>(source: T) {
     setSeen(sourceJson);
     if (!dirty) setValue(source);
   }
+  useUnsavedChanges(dirty);
   return {
     value,
     dirty,
@@ -94,7 +99,7 @@ export function SetupSection({
               <Button
                 size="sm"
                 className="mt-2"
-                onClick={() => queryClient.invalidateQueries({ queryKey: keys.campaign(campaignId) })}
+                onClick={() => void queryClient.invalidateQueries({ queryKey: keys.campaign(campaignId) })}
               >
                 Load the latest draft
               </Button>
@@ -117,11 +122,27 @@ export function SetupSection({
   );
 }
 
+/** Row keys that stay with their row when another row is removed, so focus and caret stay put. */
+function useRowKeys(length: number) {
+  const [rows, setRows] = useState(() => ({ next: length, keys: Array.from({ length }, (_, i) => i) }));
+  let rowKeys = rows.keys;
+  if (rowKeys.length !== length) {
+    // Rows were added, or the list was replaced from outside (discard, reload): extend or trim.
+    let { next } = rows;
+    rowKeys = rowKeys.slice(0, length);
+    while (rowKeys.length < length) rowKeys.push(next++);
+    setRows({ next, keys: rowKeys });
+  }
+  const remove = (index: number) => setRows((current) => ({ ...current, keys: current.keys.toSpliced(index, 1) }));
+  return { keys: rowKeys, remove };
+}
+
 /** An editable list of sentences, e.g. script questions or guardrails. */
 export function ListEditor({
   items,
   onChange,
   addLabel,
+  itemLabel,
   placeholder,
   disabled,
   maxLength = 2000,
@@ -129,14 +150,18 @@ export function ListEditor({
   items: string[];
   onChange: (items: string[]) => void;
   addLabel: string;
+  /** What one row is, for screen readers: "Step" reads as "Step 2". */
+  itemLabel: string;
   placeholder?: string;
   disabled?: boolean;
   maxLength?: number;
 }) {
+  const rows = useRowKeys(items.length);
+
   return (
     <div className="space-y-2">
       {items.map((item, i) => (
-        <div key={i} className="flex items-start gap-2">
+        <div key={rows.keys[i] ?? i} className="flex items-start gap-2">
           <span className="mt-2 w-5 shrink-0 text-right text-xs text-slate-400 tabular-nums">{i + 1}.</span>
           <Textarea
             value={item}
@@ -144,6 +169,7 @@ export function ListEditor({
             maxLength={maxLength}
             disabled={disabled}
             placeholder={placeholder}
+            aria-label={`${itemLabel} ${i + 1}`}
             onChange={(e) => onChange(items.map((x, j) => (j === i ? e.target.value : x)))}
             className="min-h-0"
           />
@@ -151,9 +177,12 @@ export function ListEditor({
             <Button
               size="sm"
               variant="ghost"
-              aria-label="Remove"
-              icon={<Trash2 className="size-3.5" />}
-              onClick={() => onChange(items.filter((_, j) => j !== i))}
+              aria-label={`Remove ${itemLabel.toLowerCase()} ${i + 1}`}
+              icon={<Trash2 className="size-3.5" aria-hidden />}
+              onClick={() => {
+                rows.remove(i);
+                onChange(items.filter((_, j) => j !== i));
+              }}
             />
           )}
         </div>

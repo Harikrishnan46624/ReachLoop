@@ -2,18 +2,19 @@
 
 import { Loader2 } from "lucide-react";
 import {
-  forwardRef,
+  createContext,
+  useContext,
   useEffect,
   useId,
   useRef,
-  type ButtonHTMLAttributes,
-  type InputHTMLAttributes,
+  type ComponentProps,
+  type KeyboardEvent,
   type ReactNode,
-  type SelectHTMLAttributes,
-  type TextareaHTMLAttributes,
 } from "react";
 import { Link, type LinkProps } from "react-router";
 import { cn } from "../lib/cn";
+import { formatCount } from "../lib/format";
+import { useDocumentTitle } from "../lib/hooks";
 
 // --- Buttons --------------------------------------------------------------------------------
 
@@ -26,7 +27,7 @@ const BUTTON: Record<ButtonVariant, string> = {
   ghost: "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
 };
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface ButtonProps extends ComponentProps<"button"> {
   variant?: ButtonVariant;
   size?: "sm" | "md";
   loading?: boolean;
@@ -42,23 +43,24 @@ export function buttonClass(variant: ButtonVariant = "secondary", size: "sm" | "
   );
 }
 
-export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = "secondary", size = "md", loading, icon, className, children, disabled, type = "button", ...rest },
-  ref,
-) {
+export function Button({
+  variant = "secondary",
+  size = "md",
+  loading,
+  icon,
+  className,
+  children,
+  disabled,
+  type = "button",
+  ...rest
+}: ButtonProps) {
   return (
-    <button
-      ref={ref}
-      type={type}
-      disabled={disabled || loading}
-      className={cn(buttonClass(variant, size), className)}
-      {...rest}
-    >
+    <button type={type} disabled={disabled || loading} className={cn(buttonClass(variant, size), className)} {...rest}>
       {loading ? <Loader2 className="size-4 animate-spin" aria-hidden /> : icon}
       {children}
     </button>
   );
-});
+}
 
 /** A link that looks like a button. */
 export function LinkButton({
@@ -84,12 +86,16 @@ export function PageHeader({
   description,
   actions,
   eyebrow,
+  documentTitle,
 }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
   eyebrow?: ReactNode;
+  /** The browser tab's title. Defaults to `title` when that is plain text. */
+  documentTitle?: string;
 }) {
+  useDocumentTitle(documentTitle ?? (typeof title === "string" ? title : null));
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
@@ -231,6 +237,9 @@ export function StatusBadge({ status, label }: { status: string; label?: string 
 
 // --- Forms ----------------------------------------------------------------------------------
 
+/** Ties a field's hint and error to its control, for screen readers. */
+const FieldContext = createContext<{ describedBy?: string; invalid: boolean } | null>(null);
+
 export function Field({
   label,
   hint,
@@ -246,52 +255,69 @@ export function Field({
   htmlFor?: string;
   className?: string;
 }) {
+  const generated = useId();
+  const messageId = `${htmlFor ?? generated}-message`;
+  const message = error || hint;
   return (
     <div className={className}>
       <label htmlFor={htmlFor} className="mb-1 block text-sm font-medium text-slate-700">
         {label}
       </label>
-      {children}
+      <FieldContext value={{ describedBy: message ? messageId : undefined, invalid: Boolean(error) }}>
+        {children}
+      </FieldContext>
       {error ? (
-        <p className="mt-1 text-xs text-red-600">{error}</p>
+        <p id={messageId} className="mt-1 text-xs text-red-600">
+          {error}
+        </p>
       ) : (
-        hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>
+        hint && (
+          <p id={messageId} className="mt-1 text-xs text-slate-500">
+            {hint}
+          </p>
+        )
       )}
     </div>
   );
 }
 
-export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
-  { className, ...rest },
-  ref,
-) {
-  return <input ref={ref} className={cn("input", className)} {...rest} />;
-});
+/** The ARIA attributes a control inside a Field takes, unless the caller set its own. */
+function useFieldAria(props: {
+  "aria-describedby"?: string;
+  "aria-invalid"?: ComponentProps<"input">["aria-invalid"];
+}) {
+  const field = useContext(FieldContext);
+  return {
+    "aria-describedby": props["aria-describedby"] ?? field?.describedBy,
+    "aria-invalid": props["aria-invalid"] ?? (field?.invalid || undefined),
+  };
+}
 
-export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(function Select(
-  { className, children, ...rest },
-  ref,
-) {
+export function Input({ className, ...rest }: ComponentProps<"input">) {
+  const aria = useFieldAria(rest);
+  return <input className={cn("input", className)} {...rest} {...aria} />;
+}
+
+export function Select({ className, children, ...rest }: ComponentProps<"select">) {
+  const aria = useFieldAria(rest);
   return (
-    <select ref={ref} className={cn("input pr-8", className)} {...rest}>
+    <select className={cn("input pr-8", className)} {...rest} {...aria}>
       {children}
     </select>
   );
-});
+}
 
-export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(
-  { className, ...rest },
-  ref,
-) {
-  return <textarea ref={ref} className={cn("input min-h-20", className)} {...rest} />;
-});
+export function Textarea({ className, ...rest }: ComponentProps<"textarea">) {
+  const aria = useFieldAria(rest);
+  return <textarea className={cn("input min-h-20", className)} {...rest} {...aria} />;
+}
 
 export function Checkbox({
   label,
   hint,
   className,
   ...rest
-}: InputHTMLAttributes<HTMLInputElement> & { label: ReactNode; hint?: ReactNode }) {
+}: ComponentProps<"input"> & { label: ReactNode; hint?: ReactNode }) {
   const generated = useId();
   const id = rest.id ?? generated;
   return (
@@ -367,6 +393,16 @@ export function Notice({
   );
 }
 
+/** Says a list stopped at the API's limit, so nobody mistakes the first page for everything. */
+export function ListLimitNotice({ shown, limit, what }: { shown: number; limit: number; what: string }) {
+  if (shown < limit) return null;
+  return (
+    <Notice tone="amber" className="mb-4">
+      Showing the first {formatCount(limit)} {what}. There may be more: work through these first, or narrow the view.
+    </Notice>
+  );
+}
+
 // --- Dialog ---------------------------------------------------------------------------------
 
 export function Dialog({
@@ -385,6 +421,7 @@ export function Dialog({
   wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
@@ -394,6 +431,7 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
+      aria-labelledby={titleId}
       onClose={onClose}
       onCancel={(event) => {
         event.preventDefault();
@@ -404,7 +442,9 @@ export function Dialog({
       {open && (
         <>
           <div className="border-b border-slate-100 px-5 py-4">
-            <h2 className="text-base font-semibold text-slate-900">{title}</h2>
+            <h2 id={titleId} className="text-base font-semibold text-slate-900">
+              {title}
+            </h2>
           </div>
           <div className="max-h-[70vh] overflow-y-auto px-5 py-4 text-sm text-slate-700">{children}</div>
           {footer && (
@@ -459,36 +499,86 @@ export function ConfirmDialog({
 
 // --- Tabs -----------------------------------------------------------------------------------
 
+/**
+ * A tab list and the active tab's panel. Arrow keys, Home and End move between tabs; only the
+ * active tab is in the Tab order, and Tab from it moves into the panel.
+ */
 export function Tabs<T extends string>({
   tabs,
   value,
   onChange,
+  label,
+  children,
 }: {
   tabs: { key: T; label: ReactNode }[];
   value: T;
   onChange: (key: T) => void;
+  /** What the tabs switch between, for screen readers. */
+  label: string;
+  /** The active tab's content. */
+  children: ReactNode;
 }) {
+  const base = useId();
+  const tabId = (key: T) => `${base}-tab-${key}`;
+  const listRef = useRef<HTMLDivElement>(null);
+
+  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    const index = tabs.findIndex((tab) => tab.key === value);
+    const last = tabs.length - 1;
+    const next =
+      event.key === "ArrowRight"
+        ? index === last
+          ? 0
+          : index + 1
+        : event.key === "ArrowLeft"
+          ? index === 0
+            ? last
+            : index - 1
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? last
+              : null;
+    const target = next === null ? undefined : tabs[next];
+    if (!target) return;
+    event.preventDefault();
+    onChange(target.key);
+    listRef.current?.querySelector<HTMLElement>(`#${CSS.escape(tabId(target.key))}`)?.focus();
+  }
+
   return (
-    <div className="mb-6 border-b border-slate-200" role="tablist">
-      <div className="-mb-px flex gap-6 overflow-x-auto">
-        {tabs.map((tab) => (
-          <button
-            key={tab.key}
-            role="tab"
-            type="button"
-            aria-selected={tab.key === value}
-            onClick={() => onChange(tab.key)}
-            className={cn(
-              "border-b-2 px-0.5 pb-3 text-sm font-medium whitespace-nowrap transition-colors",
-              tab.key === value
-                ? "border-brand-700 text-brand-800"
-                : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700",
-            )}
-          >
-            {tab.label}
-          </button>
-        ))}
+    <>
+      <div className="mb-6 border-b border-slate-200">
+        <div ref={listRef} role="tablist" aria-label={label} className="-mb-px flex gap-6 overflow-x-auto">
+          {tabs.map((tab) => {
+            const selected = tab.key === value;
+            return (
+              <button
+                key={tab.key}
+                id={tabId(tab.key)}
+                role="tab"
+                type="button"
+                aria-selected={selected}
+                aria-controls={`${base}-panel`}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => onChange(tab.key)}
+                onKeyDown={onKeyDown}
+                className={cn(
+                  "border-b-2 px-0.5 pb-3 text-sm font-medium whitespace-nowrap transition-colors",
+                  selected
+                    ? "border-brand-700 text-brand-800"
+                    : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700",
+                )}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
-    </div>
+      <div id={`${base}-panel`} role="tabpanel" aria-labelledby={tabId(value)}>
+        {children}
+      </div>
+    </>
   );
 }

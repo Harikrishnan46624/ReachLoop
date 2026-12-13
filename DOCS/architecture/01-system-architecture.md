@@ -509,7 +509,7 @@ Under the DPDP Act the institution is the data fiduciary and ReachLoop its proce
 | Embeddings | BGE-M3 via an OpenAI-compatible server | Multilingual, 1024-wide |
 | Messaging | WhatsApp Cloud API (Graph), templates, interactive messages, Flows | Where parents in India respond |
 | Cryptography | `cryptography` (AES-GCM), HMAC-SHA256 | Standard primitives |
-| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, TanStack Query, React Router, Vitest | Fast build, typed API client |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, TanStack Query, React Router (data router, screens loaded on demand), Vitest with MSW and axe, Oxlint | Fast build, typed API client, type-aware and accessibility linting |
 | Quality | pytest (310 tests), Ruff lint and format, GitHub Actions | |
 | Local infrastructure | Docker Compose (`pgvector/pgvector:pg16`) | |
 

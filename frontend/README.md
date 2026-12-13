@@ -33,13 +33,20 @@ Sign in with a workspace API key: the owner key that `create-workspace` prints, 
 | `npm run dev` | Development server with hot reload |
 | `npm run build` | Type-checks, then builds static files into `dist/` |
 | `npm run preview` | Serves `dist/` with the same proxy, to check a build |
-| `npm test` | Unit and component tests (Vitest, jsdom) |
+| `npm test` | Unit, component and accessibility tests (Vitest, jsdom, MSW, axe) |
 | `npm run typecheck` | TypeScript only |
+| `npm run lint` | Oxlint: type-aware rules, React hooks, accessibility; warnings fail |
 | `npm run format` | Prettier over `src/` |
 
 ## In production
 
 `npm run build` produces static files. Serve them and the API from one origin, with `/v1/*` and `/healthz` routed to the API and every other path falling back to `index.html`. The console calls the API by relative path and sends the key as a bearer token. It never uses cookies, so it needs no CSRF handling. It does need the same origin, because the API sets no CORS headers.
+
+The image in `Dockerfile` does all of this with nginx (`nginx.conf.template`). It also:
+
+- compresses scripts, styles and API JSON with gzip;
+- caches the hashed files under `/assets/` for a year, and never caches `index.html`;
+- sends the headers in `nginx/security-headers.conf`. The most important is a Content-Security-Policy that allows scripts only from the console's own origin. The API key lives in browser storage, so an injected script is the main way it could leak. The console loads nothing from other origins and the build has no inline scripts, so keep it that way: a new third-party script, font or API origin needs adding to the policy.
 
 ## How it behaves
 
@@ -54,17 +61,23 @@ Sign in with a workspace API key: the owner key that `create-workspace` prints, 
 - **Transcripts load only on request.** Each transcript read is audited, so a transcript loads only when someone clicks "Show transcript".
 - **Draft edits are per section.** Each setup section saves its own part of the draft against the draft revision. If someone else saved in between, the section says so and offers to load the latest draft. Unsaved edits in other sections are kept.
 - **Reviewed outcomes show the reviewer's verdict.** The view also notes what the model said where the two differ.
+- **Unsaved edits are not lost by accident.** While a setup section or fact sheet has unsaved changes, moving to another screen or tab asks first, and closing or reloading the browser tab warns.
+- **Screens load on demand.** Each screen's code is fetched the first time it opens. If a deploy replaced it meanwhile, the screen offers a reload instead of failing.
+- **A failing screen does not blank the app.** It shows what went wrong, with Reload and a way back to the overview, and the sidebar keeps working.
+- **Long lists say when they stop.** The API has no paging yet, so the review queue, tasks, visit slots and bookings fetch up to a fixed number (`LIST_LIMITS` in `api/queries.ts`) and say so when they reach it.
+- **Accessible by default.** Pages set the tab title and move focus to the content after navigation; there is a skip link; tabs work with the arrow keys; field hints and errors are tied to their inputs; errors are announced at once and toasts pause while hovered or focused. `npm run lint` checks the JSX rules and the tests run axe on the shared components.
 
 ## Layout
 
 ```
 src/
+  router.tsx    routes, each screen loaded lazily, with error boundaries
   api/          client (timeouts, error normalising), one function per endpoint, query hooks, types
   auth/         the signed-in key
-  components/   shared UI, charts, the outcome view, the transcript panel
-  lib/          IST formatting, labels for API enums
+  components/   shared UI, layout, error screen, unsaved-changes guard, charts, outcome view, transcript
+  lib/          IST formatting, labels for API enums, small hooks
   pages/        one folder or file per screen
-  __tests__/
+  __tests__/    unit, component and flow tests; MSW for the API, axe for accessibility
 ```
 
 ## What the API does not offer yet
@@ -75,3 +88,4 @@ The console works around these gaps, and each would make a screen better:
 - **No list of a campaign's contacts.** The Contacts tab handles imports, and the funnel and eligibility counts summarise the rest.
 - **No endpoint that says who the key belongs to, or its role.** The console finds out the role when a request returns 403.
 - **No list of past imports.** An import in progress is kept in the page address so a reload doesn't lose it.
+- **No paging, and no counts.** Lists stop at a fixed size (see above), and the sidebar badges fetch the whole review queue and open tasks just to count them. Cursor paging and a counts endpoint would fix both.

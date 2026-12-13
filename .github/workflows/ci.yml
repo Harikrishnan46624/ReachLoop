@@ -1,6 +1,6 @@
 # Checks on every push and pull request. Backend: lint, migrations, tests and the offline
 # evaluations. The live evaluations need a Sarvam key and spend money, so they run by hand
-# (see README, "Evaluations"). Web console: format, types, tests and a production build.
+# (see README, "Evaluations"). Web console: format, types, lint, tests and a production build.
 name: CI
 
 on:
@@ -108,6 +108,9 @@ jobs:
 
       - name: Types
         run: npm run typecheck
+
+      - name: Lint (type-aware, React hooks, accessibility)
+        run: npm run lint
 
       - name: Tests
         run: npm test

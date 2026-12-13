@@ -258,7 +258,11 @@ function FactSheetEditor({ set, editable }: { set: KnowledgeSetDetail; editable:
                 <th className="w-48">Topic</th>
                 <th>Statement</th>
                 <th className="w-40">Source</th>
-                {editable && <th className="w-10" />}
+                {editable && (
+                  <th className="w-10">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -472,7 +476,7 @@ export function KnowledgeDetail() {
     onSuccess: (draft) => {
       queryClient.invalidateQueries({ queryKey: keys.knowledgeSets });
       toast(`Version ${draft.version} started as a draft.`);
-      navigate(`/knowledge/${draft.id}`);
+      void navigate(`/knowledge/${draft.id}`);
     },
     onError: (error) => toast(error.message, "error"),
   });
@@ -486,6 +490,7 @@ export function KnowledgeDetail() {
   return (
     <>
       <PageHeader
+        documentTitle={`${s.name} v${s.version}`}
         eyebrow={
           <Link to="/knowledge" className="hover:text-slate-700">
             Knowledge

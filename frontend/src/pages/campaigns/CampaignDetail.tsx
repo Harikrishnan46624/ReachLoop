@@ -175,6 +175,7 @@ export function CampaignDetail() {
   return (
     <>
       <PageHeader
+        documentTitle={c.name}
         eyebrow={
           <Link to="/campaigns" className="hover:text-slate-700">
             Campaigns
@@ -199,20 +200,26 @@ export function CampaignDetail() {
       )}
 
       <Tabs
+        label="Campaign sections"
         tabs={TABS}
         value={tab}
-        onChange={(key) => {
-          params.set("tab", key);
-          setParams(params, { replace: true });
-        }}
-      />
-
-      {tab === "results" && <CampaignResults campaign={c} live={live} />}
-      {tab === "setup" && <CampaignSetup campaign={c} />}
-      {tab === "contacts" && <ContactImport campaign={c} />}
-      {tab === "publish" && <CampaignPublish campaign={c} />}
-      {tab === "phone" && <CampaignPhone campaign={c} />}
-      {tab === "history" && <CampaignHistory campaign={c} runs={runs.data} runsError={runs.error} />}
+        onChange={(key) =>
+          setParams(
+            (current) => {
+              current.set("tab", key);
+              return current;
+            },
+            { replace: true },
+          )
+        }
+      >
+        {tab === "results" && <CampaignResults campaign={c} live={live} />}
+        {tab === "setup" && <CampaignSetup campaign={c} />}
+        {tab === "contacts" && <ContactImport campaign={c} />}
+        {tab === "publish" && <CampaignPublish campaign={c} />}
+        {tab === "phone" && <CampaignPhone campaign={c} />}
+        {tab === "history" && <CampaignHistory campaign={c} runs={runs.data} runsError={runs.error} />}
+      </Tabs>
     </>
   );
 }
