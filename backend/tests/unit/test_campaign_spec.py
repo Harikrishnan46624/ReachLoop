@@ -37,8 +37,11 @@ def spec_dict() -> dict:
 
 def test_admissions_template_is_registered():
     template = template_registry().get("admissions")
-    assert template.meta.version == "1.3.0"
-    assert template_registry().get("admissions", "1.3.0") is template
+    assert template.meta.version == "1.4.0"
+    assert template_registry().get("admissions", "1.4.0") is template
+    assert (
+        "virtual assistant" in template_registry().get("admissions", "1.3.0").spec.disclosure.opening["en-IN"]
+    )
     assert template_registry().get("admissions", "1.2.0").spec.field("contact_name").required
     assert template_registry().get("admissions", "1.1.0").spec.outcome.rules
     # Older versions stay loadable: published campaigns keep pointing at them.
@@ -255,6 +258,15 @@ def test_the_platforms_number_passes_the_same_checks_as_a_workspaces(platform, c
     failures = run_publish_checks(spec, ready_context(caller_ids={}, platform_caller=platform))
     assert [f.code for f in failures] == [code]
     assert "platform" in failures[0].message
+
+
+def test_a_platform_number_allowed_any_series_skips_only_the_series_check():
+    spec = ready_spec(caller_id_ids=[])
+    landline = CallerIdInfo(None, True, True, any_series=True)
+    assert run_publish_checks(spec, ready_context(caller_ids={}, platform_caller=landline)) == []
+    undeclared = CallerIdInfo(None, False, True, any_series=True)
+    failures = run_publish_checks(spec, ready_context(caller_ids={}, platform_caller=undeclared))
+    assert [f.code for f in failures] == ["caller_id_not_declared"]
 
 
 def test_a_campaign_with_its_own_caller_id_ignores_the_platforms_number():

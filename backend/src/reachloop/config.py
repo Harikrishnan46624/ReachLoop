@@ -57,6 +57,14 @@ class Settings(BaseSettings):
 
     object_dir: Path = Path("var/objects")
     max_upload_bytes: int = 20 * 1024 * 1024
+    # Any request body, refused with 413 before it is read when Content-Length says so. Leaves room
+    # above max_upload_bytes for the multipart framing around an upload.
+    max_request_bytes: int = Field(default=21 * 1024 * 1024, gt=0)
+    # Requests per minute for each API key, agent token or, unauthenticated, client address, with
+    # bursts up to rate_limit_burst. Counted per API process: put the gateway's own limit in
+    # front in production. Webhooks and health checks are not limited. 0 turns it off.
+    rate_limit_per_minute: int = Field(default=600, ge=0)
+    rate_limit_burst: int = Field(default=60, gt=0)
     max_import_rows: int = 50_000
     default_phone_region: str = "IN"
 
@@ -66,10 +74,13 @@ class Settings(BaseSettings):
     analyser_prompt_version: str = "1.0.0"
 
     fact_sheet_prompt_version: str = "1.0.0"
-    # 1.1.0 carries on from the person's earlier WhatsApp chats and calls.
-    agent_prompt_version: str = "1.1.0"
+    # 1.1.0 carries on from the person's earlier WhatsApp chats and calls; 1.2.0 talks like a
+    # person on the phone and answers plainly when asked whether it is an AI.
+    agent_prompt_version: str = "1.2.0"
     # The agent that answers a call someone makes to an inbound line (services/inbound_calls.py).
-    agent_inbound_prompt_version: str = "1.0.0"
+    # 1.1.0 has the same way of talking as voice_agent 1.2.0.
+    agent_inbound_prompt_version: str = "1.1.0"
+    # 1.1.0 (more natural replies) is a candidate: it has not yet beaten 1.0.0 on the live evaluation.
     assistant_prompt_version: str = "1.0.0"
 
     # Embeddings for knowledge search. "hashing" is a development stand-in that the app refuses in
@@ -103,6 +114,10 @@ class Settings(BaseSettings):
     # same dial checks as a workspace's: a number outside both series is blocked for every campaign.
     platform_caller_number: str | None = Field(default=None, pattern=r"^\+\d{8,15}$")
     platform_caller_declaration_ref: str | None = Field(default=None, max_length=200)
+    # Lets the platform's number call for every campaign type whatever its series, for example an
+    # ordinary landline. This is the operator's decision about their own number; the declaration
+    # check still applies, and a workspace's own caller IDs keep the 140/1600 rule.
+    platform_caller_any_series: bool = False
     # Development only: the team's own phones, comma-separated, that `reachloop test-call` may ring
     # from the platform's number while that number cannot pass the caller-ID dial checks yet (an
     # ordinary landline, no declaration). Refused in production; campaigns never use it.

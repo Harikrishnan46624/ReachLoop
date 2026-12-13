@@ -411,7 +411,8 @@ function Links({ campaign, spec, readOnly }: SectionProps) {
   const platformNumber = platform.data?.number_e164;
   const platformProblems = platform.data
     ? [
-        platform.data.series !== series &&
+        !platform.data.any_series &&
+          platform.data.series !== series &&
           (platform.data.series ? `${platform.data.series}-series` : "not 140 or 1600"),
         !platform.data.declared && "not declared",
       ].filter(Boolean)

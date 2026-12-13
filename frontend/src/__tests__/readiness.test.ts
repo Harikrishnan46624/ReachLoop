@@ -110,6 +110,7 @@ describe("readinessChecks", () => {
       number_e164: "+911409876543",
       series: "140",
       declared: true,
+      any_series: false,
       trunks_configured: true,
     };
     const withPlatform = (s: CampaignSpec, p: PlatformCallerId) =>
@@ -123,6 +124,8 @@ describe("readinessChecks", () => {
     expect(withPlatform(spec({ caller_id_ids: [] }), { ...platform, series: null })).toEqual([
       "caller_id_series_mismatch",
     ]);
+    // An ordinary landline the platform allows for every campaign type.
+    expect(withPlatform(spec({ caller_id_ids: [] }), { ...platform, series: null, any_series: true })).toEqual([]);
     expect(withPlatform(spec({ caller_id_ids: [] }), { ...platform, number_e164: null })).toEqual([
       "caller_id_missing",
     ]);

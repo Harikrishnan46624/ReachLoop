@@ -162,3 +162,35 @@ def ground(text: str, allowed: frozenset[Decimal], language: Language) -> Ground
         else:
             kept.append(sentence.strip())
     return GroundedText(" ".join(kept), tuple(replaced))
+
+
+@dataclass(frozen=True)
+class UnsourcedStatement:
+    sentence: str
+    figures: frozenset[Decimal]
+
+
+def unsourced_statements(spoken: Iterable[str], allowed: frozenset[Decimal]) -> list[UnsourcedStatement]:
+    """After a call: each sentence the agent spoke that states a figure no source gives.
+
+    The voice agent runs on the vendor's platform, so nothing is replaced while it speaks; this
+    finds what should have been, for a counsellor to correct with the person.
+    """
+    found: list[UnsourcedStatement] = []
+    for text in spoken:
+        for sentence in split_sentences(text):
+            missing = unsupported(sentence, allowed)
+            if missing:
+                found.append(UnsourcedStatement(sentence.strip(), frozenset(missing)))
+    return found
+
+
+def figure_label(value: Decimal) -> str:
+    """A figure for a counsellor's task. Long digit runs, which may be phone numbers, are masked."""
+    text = format(value.normalize(), "f")
+    digits = sum(ch.isdigit() for ch in text)
+    if digits >= 9 and value == value.to_integral_value():
+        return "a long number"
+    if value == value.to_integral_value() and abs(value) >= 1000:
+        return f"{int(value):,}"
+    return text

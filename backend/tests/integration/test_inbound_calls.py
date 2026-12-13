@@ -176,8 +176,8 @@ async def test_a_caller_reaches_the_campaigns_agent_and_the_call_is_recorded(
     assert started.status_code == 200, started.text
     variables = started.json()
     assert "answering phone calls to" in variables["call_instructions"]
-    assert variables["opening_line"].startswith("Thank you for calling")
-    assert "virtual assistant" in variables["opening_line"] and "recorded" in variables["opening_line"]
+    assert variables["opening_line"].startswith("Thanks for calling")
+    assert "AI assistant" in variables["opening_line"] and "recorded" in variables["opening_line"]
     assert variables["opening_language"] == "English"
     assert variables["reachloop_token"] and variables["reachloop_api_url"]
 

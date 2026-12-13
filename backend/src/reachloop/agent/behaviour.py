@@ -86,21 +86,22 @@ def render_opening(
     return re.sub(r"\{([a-z_]+)\}", lambda m: values[m.group(1)], " ".join(line.split()))
 
 
-# The fixed line that answers a call to an inbound line: who is speaking, that it is a virtual
-# assistant, and that the call is recorded. Hindi and Malayalam await native-speaker review; other
-# languages answer in English, and the agent switches when the caller speaks another.
+# The fixed line that answers a call to an inbound line: who is speaking, in one short sentence
+# that it is an AI assistant and that the call is recorded, then an offer to help. Worded the way
+# a person would say it. Hindi and Malayalam await native-speaker review; other languages answer
+# in English, and the agent switches when the caller speaks another.
 INBOUND_OPENING: dict[Language, str] = {
     Language.ENGLISH: (
-        "Thank you for calling {institution_name}. I'm {persona_name}, a virtual assistant, "
-        "and this call is recorded. How can I help you?"
+        "Thanks for calling {institution_name}, this is {persona_name}. I'm an AI assistant, "
+        "and this call is recorded. How can I help?"
     ),
     Language.HINDI: (
-        "{institution_name} को कॉल करने के लिए धन्यवाद। मैं {persona_name} हूँ, एक वर्चुअल असिस्टेंट, "
-        "और यह कॉल रिकॉर्ड की जा रही है। बताइए, मैं आपकी कैसे मदद करूँ?"
+        "{institution_name} में कॉल करने के लिए धन्यवाद, मैं {persona_name} बोल रही हूँ। बता दूँ, मैं एक "
+        "एआई असिस्टेंट हूँ और यह कॉल रिकॉर्ड हो रही है। बताइए, क्या मदद करूँ?"
     ),
     Language.MALAYALAM: (
-        "{institution_name}-ലേക്ക് വിളിച്ചതിന് നന്ദി. ഞാൻ {persona_name}, ഒരു വെർച്വൽ അസിസ്റ്റന്റ് ആണ്. "
-        "ഈ കോൾ റെക്കോർഡ് ചെയ്യുന്നുണ്ട്. ഞാൻ എങ്ങനെ സഹായിക്കണം?"
+        "{institution_name}-ലേക്ക് വിളിച്ചതിന് നന്ദി, ഞാൻ {persona_name} ആണ്. ഞാനൊരു എഐ അസിസ്റ്റന്റ് ആണ്, "
+        "ഈ കോൾ റെക്കോർഡ് ചെയ്യുന്നുണ്ട്. പറയൂ, എന്താണ് അറിയേണ്ടത്?"
     ),
 }
 
@@ -189,6 +190,22 @@ def build_instructions(
         knowledge_pack=knowledge_pack or "(empty: say a counsellor will confirm any detail)",
         call_context=context,
     )
+
+
+def campaign_sources(spec: CampaignSpec, *, template_title: str, template_description: str) -> list[str]:
+    """The campaign's own text in the instructions, which the agent may quote figures from.
+
+    Not the prompt's wording: its examples ("for example 85,000") are not facts about anything.
+    """
+    return [
+        spec.institution_name or "",
+        f"{template_title}: {template_description}",
+        spec.goal.description,
+        spec.goal.success_definition,
+        *spec.script.questions,
+        *spec.script.guardrails,
+        f"{max(1, spec.calling.soft_wrap_seconds // 60)} minutes",
+    ]
 
 
 def keyterms(spec: CampaignSpec, fields: Mapping[str, Any], knowledge_pack: str) -> list[str]:

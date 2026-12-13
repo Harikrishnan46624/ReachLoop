@@ -157,6 +157,7 @@ class PlatformCallerIdOut(BaseModel):
     number_e164: str | None  # None while the platform has no calling number set up
     series: str | None  # "140" or "1600"; None for a number in neither series
     declared: bool
+    any_series: bool  # True: calls for every campaign type whatever its series
     trunks_configured: bool  # False while the platform has no Sarvam calling connection to call on
 
 

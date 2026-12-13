@@ -74,6 +74,7 @@ class DialFacts:
     attempts_made: int
     tried_bands: frozenset[str]
     is_requested_callback: bool = False  # the person named this time; band rotation does not apply
+    caller_id_any_series: bool = False  # the number may call whatever its series
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +110,10 @@ def _standing_blocks(facts: DialFacts, now: datetime) -> list[Block]:
         blocks.append(Block.CONTACT_INVALID)
     if facts.opted_out:
         blocks.append(Block.OPTED_OUT)
-    if facts.caller_id_series != REQUIRED_SERIES[facts.campaign_type].value:
+    if (
+        not facts.caller_id_any_series
+        and facts.caller_id_series != REQUIRED_SERIES[facts.campaign_type].value
+    ):
         blocks.append(Block.CALLER_ID_SERIES_MISMATCH)
     if not facts.caller_id_declared:
         blocks.append(Block.CALLER_ID_NOT_DECLARED)

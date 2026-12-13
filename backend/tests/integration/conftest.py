@@ -70,6 +70,7 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
     return Settings(
         platform_caller_number=None,
         platform_caller_declaration_ref=None,
+        platform_caller_any_series=False,
         sarvam_agents_api_key=None,
         sarvam_org_id=None,
         sarvam_workspace_id=None,
@@ -91,6 +92,8 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
         whatsapp_verify_token=None,
         # The rule-only conversation; test_whatsapp_assistant.py turns the assistant on itself.
         whatsapp_assistant=False,
+        # Tests fire requests faster than any client; the limiter has its own tests.
+        rate_limit_per_minute=0,
     )
 
 

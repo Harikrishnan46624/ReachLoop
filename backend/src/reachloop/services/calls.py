@@ -33,7 +33,7 @@ from reachloop.domain.calls.transcript import Transcript
 from reachloop.domain.campaigns.spec import CampaignSpec, SystemTrigger
 from reachloop.domain.compliance.windows import band_at, next_band_start
 from reachloop.security.crypto import FieldCipher
-from reachloop.services.common import Actor, KeyRing, conflict, invalid, not_found
+from reachloop.services.common import Actor, KeyRing, audit, conflict, invalid, not_found
 from reachloop.services.followup_plans import enqueue_playbook
 from reachloop.services.opt_outs import block_phone_hash
 
@@ -90,6 +90,18 @@ class CallReport:
     transcript: Transcript | None = None
     callback_at: datetime | None = None
     turn_latency: dict[str, Any] | None = None
+    # A sweep closing an attempt whose result never came: always a platform failure.
+    swept: bool = False
+
+
+def swept_placeholder(attempt: CallAttempt) -> bool:
+    """The attempt holds only a sweep's platform failure, which the real result may replace."""
+    return attempt.swept_at is not None and attempt.system_outcome == SystemOutcome.PLATFORM_FAILURE.value
+
+
+def awaiting_result(attempt: CallAttempt) -> bool:
+    """The call's real result has not been recorded yet."""
+    return attempt.system_outcome is None or swept_placeholder(attempt)
 
 
 async def load_spec(session: AsyncSession, version_id: uuid.UUID) -> tuple[CampaignVersion, CampaignSpec]:
@@ -191,10 +203,15 @@ class CallService:
         )
         if attempt is None:
             raise not_found("Call attempt")
+        if report.swept and report.system_outcome is not SystemOutcome.PLATFORM_FAILURE:
+            raise invalid("sweep_outcome", "A sweep records only a platform failure.")
+        late = False
         if attempt.system_outcome is not None:
             if attempt.system_outcome == report.system_outcome.value:
                 return attempt  # the same report again: nothing more to do
-            raise conflict("result_recorded", "This call attempt already has a different result.")
+            if report.swept or not swept_placeholder(attempt):
+                raise conflict("result_recorded", "This call attempt already has a different result.")
+            late = True  # the real result, after a sweep gave up waiting for it
 
         outcome = report.system_outcome
         if outcome is SystemOutcome.CONNECTED and report.transcript is None:
@@ -218,14 +235,43 @@ class CallService:
         attempt.turn_latency = report.turn_latency
         if report.answered_at is not None:
             attempt.duration_seconds = max(int((report.ended_at - report.answered_at).total_seconds()), 0)
+        if report.swept:
+            attempt.swept_at = now
+
+        # A late result schedules the person's next step only when no later call to them has
+        # been placed since the sweep; otherwise that call's result decides it. What the person
+        # said is kept either way: transcript, analysis, and a do-not-call block.
+        reschedule = True
+        if late:
+            later = await session.scalar(
+                select(CallAttempt.id)
+                .where(
+                    CallAttempt.campaign_id == attempt.campaign_id,
+                    CallAttempt.contact_id == attempt.contact_id,
+                    CallAttempt.created_at > attempt.created_at,
+                )
+                .limit(1)
+            )
+            reschedule = later is None
+            audit(
+                session,
+                workspace_id,
+                actor,
+                "call.result_after_sweep",
+                target_type="call_attempt",
+                target_id=attempt.id,
+                data={"system_outcome": outcome.value, "rescheduled": reschedule},
+            )
 
         _, spec = await load_spec(session, attempt.campaign_version_id)
         link = await campaign_link(session, attempt.campaign_id, attempt.contact_id, for_update=True)
-        link.last_attempt_at = report.ended_at
+        if reschedule:
+            link.last_attempt_at = report.ended_at
         if outcome in USES_ATTEMPT:
             # The call happened, so a requested callback time is used up. A trunk or platform
             # failure keeps it: the retry is still the callback the person asked for.
-            link.callback_at = None
+            if reschedule:
+                link.callback_at = None
             link.attempts += 1
             if attempt.band and attempt.band not in link.tried_bands:
                 link.tried_bands = [*link.tried_bands, attempt.band]
@@ -233,7 +279,10 @@ class CallService:
         playbook_trigger: str | None = None
         if outcome is SystemOutcome.CONNECTED:
             await _enqueue_analysis(session, attempt, now)
-            _set_open(link, "in_progress", None)
+            if reschedule:
+                _set_open(link, "in_progress", None)
+        elif not reschedule and outcome is not SystemOutcome.DO_NOT_CALL:
+            pass  # a later call to this person decides what happens next
         elif outcome in UNREACHED:
             next_try = None
             if link.attempts < spec.calling.max_attempts:

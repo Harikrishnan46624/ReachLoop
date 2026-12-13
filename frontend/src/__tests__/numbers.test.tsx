@@ -115,6 +115,7 @@ describe("Caller IDs", () => {
     number_e164: "+911409876543",
     series: "140",
     declared: true,
+    any_series: false,
     trunks_configured: true,
   };
   const workspace = { id: "w", name: "Greenfield", plan: "pilot", regulated_entity: false, a2p_declaration_ref: "A" };

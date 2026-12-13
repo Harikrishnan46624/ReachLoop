@@ -290,6 +290,8 @@ export interface PlatformCallerId {
   /** Null for a number in neither the 140 nor the 1600 series. */
   series: "140" | "1600" | null;
   declared: boolean;
+  /** True: the number calls for every campaign type whatever its series. */
+  any_series: boolean;
   /** False while ReachLoop has no outbound trunk to call on. */
   trunks_configured: boolean;
 }

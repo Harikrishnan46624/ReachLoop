@@ -7,10 +7,13 @@ validated and recorded before it runs, and every write is idempotent on the atte
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -23,6 +26,7 @@ from reachloop.agent.behaviour import (
     TranscriptRecorder,
     build_instructions,
     call_context,
+    campaign_sources,
     conversation_outcome,
     keyterms,
     opening_language,
@@ -53,6 +57,7 @@ from reachloop.costs.rates import rate_card
 from reachloop.db.models import (
     CallAttempt,
     CampaignContact,
+    CampaignVersion,
     ConsentRecord,
     Contact,
     KnowledgeSet,
@@ -62,17 +67,25 @@ from reachloop.db.models import (
     VisitSlot,
 )
 from reachloop.domain.calls.results import SystemOutcome
-from reachloop.domain.calls.transcript import Speaker, ToolCall
+from reachloop.domain.calls.transcript import Speaker, ToolCall, Transcript
 from reachloop.domain.campaigns.spec import CampaignSpec, ToolName
 from reachloop.domain.campaigns.templates import TemplateRegistry
 from reachloop.domain.compliance.eligibility import Block, callback_blocks
 from reachloop.domain.compliance.rules import IST
+from reachloop.domain.grounding import allowed_figures, figure_label, unsourced_statements
 from reachloop.domain.languages import Language
 from reachloop.llm.registry import model_registry
-from reachloop.prompts import prompt_registry
+from reachloop.prompts import Prompt, prompt_registry
 from reachloop.security.agent_tokens import issue_agent_token
 from reachloop.services.billing import call_charge, charge, voice_rate
-from reachloop.services.calls import MAX_CALLBACK_AHEAD, CallReport, CallService, load_spec, masked_from_last4
+from reachloop.services.calls import (
+    MAX_CALLBACK_AHEAD,
+    CallReport,
+    CallService,
+    awaiting_result,
+    load_spec,
+    masked_from_last4,
+)
 from reachloop.services.common import Actor, KeyRing, audit, conflict, not_found
 from reachloop.services.contact_memory import call_memory_text
 from reachloop.services.dial_facts import attempt_number, dialing_number, load_dial_facts, platform_number
@@ -100,6 +113,27 @@ _REFUSALS = {
     Block.NO_CONSENT: "We cannot call back without the person's consent.",
     Block.OPTED_OUT: "This number has asked not to be called.",
 }
+
+
+_ISO_TIME = re.compile(r"(\d)T(\d)")
+
+
+def _readable_times(text: str) -> str:
+    """ "2026-12-12T10:30" as "2026-12-12 10:30", so the hour reads as a figure."""
+    return _ISO_TIME.sub(r"\1 \2", text)
+
+
+@dataclass(frozen=True)
+class CallMaterial:
+    pack: str
+    language: Language
+    opening: str
+    context: str
+    prompt: Prompt
+    instructions: str
+    # Where every figure the agent states must come from: the pack, the call context, the
+    # opening and the campaign's own text, not the prompt's wording.
+    sources: tuple[str, ...]
 
 
 class ToolRefused(Exception):
@@ -174,40 +208,9 @@ class AgentCallService:
         )
         cipher = await self._keyring.cipher(session, attempt.workspace_id)
         call_to = cipher.decrypt_text(contact.phone_ciphertext, "contact.phone")
-
-        pack = ""
-        if spec.knowledge.knowledge_set_id is not None:
-            knowledge = await session.get(KnowledgeSet, spec.knowledge.knowledge_set_id)
-            if knowledge is not None and knowledge.status == "approved":
-                pack = knowledge_pack(knowledge, max_tokens=spec.knowledge.max_pack_tokens)
-
-        template = self._templates.get(version.template_key, version.template_version)
-        language = opening_language(spec, contact.language)
-        if inbound:
-            language, opening = render_inbound_opening(spec, language)
-        else:
-            opening = render_opening(spec, language, contact.name, contact.fields)
-        context_text = call_context(
-            spec,
-            contact_name=contact.name,
-            fields=contact.fields,
-            subject_is_minor=contact.subject_is_minor,
-            now=now,
-            memory=await call_memory_text(session, cipher, contact.id, attempt.campaign_id, now=now),
-        )
-        prompt = (
-            prompt_registry().get("voice_agent_inbound", self._settings.agent_inbound_prompt_version)
-            if inbound
-            else prompt_registry().get("voice_agent", self._settings.agent_prompt_version)
-        )
-        instructions = build_instructions(
-            prompt,
-            spec,
-            template_title=template.meta.title,
-            template_description=template.meta.description,
-            knowledge_pack=pack,
-            context=context_text,
-        )
+        material = await self._material(session, attempt, version, spec, contact, now=now)
+        pack, language, opening = material.pack, material.language, material.opening
+        prompt, instructions = material.prompt, material.instructions
         # A caller ID on a Sarvam connection of its own (its trunk_ref) calls over that connection;
         # the platform's number and a caller ID without one use the platform's connection.
         connection = None
@@ -247,7 +250,7 @@ class AgentCallService:
                 soft_wrap_seconds=spec.calling.soft_wrap_seconds,
                 hard_stop_seconds=spec.calling.hard_stop_seconds,
             ),
-            grounding_sources=[pack, context_text, opening],
+            grounding_sources=list(material.sources),
             farewell={lang: FAREWELL.get(Language(lang), FAREWELL[Language.ENGLISH]) for lang in languages},
             subject_is_minor=contact.subject_is_minor,
             expires_at=now + timedelta(seconds=30 + spec.calling.hard_stop_seconds) + TOKEN_GRACE,
@@ -552,6 +555,120 @@ class AgentCallService:
             )
         return {"recorded": True}
 
+    async def _material(
+        self,
+        session: AsyncSession,
+        attempt: CallAttempt,
+        version: CampaignVersion,
+        spec: CampaignSpec,
+        contact: Contact,
+        *,
+        now: datetime,
+    ) -> CallMaterial:
+        """What the agent is given for a call: its knowledge pack, opening and instructions."""
+        pack = ""
+        if spec.knowledge.knowledge_set_id is not None:
+            knowledge = await session.get(KnowledgeSet, spec.knowledge.knowledge_set_id)
+            if knowledge is not None and knowledge.status == "approved":
+                pack = knowledge_pack(knowledge, max_tokens=spec.knowledge.max_pack_tokens)
+
+        inbound = attempt.direction == "inbound"
+        template = self._templates.get(version.template_key, version.template_version)
+        language = opening_language(spec, contact.language)
+        if inbound:
+            language, opening = render_inbound_opening(spec, language)
+        else:
+            opening = render_opening(spec, language, contact.name, contact.fields)
+        cipher = await self._keyring.cipher(session, attempt.workspace_id)
+        context_text = call_context(
+            spec,
+            contact_name=contact.name,
+            fields=contact.fields,
+            subject_is_minor=contact.subject_is_minor,
+            now=now,
+            memory=await call_memory_text(session, cipher, contact.id, attempt.campaign_id, now=now),
+        )
+        prompt = (
+            prompt_registry().get("voice_agent_inbound", self._settings.agent_inbound_prompt_version)
+            if inbound
+            else prompt_registry().get("voice_agent", self._settings.agent_prompt_version)
+        )
+        instructions = build_instructions(
+            prompt,
+            spec,
+            template_title=template.meta.title,
+            template_description=template.meta.description,
+            knowledge_pack=pack,
+            context=context_text,
+        )
+        sources = (
+            pack,
+            context_text,
+            opening,
+            *campaign_sources(
+                spec, template_title=template.meta.title, template_description=template.meta.description
+            ),
+        )
+        return CallMaterial(pack, language, opening, context_text, prompt, instructions, sources)
+
+    # --- Figures check ------------------------------------------------------------------------
+
+    async def _check_figures(
+        self, session: AsyncSession, attempt: CallAttempt, transcript: Transcript, *, now: datetime
+    ) -> int:
+        """Flag a call on which the agent stated figures that none of its sources give.
+
+        Sarvam runs the model, so a figure cannot be replaced before it is spoken. Instead the
+        agent's turns are checked at hang-up against what it was given (rebuilt as at the call's
+        start), the tool results and the person's own words, and a counsellor gets a review task
+        to correct anything wrong with the person. Returns the number of sentences flagged.
+        """
+        version, spec = await load_spec(session, attempt.campaign_version_id)
+        contact = await session.get(Contact, attempt.contact_id)
+        if contact is None:
+            return 0
+        started = attempt.started_at or transcript.started_at
+        material = await self._material(session, attempt, version, spec, contact, now=started)
+        sources = [
+            *material.sources,
+            *(
+                _readable_times(json.dumps(call.result, ensure_ascii=False, default=str))
+                for call in transcript.tool_calls
+                if call.result
+            ),
+            *(turn.text for turn in transcript.turns if turn.speaker is Speaker.CALLER),
+        ]
+        found = unsourced_statements(
+            (turn.text for turn in transcript.turns if turn.speaker is Speaker.AGENT),
+            allowed_figures(sources),
+        )
+        if not found:
+            return 0
+        values = sorted({value for statement in found for value in statement.figures})
+        listed = ", ".join(figure_label(value) for value in values[:6])
+        session.add(
+            Task(
+                workspace_id=attempt.workspace_id,
+                contact_id=attempt.contact_id,
+                campaign_id=attempt.campaign_id,
+                kind="review",
+                reason=f"Check the call: the agent said figures its sources do not give ({listed})"[:200],
+                due_at=now + QUESTION_TASK_DUE,
+                created_at=now,
+            )
+        )
+        # Counts only: the figures themselves may be personal data.
+        audit(
+            session,
+            attempt.workspace_id,
+            AGENT,
+            "call.unsourced_figures",
+            target_type="call_attempt",
+            target_id=attempt.id,
+            data={"sentences": len(found), "figures": len(values)},
+        )
+        return len(found)
+
     # --- Sarvam's result ----------------------------------------------------------------------
 
     async def sarvam_result(
@@ -591,7 +708,7 @@ class AgentCallService:
             recorder.tool_calls = tool_calls[:100]
             transcript = recorder.build(ended_at=now, end_reason=f"sarvam:{payload.status}"[:100])
 
-        if attempt.system_outcome is None:
+        if awaiting_result(attempt):
             audit(
                 session,
                 attempt.workspace_id,
@@ -651,7 +768,7 @@ class AgentCallService:
         )
         if attempt is None:
             raise not_found("Call attempt")
-        first_report = attempt.system_outcome is None
+        first_report = awaiting_result(attempt)
         report = CallReport(
             system_outcome=result.system_outcome,
             ended_at=result.ended_at,
@@ -680,6 +797,12 @@ class AgentCallService:
             )
         if first_report and result.usage is not None:
             await self._record_usage(session, attempt, result.usage)
+        if first_report and talked and result.transcript is not None:
+            try:
+                async with session.begin_nested():  # a fault here never loses the call's result
+                    await self._check_figures(session, attempt, result.transcript, now=now)
+            except Exception:
+                logger.exception("figure check failed for attempt %s", attempt.id)
         return attempt
 
     async def _record_usage(self, session: AsyncSession, attempt: CallAttempt, usage: UsageReport) -> None:

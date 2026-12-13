@@ -548,6 +548,9 @@ class CallAttempt(Base):
     answered_at: Mapped[datetime | None]
     ended_at: Mapped[datetime | None]
     duration_seconds: Mapped[int | None]
+    # Set when a sweep closed the attempt as a platform failure because no result came in time.
+    # The real result, if it still arrives, replaces that placeholder (see CallService).
+    swept_at: Mapped[datetime | None]
     cost_inr: Mapped[Decimal | None]
     recording_key: Mapped[str | None] = mapped_column(String(300))
     turn_latency: Mapped[dict[str, Any] | None]

@@ -12,7 +12,7 @@ The roadmap in the technical design has four phases. Phases 1 and 2 are built, a
 | Contact imports | Done: CSV and Excel upload, column mapping, E.164 numbers, de-duplication, minor flag, DND and opt-out checks, WhatsApp opt-in column |
 | Compliance checks | Done: calling windows, retry bands, 7-day enquiry clock, DND, opt-out, caller-ID series, publish gate |
 | Voice spike for Gate 1 (test calls in 3 languages inside the latency budget) | Ready to run, not run: needs the agent app set up on Sarvam Voice Agents and a calling number that passes the dial checks |
-| A calling number on Sarvam, caller IDs declared | Business task, outside the code: a number is bought (+91 80642 71393), but it is not a 140- or 1600-series number |
+| A calling number on Sarvam, caller IDs declared | Business task, outside the code: a number is bought (+91 80642 71393), an 080 landline allowed for every campaign type by `REACHLOOP_PLATFORM_CALLER_ANY_SERIES=true`; its DLT declaration reference is still a placeholder |
 
 | Phase 2 item | State |
 | --- | --- |
@@ -21,15 +21,15 @@ The roadmap in the technical design has four phases. Phases 1 and 2 are built, a
 | Knowledge | Done: document upload (PDF, Word, Excel, CSV, text), chunking, embeddings, hybrid search, fact-sheet drafting with a figure check, human approval |
 | WhatsApp, tasks | Built: the platform's number by default, or a workspace's own connected number; Cloud API adapter, template sync, signed webhooks routed to the right workspace, delivery statuses, inbound replies (STOP, call me back, free text), opt-in captured at import or on the call. A library of seven ready-made templates with quick-reply buttons, interactive replies (lists, reply buttons, map pins, brochure PDFs, link buttons) that book, move and cancel visits in a few taps, and two WhatsApp Flows. Counsellor tasks done. Not yet sending from a real number |
 | Billing and reporting | Done: prepaid credits at ₹5 per connected minute, per-second billing, campaign funnel, CSV export; cost to serve recorded for every step and rolled up per journey and campaign |
-| Evaluation suite | Built: analyser (18 labelled calls), retrieval (20 questions) and conversation (8 situations × 3 languages) evaluations with release gates. Offline modes pass and run in CI; the live runs need a working Sarvam key |
+| Evaluation suite | Built: analyser (18 labelled calls), retrieval (20 questions), conversation (9 situations × 3 languages) and WhatsApp assistant (19 labelled messages in 3 languages) evaluations with release gates. Offline modes pass and run in CI; no live run yet |
 | Gate 2: evaluation passes, legal review | Open: needs the live evaluation runs, native-speaker review and the legal sign-off |
 
 ### What Gate 2 still needs
 
 These need accounts or people, not code:
 
-1. **A working Sarvam API key**, then the live evaluations: `python -m reachloop.evals.conversations`, `python -m reachloop.evals.call_analysis` and, with a BGE-M3 embeddings server, `python -m reachloop.evals.retrieval`. Review the analyser's mistakes, then write its baseline with `--write-baseline`.
-2. **The agent app on Sarvam Voice Agents** (see [The Sarvam agent app](#the-sarvam-agent-app)) and a calling number on a Sarvam connection that passes the dial checks: 140-series for promotional campaigns, 1600-series for service ones, declared. The number bought so far, +91 80642 71393, is an ordinary 080 landline in neither series, so every campaign is blocked from calling from it. Then the Gate 1 test calls in English, Hindi and Malayalam, measuring turn latency against the 900 ms p50 target.
+1. **A working Sarvam API key**, then the live evaluations: `python -m reachloop.evals.conversations`, `python -m reachloop.evals.call_analysis`, `python -m reachloop.evals.whatsapp_assistant` and, with a BGE-M3 embeddings server, `python -m reachloop.evals.retrieval`. Review the analyser's mistakes, then write its baseline with `--write-baseline`.
+2. **The agent app on Sarvam Voice Agents** (see [The Sarvam agent app](#the-sarvam-agent-app)) and a calling number on a Sarvam connection that passes the dial checks: 140-series for promotional campaigns, 1600-series for service ones, declared. The number bought so far, +91 80642 71393, is an ordinary 080 landline in neither series; `REACHLOOP_PLATFORM_CALLER_ANY_SERIES=true` lets it call for every campaign type, but it still needs its real DLT declaration reference in `REACHLOOP_PLATFORM_CALLER_DECLARATION_REF` (a placeholder is set for development) before any real enquiry is called. Then the Gate 1 test calls in English, Hindi and Malayalam, measuring turn latency against the 900 ms p50 target.
 3. **The platform's WhatsApp Business number** on the Cloud API or a provider with the same API, with a working system-user token and the follow-up templates approved. Workspaces without a number of their own send from it.
 4. **Native-speaker review** of everything written in Hindi and Malayalam: the opening lines in the Admissions template, the STOP and "call me back" phrases in `domain/replies.py`, the counsellor and farewell lines in `agent/behaviour.py`, the conversation scenarios and the Hindi and Malayalam analyser cases. Listen to the chosen voices in `agent/voices.yaml` on narrowband calls.
 5. **Legal review**, including whether a "call me back" reply on WhatsApp counts as consent for a call after the 7-day enquiry window, and the AI disclosure wording.
@@ -73,6 +73,7 @@ The voice agent is an app on Sarvam Voice Agents (apps.sarvam.ai). Set it up onc
 3. **The prompt** is `{{call_instructions}}` and nothing else. ReachLoop builds the instructions from the versioned prompt in `prompts/voice_agent/`, so prompt changes stay in this repository and go through the evaluations.
 4. **Tools.** Add each tool class in `backend/src/reachloop/agent/sarvam_tools.py`. Each one forwards its call to the agent API, which holds the rules.
 5. **Settings.** Starting language from the call (the dialler sets it). Allow the campaign's languages and pick a voice for each that matches `agent/voices.yaml`. Voicemail off. Maximum call length no longer than the campaign's hard stop (8 minutes by default).
+   How natural the call sounds depends on these settings as much as on the prompt, and none of them can be set per call. Starting points to confirm by listening to test calls: Bulbul V4 for every language, with a conversational voice (Bulbul V3, still in `voices.yaml` for Malayalam, reached end of life on 30 November 2026); speaking speed near 1.0x; **Let callers interrupt** on, with **Eagerness to respond** at Normal; temperature at the default 0.3; and **Background sound** "Quiet office" at a low volume. Pauses before replies are the clearest sign of a machine on a call, so keep tool calls fast.
 6. **Commit a version** and put its number in `REACHLOOP_SARVAM_APP_VERSION`, with the org, workspace and app ids and the Voice Agents API key in the other `REACHLOOP_SARVAM_*` settings.
 7. **Reachable API.** Set `REACHLOOP_PUBLIC_API_URL` to a public HTTPS address of the API: Sarvam calls it for every tool call and posts every result to `/v1/webhooks/sarvam/calls`.
 
@@ -90,7 +91,7 @@ From the console: open the campaign, **Phone** tab, **Test call**. It offers the
 
 ### Incoming calls: people call the platform's number
 
-A landline cannot call people for a campaign, but anyone may call it. In the console, a campaign's **Phone** tab › **Incoming calls** › **Answer calls with this campaign** snapshots the draft (every publish check except the calling number's) into an archived `[inbound] <name>` campaign, and the agent answers calls to `REACHLOOP_PLATFORM_CALLER_NUMBER` with that campaign's persona, knowledge, languages and tools. One workspace answers a number. A caller becomes a contact on their first call; the call is recorded, analysed and followed up like an outbound one, and charged per connected minute. Callers are never dialled back automatically. When credit is below `REACHLOOP_MIN_CREDIT_BALANCE_INR`, or the line is off, callers hear that the line cannot take calls and nothing is recorded. The agent follows the `voice_agent_inbound` prompt, and opens with "Thank you for calling …, I'm …, a virtual assistant, and this call is recorded" (English, Hindi, Malayalam; the last two await native-speaker review).
+A landline cannot call people for a campaign, but anyone may call it. In the console, a campaign's **Phone** tab › **Incoming calls** › **Answer calls with this campaign** snapshots the draft (every publish check except the calling number's) into an archived `[inbound] <name>` campaign, and the agent answers calls to `REACHLOOP_PLATFORM_CALLER_NUMBER` with that campaign's persona, knowledge, languages and tools. One workspace answers a number. A caller becomes a contact on their first call; the call is recorded, analysed and followed up like an outbound one, and charged per connected minute. Callers are never dialled back automatically. When credit is below `REACHLOOP_MIN_CREDIT_BALANCE_INR`, or the line is off, callers hear that the line cannot take calls and nothing is recorded. The agent follows the `voice_agent_inbound` prompt, and opens with "Thanks for calling …, this is …. I'm an AI assistant, and this call is recorded. How can I help?" (English, Hindi, Malayalam; the last two await native-speaker review).
 
 Set up once on Sarvam (the docs do not describe the on-start API's request and response, so check these against the dashboard):
 
@@ -131,9 +132,9 @@ Set up once on Sarvam (the docs do not describe the on-start API's request and r
 | `end_call` | Says goodbye and hangs up, even if the API does not answer |
 
 5. When the call ends, Sarvam posts its result to `POST /v1/webhooks/sarvam/calls`: the status (connected, no answer, busy, failed), the connected seconds and the transcript. Sarvam does not sign these webhooks, so the result is accepted only with the attempt's token, which the dialler put in the webhook metadata and Sarvam echoes back. A connected call's outcome comes from its logged tool calls: do-not-call, else a callback unless a visit was booked, else the analyser decides. A failed call whose reason is on Sarvam's or the carrier's side is retried without using one of the contact's attempts; any other failure uses one.
-6. The control plane records the result, charges connected seconds at ₹5 a minute (billed per second, rounded up to the paisa), and records the cost of the Sarvam agent and line per connected minute. A charge is keyed on the attempt, so a repeated delivery never charges twice. `POST /v1/agent/attempts/{id}/result` still accepts a result from any agent holding the token.
+6. The control plane records the result, checks every figure the agent spoke against what it was given (the knowledge pack, the call context, the opening, the campaign's own text, the tool results and the person's own words) and gives a counsellor a review task for any figure with no source, charges connected seconds at ₹5 a minute (billed per second, rounded up to the paisa), and records the cost of the Sarvam agent and line per connected minute. A charge is keyed on the attempt, so a repeated delivery never charges twice. `POST /v1/agent/attempts/{id}/result` still accepts a result from any agent holding the token.
 
-Someone in several running campaigns is never rung twice at once: while a call to them may still be going on, the dialler passes over them. The dialler also sweeps attempts with no result after 10 minutes as platform failures, pauses a run when credit runs out, and pauses it when more than 2% of at least 50 answered calls opt out.
+Someone in several running campaigns is never rung twice at once: while a call to them may still be going on, the dialler passes over them. The dialler also sweeps attempts with no result 10 minutes after their hard stop as platform failures (the attempt's `swept_at` is set); if Sarvam's result still arrives while the call's token is valid, it replaces that placeholder, so the transcript, the charge, the analysis and any do-not-call request are kept. When another call to the person was placed in between, that later call decides what happens next. The dialler also pauses a run when credit runs out, and pauses it when more than 2% of at least 50 answered calls opt out.
 
 ## Own number or the platform's
 
@@ -145,7 +146,7 @@ A workspace can bring its own numbers, or use the platform's. Both channels work
 | WhatsApp | Connect a WhatsApp Business number in Settings > WhatsApp (`PUT /v1/whatsapp-account`); `DELETE` goes back to the platform's | Send from the `REACHLOOP_WHATSAPP_*` number. `GET /v1/whatsapp-number` shows which number is in use |
 
 - **Nothing switches on its own.** A campaign that attaches caller IDs never falls back to the platform's number, even when none of them is active. A disconnected WhatsApp number is not replaced silently: the workspace goes back to the platform's number only when someone disconnects its own.
-- **The same rules apply to both.** The platform's calling number passes the same publish and dial checks as a workspace's: 140-series for promotional campaigns, 1600-series for service campaigns, and declared (`REACHLOOP_PLATFORM_CALLER_DECLARATION_REF`). Its series comes from the number itself, so a number in neither series, such as a non-Indian one, blocks every campaign that would use it.
+- **The same rules apply to both.** The platform's calling number passes the same publish and dial checks as a workspace's: 140-series for promotional campaigns, 1600-series for service campaigns, and declared (`REACHLOOP_PLATFORM_CALLER_DECLARATION_REF`). Its series comes from the number itself, so a number in neither series, such as a non-Indian one, blocks every campaign that would use it. `REACHLOOP_PLATFORM_CALLER_ANY_SERIES=true` lifts the series rule for the platform's number only (for example an ordinary 080 landline); it must still be declared.
 - **Replies to a workspace's own WhatsApp number** reach the platform only when that number's WhatsApp Business account is subscribed to the platform's Meta app, whose app secret signs the webhooks. Templates for it are synced from its own business account. A number the workspace disconnects stays on record, with its token erased, so a STOP sent to it is still honoured.
 
 ## After a call
@@ -246,11 +247,23 @@ These are the platform's own figures (vendor prices and margin), so the workspac
 | Agent (per-call token) | `/v1/agent/attempts/{id}/context`, `/tools/{name}`, `/result` |
 | Webhooks | `GET` and `POST /v1/webhooks/whatsapp`; Sarvam: `/v1/webhooks/sarvam/calls`, `/v1/webhooks/sarvam/inbound/start` (inbound key), `/v1/webhooks/sarvam/inbound` |
 
+## Containers
+
+`backend/Dockerfile` builds one image for the API, the worker and the dialler (build it from the repository root); `frontend/Dockerfile` builds the console, served by nginx, which forwards `/v1` to the API on the same origin. To run the whole stack locally from the images:
+
+```powershell
+docker compose --profile stack up -d --build    # console on http://127.0.0.1:8080, API on :8000
+```
+
+This migrates the database first, then starts the API, worker, dialler and console against the Compose PostgreSQL, with settings from `.env`. The worker and dialler act on whatever is in that database, so against a database with running campaigns and real numbers they send messages and place calls. Start only `api web` to look around.
+
+The API answers `/healthz` while the process is up (liveness) and `/readyz` only while the database answers within 2 seconds (readiness): point the orchestrator's probes at them. Every request body is capped at `REACHLOOP_MAX_REQUEST_BYTES` (21 MB) before it is read, and each API key, agent token or unauthenticated address gets `REACHLOOP_RATE_LIMIT_PER_MINUTE` requests a minute (600, bursts of `REACHLOOP_RATE_LIMIT_BURST`, 60); webhooks and health checks are not limited. The images refuse `REACHLOOP_ENV=prod` like the processes do, until production key management and object storage exist.
+
 ## Tests, CI and evaluations
 
 ```powershell
 cd backend
-.venv\Scripts\pytest                   # 310 tests
+.venv\Scripts\pytest                   # unit and integration tests
 .venv\Scripts\ruff check .
 .venv\Scripts\ruff format --check .
 .venv\Scripts\alembic check            # the migrations match the models
@@ -258,15 +271,16 @@ cd backend
 
 Unit tests need nothing. Integration tests run against the `reachloop_test` database in the Compose service and skip if it is down. They check that the database itself enforces workspace isolation and append-only history, and drive whole flows over HTTP: import to publish; the post-call loop (hot lead, low-confidence review, unanswered retries, do-not-call, a model outage); and the MVP loop (run approval, dialler, every agent tool, billing, analytics and export, stale attempts, dispatch failures, running out of credit, WhatsApp webhooks and template sync, knowledge approval and search, cross-workspace isolation); WhatsApp conversations (booking, moving and cancelling a visit in taps, directions, the brochure, the menu, both Flows, the service window and opt-outs); and the WhatsApp assistant (grounded answers, a call booked from a message, a burst answered once, STOP and a pause never reaching the model, an outage, a repaired answer, and the memory carried into the call and back).
 
-`.github/workflows/ci.yml` runs lint, the migration check, an import check of the agent worker, every test and the offline evaluations on each push and pull request.
+`.github/workflows/ci.yml` runs lint, the migration check, an import check of the agent's tools, every test and the offline evaluations on each push and pull request, and checks the web console's formatting, types and tests and builds it.
 
 | Evaluation | Offline (CI, free) | Live (by hand) | Live gate |
 | --- | --- | --- | --- |
 | Analyser: `reachloop.evals.call_analysis` | `--oracle` checks the 18 labelled calls and the scoring | Runs the analysis model | Label accuracy ≥ 90%, no invalid answer, no more than 1 point below `baseline.json` |
 | Retrieval: `reachloop.evals.retrieval` | `--offline` with the hashing embedder; also an integration test | Needs the BGE-M3 embeddings server | Recall@3 ≥ 0.9, p95 ≤ 300 ms |
-| Conversations: `reachloop.evals.conversations` | `--oracle` checks the scenarios and the simulated control plane | Runs the voice agent's model with the production prompt, knowledge pack and tool schemas | ≥ 90% of scenarios pass, no unsourced figure, ≤ 5% invalid tool calls, ≤ 10% replies over 60 words |
+| Conversations: `reachloop.evals.conversations` | `--oracle` checks the scenarios and the simulated control plane | Runs the voice agent's model with the production prompt, knowledge pack and tool schemas | ≥ 90% of scenarios pass, no unsourced figure, ≤ 5% invalid tool calls, ≤ 10% replies over 60 words, ≤ 5% replies with a stock chatbot phrase |
+| WhatsApp assistant: `reachloop.evals.whatsapp_assistant` | `--oracle` checks the 19 labelled messages and the scoring | Runs each message through `WhatsAppAssistant.ask`: the production prompt, schema, repair round and figure grounding | ≥ 85% of cases pass, ≥ 90% right action, call time and language, no unsourced or forbidden figure, ≤ 5% invalid answers, ≤ 10% replies over 600 characters |
 
-Run the live evaluations on every change to a prompt, a model, a template or the retrieval settings. They spend model credit and print the cost. The conversation evaluation stops at once if the provider rejects the key. Each conversation scenario fixes the caller's lines and checks the tools called and avoided, that the call ends when it should, the figures stated and the length of every reply. The scenarios cover a visit booking, a fee in the knowledge pack, a fee not in it, a callback, do-not-call, a wrong number, a language switch and a prompt injection, each in English, Hindi and Malayalam.
+Run the live evaluations on every change to a prompt, a model, a template or the retrieval settings. They spend model credit and print the cost. The conversation evaluation stops at once if the provider rejects the key. Each conversation scenario fixes the caller's lines and checks the tools called and avoided, that the call ends when it should, the figures stated, that the agent says it is an AI when asked and never claims to be a person, and the length and wording of every reply. The scenarios cover a visit booking, a fee in the knowledge pack, a fee not in it, a callback, do-not-call, a wrong number, a language switch, a prompt injection and a caller asking whether they are talking to a person, each in English, Hindi and Malayalam. `--prompt-version` runs an older or candidate prompt for comparison.
 
 ## Layout
 
@@ -358,23 +372,23 @@ backend/
 ## Known gaps before any real call
 
 - **Never run live:** the Sarvam calling path (placing calls, the result webhook, the agent's tools) and the WhatsApp Cloud API adapter are written against the vendors' documented APIs and tested with fakes. Expect fixes during the Gate 1 test calls.
-- **No figure check while speaking:** Sarvam runs the model, so a figure the model states is no longer replaced before it is spoken when it is not in the knowledge pack or a tool result. The prompt's rules are the only guard. A post-call check of the transcript against the knowledge pack, flagging the call for review, is the next step.
+- **No figure check while speaking:** Sarvam runs the model, so a figure the model states is not replaced before it is spoken. The prompt's rules guard the call; at hang-up every figure the agent spoke is checked against its sources and a counsellor gets a review task to correct any without one. The check reads Sarvam's English transcript, so its false-alarm rate is unknown until the first live calls.
 - **No answering-machine result:** Sarvam reports none for Instant Outbound calls. Keep the app's Voicemail setting off so it never leaves a message; a call a machine answered is recorded as connected and goes to the analyser.
 - **The transcript is Sarvam's English rendering** of each turn, not the words in the language spoken, and turn latency is no longer measured by ReachLoop.
-- **The calling number fails the dial checks:** +91 80642 71393 is an 080 landline, not a 140- or 1600-series number, so no campaign can call from it until a registered number replaces it or the rule is changed with legal advice.
+- **The calling number's series rule is waived:** +91 80642 71393 is an 080 landline, not a 140- or 1600-series number. `REACHLOOP_PLATFORM_CALLER_ANY_SERIES=true` (the operator's decision, 12 Dec 2026) lets it call for every campaign type; confirm this with legal advice and set its real declaration reference before calling real enquiries.
 - **DND scrub:** `TableDndRegistry` reads a local table and treats an unknown number as not registered. It must be replaced by the operator scrub and a daily re-scrub job.
 - **Production adapters:** the API, worker and dialler refuse to start with `REACHLOOP_ENV=prod` until KMS key wrapping and Mumbai-region object storage exist.
 - **Embeddings server:** production retrieval needs an OpenAI-compatible embeddings server with BGE-M3, and the retrieval evaluation's live gate must pass on it.
 - **No evaluation baselines:** the analyser's `baseline.json` and the first live conversation and retrieval reports come from the first live runs.
 - **Idempotency-Key header:** not implemented generically. Imports, opt-outs, bookings, charges and agent results are idempotent by design.
-- **No evaluation for the WhatsApp assistant:** it is tested end to end with a scripted model, but has no labelled conversations or live gate like the voice agent's. Build them before changing its prompt or model, and before a real number goes live.
+- **The WhatsApp assistant's live evaluation has not run:** its labelled messages and gate exist and the offline mode runs in CI. Run it live before changing its prompt or model, and before a real number goes live; its Hindi and Malayalam cases need native-speaker review.
 - **Tasks are workspace-wide:** they are not yet assigned to a counsellor.
-- **No web app in CI:** the checks cover the backend only.
+- **Rate limits are per process:** each API process keeps its own counts (600 requests a minute per key or address, bursts of 60). Put the load balancer's or gateway's limit in front in production, and set `FORWARDED_ALLOW_IPS` to its address so clients are told apart.
 - **Cost lines are estimates until invoices arrive:** Sarvam's ₹3.50 a minute is its published pay-as-you-go price, its billing pulse is assumed to be a minute, and the telephony rate is assumed (₹0.50 a minute). Reconcile all three against the first invoices, then correct `costs/rate_card.yaml`.
 
 ## Next
 
 1. Set up the Sarvam agent app, get a 140- or 1600-series calling number on Sarvam and a WhatsApp number; run the Gate 1 test calls and the live evaluations.
 2. Native-speaker review and legal sign-off for Gate 2.
-3. DND scrub adapter and daily re-scrub; KMS and object storage adapters; the embeddings server.
+3. DND scrub adapter and daily re-scrub; KMS and object storage adapters (the images in `backend/Dockerfile` and `frontend/Dockerfile` run as soon as they exist); the embeddings server.
 4. Phase 3 pilots: grow the evaluation sets from reviewed pilot calls.

@@ -19,6 +19,7 @@ class CallerIdInfo:
     series: str | None  # None for a number in neither the 140 nor the 1600 series
     declared: bool
     active: bool
+    any_series: bool = False  # may call for any campaign type whatever its series
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +77,7 @@ def run_publish_checks(spec: CampaignSpec, ctx: PublishContext) -> list[CheckFai
                     "The platform's calling number has no A2P declaration proof yet. "
                     "Attach a declared caller ID of your own instead.",
                 )
-            if platform.series != required_series:
+            if not platform.any_series and platform.series != required_series:
                 found = f"{platform.series}-series" if platform.series else "in neither series"
                 fail(
                     "caller_id_series_mismatch",

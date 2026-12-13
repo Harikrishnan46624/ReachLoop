@@ -92,6 +92,7 @@ async def test_a_campaign_without_a_caller_id_calls_from_the_platforms_number(
         "number_e164": PLATFORM_CALLER,
         "series": "140",
         "declared": True,
+        "any_series": False,
         "trunks_configured": True,
     }
     preview = (await client.get(f"/v1/campaigns/{campaign_id}/eligibility", headers=h)).json()
@@ -137,6 +138,7 @@ async def test_a_campaign_without_a_caller_id_cannot_publish_while_the_platform_
         "number_e164": None,
         "series": None,
         "declared": False,
+        "any_series": False,
         "trunks_configured": False,
     }
     campaign = (await client.post("/v1/campaigns", json={"name": "No number"}, headers=h)).json()

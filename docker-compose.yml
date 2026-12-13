@@ -19,5 +19,71 @@ services:
       timeout: 3s
       retries: 20
 
+  # The whole stack from the images, behind the "stack" profile so `docker compose up -d postgres`
+  # stays as it was:  docker compose --profile stack up -d --build
+  # The console is then on http://127.0.0.1:8080 and the API on http://127.0.0.1:8000.
+  # Settings come from .env; the database addresses below replace the ones for running locally.
+  migrate:
+    profiles: [stack]
+    build: {context: ., dockerfile: backend/Dockerfile}
+    image: reachloop-backend
+    command: ["alembic", "upgrade", "head"]
+    env_file: [{path: .env, required: false}]
+    environment: &backend-env
+      REACHLOOP_DATABASE_URL: postgresql+asyncpg://reachloop_app:reachloop_app@postgres:5432/reachloop
+      REACHLOOP_ADMIN_DATABASE_URL: postgresql+asyncpg://reachloop:reachloop@postgres:5432/reachloop
+      REACHLOOP_OBJECT_DIR: /app/var/objects
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    profiles: [stack]
+    image: reachloop-backend
+    env_file: [{path: .env, required: false}]
+    environment: *backend-env
+    ports:
+      - "8000:8000"
+    volumes:
+      - objects:/app/var/objects
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  worker:
+    profiles: [stack]
+    image: reachloop-backend
+    command: ["reachloop-worker"]
+    env_file: [{path: .env, required: false}]
+    environment: *backend-env
+    volumes:
+      - objects:/app/var/objects
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  dialler:
+    profiles: [stack]
+    image: reachloop-backend
+    command: ["reachloop-dialler"]
+    env_file: [{path: .env, required: false}]
+    environment: *backend-env
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  web:
+    profiles: [stack]
+    build: {context: frontend}
+    image: reachloop-web
+    environment:
+      REACHLOOP_API_URL: http://api:8000
+    ports:
+      - "8080:80"
+    depends_on:
+      api: {condition: service_healthy}
+
 volumes:
   pgdata:
+  objects:

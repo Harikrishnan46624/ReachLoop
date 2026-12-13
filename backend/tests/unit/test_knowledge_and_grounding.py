@@ -236,7 +236,7 @@ def test_without_a_contact_name_the_opening_asks_for_the_students_parent():
             line = render_opening(spec, language, name, {"student_name": "Ananya"})
             assert "Ananya" in line and "Greenfield Academy" in line and "{" not in line
     line = render_opening(spec, Language.ENGLISH, None, {"student_name": "Ananya"})
-    assert "Ananya's parent or guardian" in line
+    assert "Ananya's parent" in line and "AI assistant" in line and "recorded" in line
 
 
 def test_call_context_says_when_the_contact_name_is_unknown():

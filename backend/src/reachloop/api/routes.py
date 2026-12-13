@@ -270,6 +270,7 @@ async def get_platform_caller_id(ctx: Reader) -> PlatformCallerIdOut:
         number_e164=number.number_e164 if number else None,
         series=number.series if number else None,
         declared=bool(number and number.declared),
+        any_series=bool(number and number.any_series),
         trunks_configured=settings.sarvam_calling_configured,
     )
 

@@ -39,6 +39,7 @@ class DialingNumber:
     declared: bool
     trunk_ref: str | None = None  # the caller ID's own trunk, tried before the platform's
     caller_id_id: uuid.UUID | None = None  # None for the platform's number
+    any_series: bool = False  # the platform's number only, when the settings allow it
 
     @property
     def source(self) -> Literal["own", "platform"]:
@@ -55,7 +56,9 @@ class DialingNumber:
         )
 
     def info(self) -> CallerIdInfo:
-        return CallerIdInfo(series=self.series, declared=self.declared, active=True)
+        return CallerIdInfo(
+            series=self.series, declared=self.declared, active=True, any_series=self.any_series
+        )
 
 
 def platform_number(settings: Settings) -> DialingNumber | None:
@@ -67,6 +70,7 @@ def platform_number(settings: Settings) -> DialingNumber | None:
         number_e164=number,
         series=caller_series(number),
         declared=bool(settings.platform_caller_declaration_ref),
+        any_series=settings.platform_caller_any_series,
     )
 
 
@@ -143,6 +147,7 @@ async def load_dial_facts(
             calling=spec.calling,
             caller_id_series=number.series if number else None,
             caller_id_declared=bool(number and number.declared),
+            caller_id_any_series=bool(number and number.any_series),
             contact_invalid=contact.invalid_reason is not None,
             opted_out=contact.phone_hash in opted_out,
             dnd_categories=frozenset(contact.dnd_categories) if contact.dnd_categories is not None else None,

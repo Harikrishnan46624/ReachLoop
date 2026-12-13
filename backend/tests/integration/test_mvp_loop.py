@@ -21,6 +21,7 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import select, update
 
+from reachloop.agent.contract import CallResult, UsageReport
 from reachloop.channels.whatsapp import WhatsAppCredentials
 from reachloop.channels.whatsapp_cloud import CloudApiWhatsAppSender
 from reachloop.db.models import (
@@ -48,7 +49,7 @@ from reachloop.prompts import prompt_registry
 from reachloop.security.crypto import keyed_hash
 from reachloop.services.billing import charge, top_up
 from reachloop.services.calls import FAILURE_RETRY_DELAY
-from reachloop.services.common import SYSTEM
+from reachloop.services.common import SYSTEM, ServiceError
 from reachloop.services.dialler import Dialler, RecordingDispatcher
 from reachloop.services.inbound import record_send
 from tests.factories import NOW, ist, make_transcript, scripted_gateway
@@ -320,6 +321,118 @@ async def test_the_dialler_recovers_lost_calls_and_pauses_when_credits_run_out(
     assert len(ours(later, workspace_id)) == 5
     balance = (await client.get("/v1/credits", headers=h)).json()
     assert Decimal(balance["balance_inr"]) == Decimal("520")
+    assert (await client.post(f"/v1/campaigns/{campaign_id}/runs/current/stop", headers=h)).status_code == 200
+
+
+async def test_a_result_arriving_after_the_sweep_is_kept(
+    campaign, client, admin_db, app_container, make_dialler
+):
+    workspace_id, key, campaign_id, contacts = campaign
+    h = auth(key)
+    await credit(admin_db, workspace_id, "1000", "invoice-late")
+    assert (await client.post(f"/v1/campaigns/{campaign_id}/runs", headers=h)).status_code == 201
+
+    # Two calls placed an hour ago whose results are late; the sweep gives up on both.
+    async with app_container.db.tenant(workspace_id) as session:
+        leela = await app_container.calls.open_attempt(
+            session,
+            workspace_id,
+            campaign_id=uuid.UUID(campaign_id),
+            contact_id=contacts["Leela Menon"],
+            now=NOW - timedelta(hours=1),
+        )
+        ramesh = await app_container.calls.open_attempt(
+            session,
+            workspace_id,
+            campaign_id=uuid.UUID(campaign_id),
+            contact_id=contacts["Ramesh Nair"],
+            now=NOW - timedelta(hours=1),
+        )
+    dialler, _ = make_dialler(fail=True)  # every new dial fails to dispatch
+    await dialler.tick()
+    swept = {
+        a.id: a for a in await rows(admin_db, workspace_id, CallAttempt, CallAttempt.swept_at.is_not(None))
+    }
+    assert set(swept) == {leela.id, ramesh.id}
+    assert {a.system_outcome for a in swept.values()} == {"platform_failure"}
+
+    # Ramesh is dialled again before his first call's result arrives.
+    async with app_container.db.tenant(workspace_id) as session:
+        redial = await app_container.calls.open_attempt(
+            session,
+            workspace_id,
+            campaign_id=uuid.UUID(campaign_id),
+            contact_id=contacts["Ramesh Nair"],
+            now=NOW + timedelta(minutes=3),
+        )
+
+    answered = NOW - timedelta(minutes=50)
+    async with app_container.db.tenant(workspace_id) as session:
+        await app_container.agent_calls.report(
+            session,
+            leela.id,
+            CallResult(
+                system_outcome=SystemOutcome.CONNECTED,
+                answered_at=answered,
+                ended_at=answered + timedelta(minutes=2),
+                transcript=make_transcript(leela.id),
+                usage=UsageReport(),
+            ),
+            now=NOW,
+        )
+        await app_container.agent_calls.report(
+            session,
+            ramesh.id,
+            CallResult(
+                system_outcome=SystemOutcome.DO_NOT_CALL,
+                answered_at=answered,
+                ended_at=answered + timedelta(minutes=1),
+                usage=UsageReport(),
+            ),
+            now=NOW,
+        )
+
+    [late] = await rows(admin_db, workspace_id, CallAttempt, CallAttempt.id == leela.id)
+    assert (late.system_outcome, late.duration_seconds) == ("connected", 120)
+    assert await rows(admin_db, workspace_id, CallTranscript, CallTranscript.call_attempt_id == leela.id)
+    assert await rows(admin_db, workspace_id, JourneyJob, JourneyJob.idempotency_key == f"analyse:{leela.id}")
+    ledger = await rows(admin_db, workspace_id, CreditEntry, CreditEntry.ref == f"call:{leela.id}")
+    assert [entry.delta_inr for entry in ledger] == [Decimal("-10.00")]
+    assert await rows(admin_db, workspace_id, UsageRecord, UsageRecord.source_id == leela.id)
+    links = {link.contact_id: link for link in await rows(admin_db, workspace_id, CampaignContact)}
+    assert (links[contacts["Leela Menon"]].status, links[contacts["Leela Menon"]].attempts) == (
+        "in_progress",
+        1,
+    )
+
+    # Ramesh asked not to be called: honoured even though a later call to him exists.
+    [blocked] = await rows(admin_db, workspace_id, CallAttempt, CallAttempt.id == ramesh.id)
+    assert blocked.system_outcome == "do_not_call"
+    assert await rows(admin_db, workspace_id, OptOut)
+    audits = await rows(admin_db, workspace_id, AuditEvent, AuditEvent.action == "call.result_after_sweep")
+    assert {(e.target_id, e.data["rescheduled"]) for e in audits} == {
+        (str(leela.id), True),
+        (str(ramesh.id), False),
+    }
+    assert redial.system_outcome is None
+
+    # A dial that failed to dispatch is a real result, not a sweep: it cannot be replaced.
+    [failed, *_] = await rows(
+        admin_db,
+        workspace_id,
+        CallAttempt,
+        CallAttempt.swept_at.is_(None),
+        CallAttempt.system_outcome == "platform_failure",
+    )
+    async with app_container.db.tenant(workspace_id) as session:
+        with pytest.raises(ServiceError) as refused:
+            await app_container.agent_calls.report(
+                session,
+                failed.id,
+                CallResult(system_outcome=SystemOutcome.CONNECTED, answered_at=answered, ended_at=NOW),
+                now=NOW,
+            )
+    assert refused.value.code == "result_recorded"
     assert (await client.post(f"/v1/campaigns/{campaign_id}/runs/current/stop", headers=h)).status_code == 200
 
 
@@ -671,3 +784,51 @@ async def test_audit_and_counts_stay_inside_the_workspace(client, new_workspace)
     assert (await client.get("/v1/credits", headers=auth(second))).json()["balance_inr"] == "0.00"
     count = await client.get("/v1/visit-slots", headers=auth(second))
     assert count.json() == []
+
+
+async def test_figures_the_agent_had_no_source_for_are_flagged_for_a_counsellor(
+    campaign, admin_db, app_container
+):
+    workspace_id, _, campaign_id, contacts = campaign
+
+    async def call(contact: str, transcript_turns: list[dict] | None) -> uuid.UUID:
+        async with app_container.db.tenant(workspace_id) as session:
+            attempt = await app_container.calls.open_attempt(
+                session,
+                workspace_id,
+                campaign_id=uuid.UUID(campaign_id),
+                contact_id=contacts[contact],
+                now=NOW,
+            )
+            changes = {"turns": transcript_turns} if transcript_turns is not None else {}
+            await app_container.agent_calls.report(
+                session,
+                attempt.id,
+                CallResult(
+                    system_outcome=SystemOutcome.CONNECTED,
+                    answered_at=NOW,
+                    ended_at=NOW + timedelta(minutes=2),
+                    transcript=make_transcript(attempt.id, **changes),
+                    usage=UsageReport(),
+                ),
+                now=NOW + timedelta(minutes=2),
+            )
+            return attempt.id
+
+    # The default transcript quotes "85,000 rupees", which the campaign's knowledge does not give.
+    flagged = await call("Ramesh Nair", None)
+    [task] = await rows(admin_db, workspace_id, Task, Task.kind == "review")
+    assert task.contact_id == contacts["Ramesh Nair"] and "85,000" in task.reason
+    assert "10" not in task.reason.split("(")[1]  # 10:30 came from the visit-slot tool result
+    [event] = await rows(admin_db, workspace_id, AuditEvent, AuditEvent.action == "call.unsourced_figures")
+    assert event.target_id == str(flagged) and event.data == {"sentences": 1, "figures": 1}
+
+    # Figures from the person's own words and the tool results are not flagged.
+    await call(
+        "Leela Menon",
+        [
+            {"speaker": "caller", "text": "We are 3 people, can we come at 10:30?"},
+            {"speaker": "agent", "text": "Saturday at 10:30 is open for 3 visitors. Shall I book it?"},
+        ],
+    )
+    assert len(await rows(admin_db, workspace_id, Task, Task.kind == "review")) == 1

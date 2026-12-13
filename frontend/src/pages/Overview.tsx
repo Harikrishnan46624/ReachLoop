@@ -64,7 +64,9 @@ export function Overview() {
 
   const readyCallers = (callerIds.data ?? []).filter((c) => c.status === "active" && c.declaration_ref);
   const platformReady = Boolean(
-    platformCaller.data?.number_e164 && platformCaller.data.declared && platformCaller.data.series,
+    platformCaller.data?.number_e164 &&
+    platformCaller.data.declared &&
+    (platformCaller.data.series || platformCaller.data.any_series),
   );
   const approvedKnowledge = (knowledge.data ?? []).filter((k) => k.status === "approved");
   const approvedTemplates = (templates.data ?? []).filter((t) => t.status === "approved");

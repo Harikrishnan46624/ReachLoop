@@ -3,13 +3,17 @@ one person, and requests that must be refused rather than crash."""
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from datetime import timedelta
 
+import httpx
 import pytest
 from sqlalchemy import update
 
+from reachloop.api.app import create_app
 from reachloop.db.models import CallAttempt, JourneyJob, KnowledgeSet, Outcome
+from reachloop.db.session import Database
 from tests.factories import NOW, answer
 from tests.integration.conftest import auth
 from tests.integration.test_mvp_loop import credit, make_dialler, ours, rows  # noqa: F401
@@ -183,3 +187,22 @@ async def test_a_nul_in_a_knowledge_document_does_not_break_the_upload(client, n
 async def test_a_name_of_only_spaces_is_refused(client, new_workspace, path):
     _, key = await new_workspace()
     assert (await client.post(path, json={"name": "   "}, headers=auth(key))).status_code == 422
+
+
+async def test_readiness_checks_the_database(client, app_container):
+    ready = await client.get("/readyz")
+    assert ready.status_code == 200 and ready.json()["database"] == "ok"
+    assert (await client.get("/healthz")).json()["status"] == "ok"
+
+    # Nothing listens on port 1: the database is unreachable, so the instance is not ready, while
+    # liveness still answers.
+    down = dataclasses.replace(
+        app_container, db=Database("postgresql+asyncpg://x:x@127.0.0.1:1/x", pool_size=1)
+    )
+    app = create_app(container=down)
+    app.state.container = down
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+        unready = await http.get("/readyz")
+        assert unready.status_code == 503 and unready.json()["database"] == "unreachable"
+        assert (await http.get("/healthz")).status_code == 200
+    await down.db.dispose()

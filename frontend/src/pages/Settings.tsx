@@ -208,12 +208,16 @@ function PlatformCallerNotice() {
       </Notice>
     );
   }
-  const ready = p.declared && p.series !== null && p.trunks_configured;
+  const ready = p.declared && (p.series !== null || p.any_series) && p.trunks_configured;
   return (
     <Notice tone={ready ? "blue" : "amber"}>
       Optional: a campaign that attaches none of your caller IDs calls from ReachLoop&apos;s number{" "}
       <span className="font-mono">{p.number_e164}</span>
-      {p.series ? ` (${p.series}-series)` : " (neither 140- nor 1600-series, so calls from it are blocked)"}
+      {p.series
+        ? ` (${p.series}-series)`
+        : p.any_series
+          ? ""
+          : " (neither 140- nor 1600-series, so calls from it are blocked)"}
       {!p.declared && ", which is not declared yet"}
       {!p.trunks_configured && ", which has no outbound line yet"}. Register your own number to call from it instead.
     </Notice>

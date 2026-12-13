@@ -90,6 +90,12 @@ def test_fresh_enquiry_in_the_morning_band_can_be_called():
     assert decision.allowed and decision.blocks == () and decision.band == "morning"
 
 
+def test_a_number_allowed_any_series_is_not_blocked_on_series():
+    assert evaluate_dial(dial_facts(caller_id_series=None, caller_id_any_series=True), NOW).allowed
+    undeclared = dial_facts(caller_id_series=None, caller_id_any_series=True, caller_id_declared=False)
+    assert evaluate_dial(undeclared, NOW).blocks == (Block.CALLER_ID_NOT_DECLARED,)
+
+
 @pytest.mark.parametrize(
     ("changes", "block"),
     [

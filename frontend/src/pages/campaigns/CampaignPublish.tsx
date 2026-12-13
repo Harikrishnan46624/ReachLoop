@@ -84,20 +84,20 @@ export function readinessChecks(
     });
   }
   if (platformNumber && platform) {
-    checks.push(
-      {
-        code: "caller_id_not_declared",
-        ok: platform.declared,
-        label: `Calls go out from ReachLoop's number ${platformNumber}, which is declared`,
-        detail: platform.declared ? undefined : "Attach a declared caller ID of your own instead.",
-      },
-      {
+    checks.push({
+      code: "caller_id_not_declared",
+      ok: platform.declared,
+      label: `Calls go out from ReachLoop's number ${platformNumber}, which is declared`,
+      detail: platform.declared ? undefined : "Attach a declared caller ID of your own instead.",
+    });
+    if (!platform.any_series) {
+      checks.push({
         code: "caller_id_series_mismatch",
         ok: platform.series === series,
         label: `ReachLoop's number is ${series}-series`,
         detail: platform.series === series ? undefined : "Attach a caller ID of your own instead.",
-      },
-    );
+      });
+    }
   }
   if (attached.length) {
     checks.push(

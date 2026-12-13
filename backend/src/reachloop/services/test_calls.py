@@ -235,6 +235,6 @@ class TestCallService:
                 TESTER,
                 workspace_id,
                 attempt_id,
-                CallReport(system_outcome=SystemOutcome.PLATFORM_FAILURE, ended_at=now),
+                CallReport(system_outcome=SystemOutcome.PLATFORM_FAILURE, ended_at=now, swept=True),
                 now=now,
             )

@@ -305,11 +305,11 @@ class WhatsAppAssistant:
             query = ""
         passages = await self._passages(session, job, talk.spec, query)
         event = (
-            _message_event(pending_entries)
+            message_event(pending_entries)
             if trigger == "message"
             else await _call_event(session, job, talk.spec, record)
         )
-        values = self._values(talk, contact, record, memory, history, passages, pack, event, now)
+        values = self.prompt_values(talk, contact, record, memory, history, passages, pack, event, now)
         sources = [
             pack,
             values["now"],
@@ -361,7 +361,7 @@ class WhatsAppAssistant:
         )
         return passages
 
-    def _values(
+    def prompt_values(
         self,
         talk: Talk,
         contact: Contact,
@@ -907,22 +907,32 @@ async def _pack(session: AsyncSession, spec: CampaignSpec) -> str:
     return knowledge_pack(knowledge, max_tokens=spec.knowledge.max_pack_tokens)
 
 
-def _message_event(pending: list[TimelineEntry]) -> str:
+def message_event(pending: list[TimelineEntry]) -> str:
     lines = [f"[{short_moment(e.at)}] {' '.join(e.text.split())[:1000]}" for e in pending]
     return "The person wrote on WhatsApp, newest last:\n<messages>\n" + "\n".join(lines) + "\n</messages>"
 
 
 async def _call_event(session: AsyncSession, job: JourneyJob, spec: CampaignSpec, record: OnRecord) -> str:
     outcome = await session.get(Outcome, job.outcome_id) if job.outcome_id else None
-    lines = ["A phone call with the person just ended."]
+    recorded = None
     if outcome is not None:
         label = (
             outcome.label if outcome.sub_label in ("none", "") else f"{outcome.label} ({outcome.sub_label})"
         )
-        fields = (outcome.review or {}).get("fields", outcome.fields)
+        recorded = (label, outcome.summary, (outcome.review or {}).get("fields", outcome.fields))
+    return call_event_text(recorded, record, await _followup_messages(session, job, spec))
+
+
+def call_event_text(
+    outcome: tuple[str, str | None, dict[str, Any]] | None, record: OnRecord, followups: list[str]
+) -> str:
+    """The event for a turn after a call: its outcome (label, summary, fields), the window, the playbook."""
+    lines = ["A phone call with the person just ended."]
+    if outcome is not None:
+        label, summary, fields = outcome
         lines += [
             f"Outcome: {label}",
-            f"Call summary: {outcome.summary or '-'}",
+            f"Call summary: {summary or '-'}",
             f"What the call recorded: {json.dumps(fields, ensure_ascii=False, default=str)}",
         ]
     lines.append(
@@ -930,7 +940,6 @@ async def _call_event(session: AsyncSession, job: JourneyJob, spec: CampaignSpec
         if record.whatsapp_window_open
         else "The person has not messaged us in 24 hours: nothing can be sent now, so leave reply empty."
     )
-    followups = await _followup_messages(session, job, spec)
     lines.append("Follow-up messages from the playbook: " + ("; ".join(followups) if followups else "none"))
     return "\n".join(lines)
 
