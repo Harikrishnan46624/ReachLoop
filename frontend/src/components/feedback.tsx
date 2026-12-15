@@ -71,21 +71,21 @@ function ToastItem({ toast, paused, onDismiss }: { toast: Toast; paused: boolean
   return (
     <div
       className={cn(
-        "pointer-events-auto flex items-start gap-2 rounded-md border bg-white py-3 pr-2 pl-4 text-sm shadow-lg",
-        error ? "border-red-200" : "border-emerald-200",
+        "pointer-events-auto flex items-start gap-2 rounded-control border bg-paper py-3 pr-2 pl-4 text-sm shadow-[0_8px_24px_-6px_var(--color-scrim)]",
+        error ? "border-error/25" : "border-success/25",
       )}
     >
       {error ? (
-        <XCircle className="mt-0.5 size-4 shrink-0 text-red-600" aria-hidden />
+        <XCircle className="mt-0.5 size-4 shrink-0 text-error" aria-hidden />
       ) : (
-        <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-hidden />
+        <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />
       )}
-      <span className="flex-1 text-slate-700">{toast.message}</span>
+      <span className="flex-1 text-ink-2">{toast.message}</span>
       <button
         type="button"
         onClick={() => onDismiss(toast.id)}
         aria-label="Dismiss"
-        className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+        className="-my-1 inline-flex size-8 shrink-0 items-center justify-center rounded-control text-muted hover:bg-paper-3 hover:text-ink active:bg-paper-3"
       >
         <X className="size-4" aria-hidden />
       </button>

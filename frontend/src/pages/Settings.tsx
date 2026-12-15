@@ -32,6 +32,7 @@ import {
   Select,
   Spinner,
   Stat,
+  StatRow,
   StatusBadge,
   Tabs,
 } from "../components/ui";
@@ -72,15 +73,15 @@ function A2pDeclaration() {
       <CardBody className="space-y-4">
         <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-3">
           <div>
-            <dt className="text-xs text-slate-500">Name</dt>
+            <dt className="text-xs text-muted">Name</dt>
             <dd className="font-medium">{w.name}</dd>
           </div>
           <div>
-            <dt className="text-xs text-slate-500">Plan</dt>
+            <dt className="text-xs text-muted">Plan</dt>
             <dd className="capitalize">{w.plan}</dd>
           </div>
           <div>
-            <dt className="text-xs text-slate-500">Regulated entity</dt>
+            <dt className="text-xs text-muted">Regulated entity</dt>
             <dd>{w.regulated_entity ? "Yes: service campaigns allowed" : "No: promotional campaigns only"}</dd>
           </div>
         </dl>
@@ -169,8 +170,8 @@ function RegisterCallerId({ open, onClose }: { open: boolean; onClose: () => voi
         </Field>
         <Field label="Series" htmlFor="caller-series">
           <Select id="caller-series" value={series} onChange={(e) => setSeries(e.target.value as "140" | "1600")}>
-            <option value="140">140 · promotional</option>
-            <option value="1600">1600 · service</option>
+            <option value="140">140 (promotional)</option>
+            <option value="1600">1600 (service)</option>
           </Select>
         </Field>
         <Field label="Declaration reference" htmlFor="caller-declaration" hint="Needed before calls can use it.">
@@ -271,13 +272,13 @@ function CallerIds() {
                     {c.declaration_ref ? (
                       <>
                         <span className="font-mono text-xs">{c.declaration_ref}</span>
-                        <div className="text-xs text-slate-500">{formatDate(c.declared_at)}</div>
+                        <div className="text-xs text-muted">{formatDate(c.declared_at)}</div>
                       </>
                     ) : (
                       <Badge tone="amber">Not declared</Badge>
                     )}
                   </td>
-                  <td className="text-slate-600">{c.trunk_ref ?? "—"}</td>
+                  <td className="text-ink-2">{c.trunk_ref ?? "—"}</td>
                   <td>
                     <StatusBadge status={c.status} />
                   </td>
@@ -376,7 +377,7 @@ function ConnectWhatsappNumber({ onDone, onCancel }: { onDone: () => void; onCan
           required
         />
       </Field>
-      <p className="text-xs text-slate-500 sm:col-span-2">
+      <p className="text-xs text-muted sm:col-span-2">
         For replies and STOP to reach you, subscribe this number&apos;s WhatsApp Business account to ReachLoop&apos;s
         webhook. Message templates then come from this account: sync them below.
       </p>
@@ -441,23 +442,23 @@ function WhatsAppNumberCard() {
         ) : (
           <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
             <div>
-              <dt className="text-xs text-slate-500">Sending from</dt>
+              <dt className="text-xs text-muted">Sending from</dt>
               <dd className="font-medium">{own ? own.display_number : platformName}</dd>
             </div>
             <div>
-              <dt className="text-xs text-slate-500">Whose number</dt>
+              <dt className="text-xs text-muted">Whose number</dt>
               <dd>
                 <Badge tone={own ? "green" : "gray"}>{own ? "Your own" : "ReachLoop's"}</Badge>
               </dd>
             </div>
             <div>
-              <dt className="text-xs text-slate-500">Sending</dt>
+              <dt className="text-xs text-muted">Sending</dt>
               <dd>
                 <Badge tone={n.sending ? "green" : "amber"}>{n.sending ? "Live" : "Not live yet"}</Badge>
               </dd>
             </div>
             <div>
-              <dt className="text-xs text-slate-500">Replies</dt>
+              <dt className="text-xs text-muted">Replies</dt>
               <dd>
                 <Badge tone={n.receiving_replies ? "green" : "amber"}>
                   {n.receiving_replies ? "Received" : "Not set up yet"}
@@ -467,11 +468,11 @@ function WhatsAppNumberCard() {
             {own && (
               <>
                 <div>
-                  <dt className="text-xs text-slate-500">Phone number ID</dt>
+                  <dt className="text-xs text-muted">Phone number ID</dt>
                   <dd className="font-mono text-xs">{own.phone_number_id}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-slate-500">Business account ID</dt>
+                  <dt className="text-xs text-muted">Business account ID</dt>
                   <dd className="font-mono text-xs">{own.waba_id}</dd>
                 </div>
               </>
@@ -693,7 +694,7 @@ function WhatsAppTemplates() {
                   <td>
                     <TemplateStatusSelect template={t} />
                   </td>
-                  <td className="text-slate-500">{formatDateTime(t.updated_at)}</td>
+                  <td className="text-muted">{formatDateTime(t.updated_at)}</td>
                 </tr>
               ))}
             </tbody>
@@ -807,7 +808,7 @@ function Credits() {
   const balance = Number(c.balance_inr);
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
+      <StatRow className="lg:max-w-2xl">
         <Stat label="Balance" value={formatInr(c.balance_inr)} tone={balance <= 0 ? "bad" : "default"} />
         <Stat
           label="Voice rate"
@@ -818,7 +819,7 @@ function Credits() {
               : "per connected minute"
           }
         />
-      </div>
+      </StatRow>
       <Notice tone="blue">
         Calling pauses itself when the balance runs low. To add credit after a payment, an admin runs the top-up
         command.
@@ -846,12 +847,10 @@ function Credits() {
                   const delta = Number(e.delta_inr);
                   return (
                     <tr key={i}>
-                      <td className="text-slate-600">{formatDateTime(e.created_at)}</td>
+                      <td className="text-ink-2">{formatDateTime(e.created_at)}</td>
                       <td>{humanize(e.reason)}</td>
-                      <td className="font-mono text-xs text-slate-500">{e.ref ?? "—"}</td>
-                      <td
-                        className={`text-right font-medium tabular-nums ${delta > 0 ? "text-emerald-700" : "text-slate-900"}`}
-                      >
+                      <td className="font-mono text-xs text-muted">{e.ref ?? "—"}</td>
+                      <td className={`text-right font-medium tabular-nums ${delta > 0 ? "text-success" : "text-ink"}`}>
                         {delta > 0 ? "+" : ""}
                         {formatInr(e.delta_inr)}
                       </td>

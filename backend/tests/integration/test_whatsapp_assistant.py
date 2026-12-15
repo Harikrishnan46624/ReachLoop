@@ -357,14 +357,18 @@ async def test_after_a_call_whatsapp_sends_what_was_promised(chat, client):
     contents = [r.content for r in chat.sender.replies[before:]]
     assert contents[0] == TextReply(body="Thank you for the call! Here is the brochure we promised.")
     assert isinstance(contents[1], DocumentReply)
-    # The playbook's confirmation template still goes, and the assistant was told so.
-    assert [m.template for m in chat.sender.sent] == ["visit_confirmation"]
+    # The assistant answers at once; it was told the confirmation template is still to come.
+    assert chat.sender.sent == []
     call_prompt = chat.prompt()
     assert "A phone call with the person just ended." in call_prompt
     assert "Outcome: lead (hot)" in call_prompt
-    # Listed whether or not the confirmation went out before the assistant's turn ran.
     assert "Follow-up messages from the playbook: visit_confirmation (" in call_prompt
     assert "; visit_reminder (Reminder the day before the visit, planned)" in call_prompt
+
+    # Five minutes after the call the confirmation goes out.
+    chat.clock.now += timedelta(minutes=5)
+    await chat.runner.run_until_idle()
+    assert [m.template for m in chat.sender.sent] == ["visit_confirmation"]
 
     conversation = await chat.conversation(RAMESH)
     kinds = [(t["channel"], t["kind"]) for t in conversation["turns"]]

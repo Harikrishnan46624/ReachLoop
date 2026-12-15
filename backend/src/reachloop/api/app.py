@@ -16,6 +16,7 @@ from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
 from reachloop import __version__
 from reachloop.api.agent_routes import router as agent_router
 from reachloop.api.agent_routes import webhooks as agent_webhooks
+from reachloop.api.contact_routes import router as contact_router
 from reachloop.api.conversation_routes import router as conversation_router
 from reachloop.api.deps import Container
 from reachloop.api.limits import BodySizeLimit, RateLimit
@@ -179,6 +180,7 @@ def create_app(settings: Settings | None = None, container: Container | None = N
     app.include_router(mvp_router)
     app.include_router(agent_router)
     app.include_router(conversation_router)
+    app.include_router(contact_router)
     app.include_router(agent_webhooks)
     app.include_router(phone_router)
     app.include_router(phone_webhooks)

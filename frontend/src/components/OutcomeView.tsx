@@ -60,51 +60,51 @@ export function OutcomeView({ outcome, spec }: { outcome: Outcome; spec: Campaig
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-lg font-semibold text-slate-900">{labelName(spec, v.label)}</span>
+        <span className="text-lg font-semibold text-ink">{labelName(spec, v.label)}</span>
         {v.subLabel !== "none" && <Badge>{humanize(v.subLabel)}</Badge>}
         <StatusBadge status={outcome.validation_status} />
-        {changed && <span className="text-xs text-slate-500">the model said {modelSaid}</span>}
+        {changed && <span className="text-xs text-muted">the model said {modelSaid}</span>}
       </div>
 
       <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
         <div>
-          <dt className="text-xs text-slate-500">{reviewed ? "Model confidence" : "Confidence"}</dt>
-          <dd className={cn("font-medium", low && "text-amber-700")}>
+          <dt className="text-xs text-muted">{reviewed ? "Model confidence" : "Confidence"}</dt>
+          <dd className={cn("font-medium", low && "text-warning")}>
             {Math.round(outcome.confidence * 100)}%
             {threshold !== undefined && (
-              <span className="ml-1 text-xs font-normal text-slate-500">needs {Math.round(threshold * 100)}%</span>
+              <span className="ml-1 text-xs font-normal text-muted">needs {Math.round(threshold * 100)}%</span>
             )}
           </dd>
         </div>
         <div>
-          <dt className="text-xs text-slate-500">Next action</dt>
+          <dt className="text-xs text-muted">Next action</dt>
           <dd className="font-medium">{humanize(v.nextAction)}</dd>
         </div>
         <div>
-          <dt className="text-xs text-slate-500">Language</dt>
+          <dt className="text-xs text-muted">Language</dt>
           <dd>{languageName(v.language || null)}</dd>
         </div>
         <div>
-          <dt className="text-xs text-slate-500">Follow-ups</dt>
+          <dt className="text-xs text-muted">Follow-ups</dt>
           <dd>{outcome.actioned_at ? `Started ${formatDateTime(outcome.actioned_at)}` : "Waiting"}</dd>
         </div>
       </dl>
 
       {v.summary && (
         <div>
-          <div className="text-xs text-slate-500">Summary</div>
-          <p className="mt-0.5 text-sm text-slate-800">{v.summary}</p>
+          <div className="text-xs text-muted">Summary</div>
+          <p className="mt-0.5 max-w-[68ch] text-sm text-ink">{v.summary}</p>
         </div>
       )}
 
       {Object.keys(v.fields).length > 0 && (
         <div>
-          <div className="mb-1 text-xs text-slate-500">Details from the call</div>
-          <dl className="grid grid-cols-[minmax(8rem,auto)_1fr] gap-x-4 gap-y-1 rounded-md bg-slate-50 px-3 py-2 text-sm">
+          <div className="mb-1 text-xs text-muted">Details from the call</div>
+          <dl className="grid grid-cols-[minmax(8rem,auto)_1fr] gap-x-4 gap-y-1 rounded-control bg-paper-2 px-3 py-2 text-sm">
             {Object.entries(v.fields).map(([k, val]) => (
               <div key={k} className="contents">
-                <dt className="text-slate-500">{humanize(k)}</dt>
-                <dd className="text-slate-800">{value(val)}</dd>
+                <dt className="text-muted">{humanize(k)}</dt>
+                <dd className="text-ink">{value(val)}</dd>
               </div>
             ))}
           </dl>
@@ -112,7 +112,7 @@ export function OutcomeView({ outcome, spec }: { outcome: Outcome; spec: Campaig
       )}
 
       {(conflicts.length > 0 || errors.length > 0 || failure || low) && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+        <div className="rounded-control border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-warning">
           <div className="font-medium">
             {reviewed ? "Why it was sent for review" : "Why a person needs to check this"}
           </div>
@@ -124,13 +124,13 @@ export function OutcomeView({ outcome, spec }: { outcome: Outcome; spec: Campaig
             {errors.map((e, i) => (
               <li key={`e${i}`}>{e}</li>
             ))}
-            {low && <li>The model's confidence is below the campaign's threshold.</li>}
+            {low && <li>The model’s confidence is below the campaign’s threshold.</li>}
           </ul>
         </div>
       )}
 
       {reviewed && outcome.review && (
-        <div className="rounded-md border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900">
+        <div className="rounded-control border border-note/25 bg-note-soft px-3 py-2 text-sm text-note">
           Reviewed by <span title={outcome.reviewed_by ?? undefined}>{actorName(outcome.reviewed_by)}</span>{" "}
           {formatDateTime(outcome.reviewed_at)}
           {typeof outcome.review.note === "string" && outcome.review.note && (
@@ -139,10 +139,11 @@ export function OutcomeView({ outcome, spec }: { outcome: Outcome; spec: Campaig
         </div>
       )}
 
-      <p className="text-xs text-slate-400">
-        {outcome.model_id} · prompt {outcome.prompt_version}
-        {typeof analysis.cost_inr === "string" && ` · ${formatInr(analysis.cost_inr)}`}
-        {typeof analysis.latency_ms === "number" && ` · ${(analysis.latency_ms / 1000).toFixed(1)} s`}
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+        <span>{outcome.model_id}</span>
+        <span>Prompt {outcome.prompt_version}</span>
+        {typeof analysis.cost_inr === "string" && <span>{formatInr(analysis.cost_inr)}</span>}
+        {typeof analysis.latency_ms === "number" && <span>{(analysis.latency_ms / 1000).toFixed(1)} s</span>}
       </p>
     </div>
   );

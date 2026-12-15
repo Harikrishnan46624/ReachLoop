@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Download, RefreshCw } from "lucide-react";
 import { api } from "../../api/endpoints";
@@ -5,7 +6,7 @@ import { useAnalytics, useEffectiveSpec, useEligibility } from "../../api/querie
 import type { CampaignDetail } from "../../api/types";
 import { BarList, MeterList } from "../../components/charts";
 import { ErrorBox, useToast } from "../../components/feedback";
-import { Button, Card, CardBody, CardHeader, Notice, Spinner, Stat } from "../../components/ui";
+import { Button, Card, CardBody, CardHeader, Notice, Spinner, Stat, StatRow } from "../../components/ui";
 import { downloadText } from "../../lib/download";
 import { formatCount, formatInr, formatPercent, formatRelative, humanize } from "../../lib/format";
 import { BLOCK_REASONS, CONTACT_STATUSES, SYSTEM_OUTCOMES } from "../../lib/labels";
@@ -24,33 +25,44 @@ function Eligibility({ campaignId }: { campaignId: string }) {
     <>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div>
-          <div className="text-xs text-slate-500">Open contacts</div>
+          <div className="text-xs text-muted">Open contacts</div>
           <div className="text-xl font-semibold">{formatCount(e.open_contacts)}</div>
         </div>
         <div>
-          <div className="text-xs text-slate-500">Can be called now</div>
-          <div className="text-xl font-semibold text-emerald-700">{formatCount(e.callable_now)}</div>
+          <div className="text-xs text-muted">Can be called now</div>
+          <div className="text-xl font-semibold text-success">{formatCount(e.callable_now)}</div>
         </div>
         <div>
-          <div className="text-xs text-slate-500">Waiting</div>
+          <div className="text-xs text-muted">Waiting</div>
           <div className="text-xl font-semibold">{formatCount(e.waiting)}</div>
         </div>
         <div>
-          <div className="text-xs text-slate-500">Never callable</div>
+          <div className="text-xs text-muted">Never callable</div>
           <div className="text-xl font-semibold">{formatCount(e.permanently_blocked)}</div>
         </div>
       </div>
       {blocks.length > 0 && (
         <div className="mt-5">
-          <div className="mb-2 text-sm font-medium text-slate-700">Why the rest cannot be called now</div>
+          <div className="mb-2 text-sm font-medium text-ink-2">Why the rest cannot be called now</div>
           <BarList data={blocks} total={e.open_contacts} />
-          <p className="mt-2 text-xs text-slate-500">A contact can be held back for more than one reason.</p>
+          <p className="mt-2 text-xs text-muted">A contact can be held back for more than one reason.</p>
         </div>
       )}
-      <p className="mt-4 text-xs text-slate-500">
+      <p className="mt-4 text-xs text-muted">
         Checked against the {e.spec_source} {formatRelative(e.evaluated_at)}, as the dialler would right now.
       </p>
     </>
+  );
+}
+
+/** One chart in the shared breakdown panel: its own heading, no box of its own. */
+function Breakdown({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0 px-5 py-4">
+      <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
+      {description && <p className="mt-0.5 max-w-[68ch] text-sm text-muted">{description}</p>}
+      <div className="mt-4">{children}</div>
+    </div>
   );
 }
 
@@ -100,7 +112,7 @@ export function CampaignResults({ campaign, live }: { campaign: CampaignDetail; 
         </Notice>
       )}
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <StatRow>
         <Stat
           label="Contacts"
           value={formatCount(f.contacts.total)}
@@ -109,7 +121,7 @@ export function CampaignResults({ campaign, live }: { campaign: CampaignDetail; 
         <Stat
           label="Reached"
           value={formatCount(f.calls.contacts_reached)}
-          hint={`${formatPercent(f.calls.reach_rate)} of contacts · ${f.calls.connected_minutes} min connected`}
+          hint={`${formatPercent(f.calls.reach_rate)} of contacts, ${f.calls.connected_minutes} min connected`}
         />
         <Stat
           label="Visits booked"
@@ -125,7 +137,7 @@ export function CampaignResults({ campaign, live }: { campaign: CampaignDetail; 
               : "No visits booked yet"
           }
         />
-      </div>
+      </StatRow>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
@@ -147,42 +159,26 @@ export function CampaignResults({ campaign, live }: { campaign: CampaignDetail; 
             <Eligibility campaignId={campaign.id} />
           </CardBody>
         </Card>
-
-        <Card>
-          <CardHeader
-            title="Call outcomes"
-            description="The analyser's label, or the reviewer's where one was corrected."
-          />
-          <CardBody>
-            <BarList data={outcomes} empty="No calls analysed yet." />
-          </CardBody>
-        </Card>
-
-        <Card>
-          <CardHeader title="Contacts by status" />
-          <CardBody>
-            <BarList
-              data={contactStatuses}
-              total={f.contacts.total}
-              empty="No contacts yet. Upload a list on the Contacts tab."
-            />
-          </CardBody>
-        </Card>
-
-        <Card>
-          <CardHeader title="Call attempts by result" />
-          <CardBody>
-            <BarList data={systemOutcomes} empty="No calls placed yet." />
-          </CardBody>
-        </Card>
-
-        <Card>
-          <CardHeader title="WhatsApp messages" description={`${formatCount(f.whatsapp.messages)} in all`} />
-          <CardBody>
-            <BarList data={messages} empty="No messages sent yet." />
-          </CardBody>
-        </Card>
       </div>
+
+      <section className="grid rounded-card border border-rule bg-paper lg:grid-cols-2 [&>div]:border-rule max-lg:[&>div+div]:border-t lg:[&>div:nth-child(even)]:border-l lg:[&>div:nth-child(n+3)]:border-t">
+        <Breakdown title="Call outcomes" description="The analyser's label, or the reviewer's where one was corrected.">
+          <BarList data={outcomes} empty="No calls analysed yet." />
+        </Breakdown>
+        <Breakdown title="Contacts by status">
+          <BarList
+            data={contactStatuses}
+            total={f.contacts.total}
+            empty="No contacts yet. Upload a list on the Contacts tab."
+          />
+        </Breakdown>
+        <Breakdown title="Call attempts by result">
+          <BarList data={systemOutcomes} empty="No calls placed yet." />
+        </Breakdown>
+        <Breakdown title="WhatsApp messages" description={`${formatCount(f.whatsapp.messages)} in all`}>
+          <BarList data={messages} empty="No messages sent yet." />
+        </Breakdown>
+      </section>
 
       <Card>
         <CardHeader
@@ -213,15 +209,15 @@ export function CampaignResults({ campaign, live }: { campaign: CampaignDetail; 
           <table className="table">
             <tbody>
               <tr>
-                <td className="text-slate-600">Calls</td>
+                <td className="text-ink-2">Calls</td>
                 <td className="text-right font-medium tabular-nums">{formatInr(f.spend_inr.calls)}</td>
               </tr>
               <tr>
-                <td className="text-slate-600">WhatsApp</td>
+                <td className="text-ink-2">WhatsApp</td>
                 <td className="text-right font-medium tabular-nums">{formatInr(f.spend_inr.whatsapp)}</td>
               </tr>
               <tr>
-                <td className="font-medium text-slate-900">Total</td>
+                <td className="font-medium text-ink">Total</td>
                 <td className="text-right font-semibold tabular-nums">{formatInr(f.spend_inr.total)}</td>
               </tr>
             </tbody>

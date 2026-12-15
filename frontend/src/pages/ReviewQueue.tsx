@@ -115,7 +115,7 @@ function ReviewForm({ item, spec, onDone }: { item: ReviewItem; spec: CampaignSp
                 </option>
               ))
             ) : (
-              <option value="none">—</option>
+              <option value="none">None</option>
             )}
           </Select>
         </Field>
@@ -129,7 +129,7 @@ function ReviewForm({ item, spec, onDone }: { item: ReviewItem; spec: CampaignSp
           </Select>
         </Field>
       </div>
-      <p className="text-xs text-slate-500">{chosen.description}</p>
+      <p className="text-xs text-muted">{chosen.description}</p>
       <Field label="Summary" htmlFor="review-summary">
         <Textarea
           id="review-summary"
@@ -139,10 +139,8 @@ function ReviewForm({ item, spec, onDone }: { item: ReviewItem; spec: CampaignSp
           onChange={(e) => setSummary(e.target.value)}
         />
       </Field>
-      <details className="rounded-md border border-slate-200 px-3 py-2">
-        <summary className="cursor-pointer text-sm font-medium text-slate-700">
-          Correct the details from the call
-        </summary>
+      <details className="rounded-control border border-rule px-3 py-2">
+        <summary className="cursor-pointer text-sm font-medium text-ink-2">Correct the details from the call</summary>
         <Textarea
           aria-label="Details as JSON"
           className="mt-2 min-h-40 font-mono text-xs"
@@ -150,10 +148,10 @@ function ReviewForm({ item, spec, onDone }: { item: ReviewItem; spec: CampaignSp
           value={fields}
           onChange={(e) => setFields(e.target.value)}
         />
-        <p className="mt-1 text-xs text-slate-500">
-          Leave as is to keep the analyser's details. They must fit the campaign's outcome schema.
+        <p className="mt-1 text-xs text-muted">
+          Leave as is to keep the analyser’s details. They must fit the campaign’s outcome schema.
         </p>
-        {fieldsError && <p className="mt-1 text-xs text-red-600">{fieldsError}</p>}
+        {fieldsError && <p className="mt-1 text-xs text-error">{fieldsError}</p>}
       </details>
       <Field
         label={changed ? "Why you changed the label" : "Note (optional)"}
@@ -164,7 +162,7 @@ function ReviewForm({ item, spec, onDone }: { item: ReviewItem; spec: CampaignSp
       </Field>
       {submit.error ? <ErrorBox error={submit.error} title="The review was not saved" /> : null}
       <div className="flex items-center justify-end gap-3">
-        {!o.actioned_at && <span className="text-xs text-slate-500">Saving starts this outcome's follow-ups.</span>}
+        {!o.actioned_at && <span className="text-xs text-muted">Saving starts this outcome’s follow-ups.</span>}
         <Button type="submit" variant="primary" loading={submit.isPending}>
           {changed ? "Save correction" : "Confirm outcome"}
         </Button>
@@ -185,12 +183,20 @@ function ReviewDetail({ item, onDone }: { item: ReviewItem; onDone: () => void }
           title={campaign?.name ?? "Campaign"}
           description={`Attempt ${item.attempt_no} · analysed ${formatRelative(item.outcome.created_at)}`}
           actions={
-            <Link
-              to={`/calls/${item.outcome.call_attempt_id}`}
-              className="inline-flex items-center gap-1 text-sm font-medium text-brand-700 hover:text-brand-800"
-            >
-              Call details <ExternalLink className="size-3.5" aria-hidden />
-            </Link>
+            <>
+              <Link
+                to={`/people/${item.contact_id}`}
+                className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:text-accent-strong"
+              >
+                Whole journey
+              </Link>
+              <Link
+                to={`/calls/${item.outcome.call_attempt_id}`}
+                className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:text-accent-strong"
+              >
+                Call details <ExternalLink className="size-3.5" aria-hidden />
+              </Link>
+            </>
           }
         />
         <CardBody>
@@ -270,26 +276,26 @@ export function ReviewQueue() {
               <CardHeader
                 title={items.length >= LIST_LIMITS.reviewQueue ? `${items.length}+ waiting` : `${items.length} waiting`}
               />
-              <ul className="max-h-[70vh] divide-y divide-slate-100 overflow-y-auto">
+              <ul className="max-h-[70vh] divide-y divide-rule overflow-y-auto">
                 {items.map((item) => (
                   <li key={item.outcome.id}>
                     <button
                       type="button"
                       onClick={() => select(item.outcome.id)}
                       className={cn(
-                        "block w-full px-4 py-3 text-left text-sm hover:bg-slate-50",
-                        item.outcome.id === selected?.outcome.id && "bg-brand-50 hover:bg-brand-50",
+                        "block w-full px-4 py-3 text-left text-sm hover:bg-paper-2",
+                        item.outcome.id === selected?.outcome.id && "bg-accent-soft hover:bg-accent-soft",
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-slate-900">{labelName(undefined, item.outcome.label)}</span>
-                        <span className="text-xs text-slate-500">{Math.round(item.outcome.confidence * 100)}%</span>
+                        <span className="font-medium text-ink">{labelName(undefined, item.outcome.label)}</span>
+                        <span className="text-xs text-muted">{Math.round(item.outcome.confidence * 100)}%</span>
                       </div>
-                      <div className="truncate text-xs text-slate-500">
+                      <div className="truncate text-xs text-muted">
                         {campaignName(item.campaign_id)} · {formatRelative(item.outcome.created_at)}
                       </div>
                       {item.outcome.summary && (
-                        <p className="mt-1 line-clamp-2 text-xs text-slate-600">{item.outcome.summary}</p>
+                        <p className="mt-1 line-clamp-2 text-xs text-ink-2">{item.outcome.summary}</p>
                       )}
                     </button>
                   </li>

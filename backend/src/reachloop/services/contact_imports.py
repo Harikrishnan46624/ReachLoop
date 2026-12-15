@@ -18,7 +18,7 @@ from collections import Counter
 from datetime import date, datetime, time
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.config import Settings
@@ -43,6 +43,7 @@ from reachloop.services.workspaces import DndRegistry, chunked
 from reachloop.storage.objects import ObjectStore
 
 MAX_REPORTED_ISSUES = 500
+MAX_LISTED_IMPORTS = 200
 
 
 class ContactImportService:
@@ -122,6 +123,29 @@ class ContactImportService:
         if record is None:
             raise not_found("Contact import")
         return record
+
+    async def for_campaign(
+        self, session: AsyncSession, campaign_id: uuid.UUID
+    ) -> tuple[int, list[ContactImport]]:
+        """The campaign's contact count and its uploads, newest first.
+
+        Each upload adds to the campaign, so a list built over several days, from several
+        sources, is several uploads into one campaign.
+        """
+        if await session.get(Campaign, campaign_id) is None:
+            raise not_found("Campaign")
+        total = await session.scalar(
+            select(func.count())
+            .select_from(CampaignContact)
+            .where(CampaignContact.campaign_id == campaign_id)
+        )
+        records = await session.scalars(
+            select(ContactImport)
+            .where(ContactImport.campaign_id == campaign_id)
+            .order_by(ContactImport.created_at.desc())
+            .limit(MAX_LISTED_IMPORTS)
+        )
+        return int(total or 0), list(records)
 
     # --- Commit ------------------------------------------------------------------------------
 

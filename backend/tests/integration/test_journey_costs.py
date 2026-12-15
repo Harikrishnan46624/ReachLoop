@@ -89,7 +89,9 @@ async def test_every_step_of_a_journey_is_costed_and_rolled_up(
     for _ in range(2):
         await agent_report(app_container, workspace_id, missed, rang, clock.now)
 
-    assert await runner.run_until_idle() == 3  # analysis, then the confirmation and the task
+    assert await runner.run_until_idle() == 2  # analysis, then the task
+    clock.now += timedelta(minutes=5)
+    assert await runner.run_until_idle() == 1  # the confirmation, five minutes after the call
 
     scope = Scope(workspace_id=workspace_id, campaign_id=uuid.UUID(campaign_id))
     async with admin_db.tenant(workspace_id) as session:
@@ -126,6 +128,7 @@ async def test_every_step_of_a_journey_is_costed_and_rolled_up(
         "playbook:create_task",
         "playbook:send_whatsapp",
         "playbook:send_whatsapp",
+        "playbook:send_whatsapp",  # the brochure, skipped: the parent booked a visit
     ]
     for step in steps:
         own = [line for line in lines if line["step_id"] == step["step_id"]]
@@ -145,7 +148,7 @@ async def test_every_step_of_a_journey_is_costed_and_rolled_up(
         == hot["cost_inr"]
         == total(by_step["call", str(ramesh)]) + analysis["cost_inr"] + message["cost_inr"]
     )
-    assert (hot["dials"], hot["answered"], hot["connected_seconds"], hot["steps"]) == (1, 1, 150, 5)
+    assert (hot["dials"], hot["answered"], hot["connected_seconds"], hot["steps"]) == (1, 1, 150, 6)
     assert hot["charged_inr"] == Decimal("12.6150")  # ₹12.50 for 150 s at ₹5, plus the message at cost
     assert hot["margin_inr"] == hot["charged_inr"] - hot["cost_inr"] > 0
     assert (cold["dials"], cold["answered"], cold["charged_inr"]) == (1, 0, Decimal(0))

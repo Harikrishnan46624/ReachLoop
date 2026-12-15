@@ -296,12 +296,35 @@ class Anchor(StrEnum):
     VISIT_SLOT = "visit_slot"  # the booked visit time; negative offsets run before it
 
 
+class FieldCondition(_Model):
+    """A test on one field the analyser extracted from the call; set exactly one of the tests.
+
+    is_set: the field has a value (not null, empty or false), or with false, has none.
+    equals: the field holds this value; for "no value" use is_set: false.
+    includes: an array field holds this item, such as questions including fees.
+    """
+
+    field: Key
+    is_set: bool | None = None
+    equals: bool | int | str | None = None
+    includes: Key | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> FieldCondition:
+        given = [t for t in (self.is_set, self.equals, self.includes) if t is not None]
+        if len(given) != 1:
+            raise ValueError(f"a condition on {self.field!r} sets exactly one of is_set, equals, includes")
+        return self
+
+
 class PlaybookStep(_Model):
     action: PlaybookAction
     template: Key | None = None
     anchor: Anchor = Anchor.OUTCOME
     offset_minutes: int = Field(0, ge=-14 * 24 * 60, le=14 * 24 * 60)
     task_due_minutes: int | None = Field(None, ge=1, le=7 * 24 * 60)
+    # Every condition must hold on the call's fields for the step to run; otherwise it is skipped.
+    only_if: tuple[FieldCondition, ...] = Field((), max_length=5)
 
     @model_validator(mode="after")
     def _check(self) -> PlaybookStep:
@@ -451,6 +474,23 @@ class CampaignSpec(_Model):
             for step in rule.steps:
                 if step.template is not None and step.template not in declared:
                     raise ValueError(f"playbook uses undeclared WhatsApp template {step.template!r}")
+                if step.only_if and label is None:
+                    raise ValueError(f"playbook rule for {rule.when.outcome!r} has no call fields to test")
+                for condition in step.only_if:
+                    self._check_condition(condition)
+
+    def _check_condition(self, condition: FieldCondition) -> None:
+        schema = self.outcome.fields_schema.get("properties", {}).get(condition.field)
+        if schema is None:
+            raise ValueError(f"playbook condition on unknown field {condition.field!r}")
+        if condition.includes is not None:
+            types = schema.get("type")
+            if "array" not in (types if isinstance(types, list) else [types]):
+                raise ValueError(f"playbook condition: {condition.field!r} is not a list")
+            allowed = schema.get("items", {}).get("enum")
+            if allowed is not None and condition.includes not in allowed:
+                field, item = condition.field, condition.includes
+                raise ValueError(f"playbook condition: {field!r} never holds {item!r}")
 
     def field(self, key: str) -> ContactField | None:
         return next((f for f in self.contact_fields if f.key == key), None)

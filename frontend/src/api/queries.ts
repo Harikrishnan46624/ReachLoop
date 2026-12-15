@@ -1,10 +1,10 @@
 // Query keys and read hooks. Mutations live next to the forms that use them and invalidate
 // these keys, so every screen showing the same data refreshes together.
 
-import { QueryClient, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, QueryClient, useQuery } from "@tanstack/react-query";
 import { ApiError } from "./client";
 import { api } from "./endpoints";
-import type { CampaignDetail, TaskStatus, UUID } from "./types";
+import type { CallFilters, CampaignDetail, ContactFilters, TaskStatus, UUID } from "./types";
 
 /**
  * How many rows each list asks for. The API has no paging yet, so a screen whose list comes back
@@ -29,6 +29,7 @@ export const keys = {
   analytics: (id: UUID) => ["campaigns", id, "analytics"] as const,
   runs: (id: UUID) => ["campaigns", id, "runs"] as const,
   contactImport: (id: UUID) => ["contact-imports", id] as const,
+  campaignImports: (campaignId: UUID) => ["campaigns", campaignId, "contact-imports"] as const,
   callerIds: ["caller-ids"] as const,
   platformCallerId: ["platform-caller-id"] as const,
   whatsappTemplates: ["whatsapp-templates"] as const,
@@ -43,6 +44,10 @@ export const keys = {
   tasks: (status: TaskStatus) => ["tasks", status] as const,
   allTasks: ["tasks"] as const,
   call: (id: UUID) => ["calls", id] as const,
+  calls: (filters: CallFilters) => ["calls", "list", filters] as const,
+  contacts: (filters: ContactFilters) => ["contacts", "list", filters] as const,
+  contact: (id: UUID) => ["contacts", id] as const,
+  conversation: (id: UUID) => ["contacts", id, "conversation"] as const,
   knowledgeSets: ["knowledge-sets"] as const,
   knowledgeSet: (id: UUID) => ["knowledge-sets", id] as const,
   visitSlots: ["visit-slots"] as const,
@@ -151,6 +156,27 @@ export const useTasks = (status: TaskStatus, enabled = true) =>
   });
 
 export const useCall = (id: UUID) => useQuery({ queryKey: keys.call(id), queryFn: () => api.call(id) });
+
+// Lists keep the last page on screen while the next one loads, so filtering does not flash.
+export const useCalls = (filters: CallFilters) =>
+  useQuery({ queryKey: keys.calls(filters), queryFn: () => api.calls(filters), placeholderData: keepPreviousData });
+export const useContacts = (filters: ContactFilters) =>
+  useQuery({
+    queryKey: keys.contacts(filters),
+    queryFn: () => api.contacts(filters),
+    placeholderData: keepPreviousData,
+  });
+
+// Each read of a journey or a conversation is audited, so they are not refetched on window focus.
+export const useContactJourney = (id: UUID) =>
+  useQuery({ queryKey: keys.contact(id), queryFn: () => api.contact(id), refetchOnWindowFocus: false });
+export const useConversation = (id: UUID, enabled = true) =>
+  useQuery({
+    queryKey: keys.conversation(id),
+    queryFn: () => api.conversation(id),
+    refetchOnWindowFocus: false,
+    enabled,
+  });
 
 export const useKnowledgeSets = () => useQuery({ queryKey: keys.knowledgeSets, queryFn: api.knowledgeSets });
 export const useKnowledgeSet = (id: UUID) =>

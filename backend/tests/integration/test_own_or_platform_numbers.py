@@ -273,6 +273,8 @@ async def test_follow_ups_go_out_from_the_workspaces_own_number_when_it_connecte
     attempt_id = await dial(app_container, workspace_id, campaign_id, ramesh, NOW)
     await report(app_container, workspace_id, attempt_id, connected(attempt_id), clock.now)
     await runner.run_until_idle()
+    clock.now += timedelta(minutes=5)  # the confirmation waits five minutes after the call
+    await runner.run_until_idle()
 
     [sent] = sender.sent
     assert sent.template == "visit_confirmation"

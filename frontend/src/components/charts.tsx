@@ -14,7 +14,7 @@ export interface BarDatum {
 /** Ranked or naturally ordered bars, scaled to the largest value. */
 export function BarList({ data, total, empty = "Nothing yet." }: { data: BarDatum[]; total?: number; empty?: string }) {
   const rows = data.filter((d) => d.value > 0);
-  if (!rows.length) return <p className="py-2 text-sm text-slate-500">{empty}</p>;
+  if (!rows.length) return <p className="py-2 text-sm text-muted">{empty}</p>;
   const max = Math.max(...rows.map((d) => d.value));
   const whole = total ?? rows.reduce((sum, d) => sum + d.value, 0);
   return (
@@ -25,21 +25,21 @@ export function BarList({ data, total, empty = "Nothing yet." }: { data: BarDatu
         return (
           <li
             key={d.key}
-            className="group grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 text-sm sm:grid-cols-[minmax(8rem,14rem)_1fr_auto]"
+            className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 text-sm sm:grid-cols-[minmax(8rem,14rem)_1fr_auto]"
             title={description}
           >
-            <span className="leading-snug text-slate-700">{d.label}</span>
+            <span className="leading-snug text-ink-2">{d.label}</span>
             <span
               className="relative order-last col-span-2 flex h-3 items-center sm:order-none sm:col-span-1 sm:h-6"
               role="img"
               aria-label={description}
             >
               <span
-                className="h-2.5 rounded-r bg-brand-600 transition-opacity group-hover:opacity-80"
+                className="h-2.5 rounded-r-sm bg-ink-2/55"
                 style={{ width: `${Math.max((d.value / max) * 100, 1.5)}%` }}
               />
             </span>
-            <span className="min-w-10 text-right font-medium text-slate-900 tabular-nums">{formatCount(d.value)}</span>
+            <span className="min-w-10 text-right font-medium text-ink tabular-nums">{formatCount(d.value)}</span>
           </li>
         );
       })}
@@ -66,18 +66,18 @@ export function MeterList({ data }: { data: MeterDatum[] }) {
         return (
           <li key={d.key} title={description}>
             <div className="mb-1 flex items-baseline justify-between gap-3 text-sm">
-              <span className="text-slate-700">
+              <span className="text-ink-2">
                 {d.label}
-                {d.hint && <span className="ml-1.5 text-xs text-slate-500">{d.hint}</span>}
+                {d.hint && <span className="ml-1.5 text-xs text-muted">{d.hint}</span>}
               </span>
               <span className="tabular-nums">
-                <span className="font-medium text-slate-900">{formatCount(d.value)}</span>
-                <span className="ml-1.5 text-xs text-slate-500">{d.of ? formatPercent(ratio) : "—"}</span>
+                <span className="font-medium text-ink">{formatCount(d.value)}</span>
+                <span className="ml-1.5 text-xs text-muted">{d.of ? formatPercent(ratio) : "—"}</span>
               </span>
             </div>
-            <div className="h-2.5 rounded bg-brand-100" role="img" aria-label={description}>
+            <div className="h-2.5 rounded-sm bg-paper-3" role="img" aria-label={description}>
               {ratio > 0 && (
-                <div className="h-full rounded bg-brand-600" style={{ width: `${Math.max(ratio * 100, 1)}%` }} />
+                <div className="h-full rounded-sm bg-accent" style={{ width: `${Math.max(ratio * 100, 1)}%` }} />
               )}
             </div>
           </li>

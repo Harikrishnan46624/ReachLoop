@@ -70,21 +70,21 @@ export function KnowledgeList() {
               </thead>
               <tbody>
                 {sets.data.map((set) => (
-                  <tr key={set.id} className="hover:bg-slate-50">
+                  <tr key={set.id} className="hover:bg-paper-2">
                     <td>
-                      <Link to={`/knowledge/${set.id}`} className="font-medium text-slate-900 hover:text-brand-700">
+                      <Link to={`/knowledge/${set.id}`} className="font-medium text-ink hover:text-accent">
                         {set.name}
                       </Link>
                     </td>
-                    <td className="text-slate-600">v{set.version}</td>
+                    <td className="text-ink-2">v{set.version}</td>
                     <td>
                       <StatusBadge status={set.status} />
                     </td>
-                    <td className="text-slate-600">
+                    <td className="text-ink-2">
                       {set.approved_at ? (
                         <>
                           {formatDateTime(set.approved_at)}
-                          <div className="text-xs text-slate-500" title={set.approved_by ?? undefined}>
+                          <div className="text-xs text-muted" title={set.approved_by ?? undefined}>
                             {actorName(set.approved_by)}
                           </div>
                         </>
@@ -92,7 +92,7 @@ export function KnowledgeList() {
                         "—"
                       )}
                     </td>
-                    <td className="text-slate-500">{formatDate(set.created_at)}</td>
+                    <td className="text-muted">{formatDate(set.created_at)}</td>
                   </tr>
                 ))}
               </tbody>

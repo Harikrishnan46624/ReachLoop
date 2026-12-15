@@ -21,7 +21,7 @@ export function CallDetail() {
       <PageHeader
         eyebrow={
           campaign ? (
-            <Link to={`/campaigns/${campaign.id}`} className="hover:text-slate-700">
+            <Link to={`/campaigns/${campaign.id}`} className="hover:text-ink-2">
               {campaign.name}
             </Link>
           ) : (
@@ -31,11 +31,14 @@ export function CallDetail() {
         title={`Call attempt ${c.attempt_no}`}
         description={`Attempt ${shortId(c.id)} · contact ${shortId(c.contact_id)}`}
         actions={
-          c.outcome?.validation_status === "needs_review" ? (
-            <LinkButton to={`/review?item=${c.outcome.id}`} variant="primary">
-              Review this outcome
-            </LinkButton>
-          ) : undefined
+          <>
+            <LinkButton to={`/people/${c.contact_id}`}>Whole journey</LinkButton>
+            {c.outcome?.validation_status === "needs_review" && (
+              <LinkButton to={`/review?item=${c.outcome.id}`} variant="primary">
+                Review this outcome
+              </LinkButton>
+            )}
+          </>
         }
       />
       <div className="grid gap-6 lg:grid-cols-[18rem_1fr]">
@@ -44,7 +47,7 @@ export function CallDetail() {
           <CardBody>
             <dl className="space-y-3 text-sm">
               <div>
-                <dt className="text-xs text-slate-500">Result</dt>
+                <dt className="text-xs text-muted">Result</dt>
                 <dd>
                   {c.system_outcome ? (
                     <StatusBadge status={c.system_outcome} label={SYSTEM_OUTCOMES[c.system_outcome]} />
@@ -54,28 +57,28 @@ export function CallDetail() {
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-slate-500">Time band</dt>
+                <dt className="text-xs text-muted">Time band</dt>
                 <dd>{humanize(c.band)}</dd>
               </div>
               <div>
-                <dt className="text-xs text-slate-500">Started</dt>
+                <dt className="text-xs text-muted">Started</dt>
                 <dd>{formatDateTime(c.started_at)}</dd>
               </div>
               <div>
-                <dt className="text-xs text-slate-500">Answered</dt>
+                <dt className="text-xs text-muted">Answered</dt>
                 <dd>{formatDateTime(c.answered_at)}</dd>
               </div>
               <div>
-                <dt className="text-xs text-slate-500">Length</dt>
+                <dt className="text-xs text-muted">Length</dt>
                 <dd>{formatDuration(c.duration_seconds)}</dd>
               </div>
               <div>
-                <dt className="text-xs text-slate-500">Answering machine check</dt>
+                <dt className="text-xs text-muted">Answering machine check</dt>
                 <dd>{humanize(c.amd_result)}</dd>
               </div>
               {c.sip_status !== null && (
                 <div>
-                  <dt className="text-xs text-slate-500">SIP status</dt>
+                  <dt className="text-xs text-muted">SIP status</dt>
                   <dd className="font-mono">{c.sip_status}</dd>
                 </div>
               )}
@@ -89,7 +92,7 @@ export function CallDetail() {
               {c.outcome ? (
                 <OutcomeView outcome={c.outcome} spec={spec} />
               ) : (
-                <p className="text-sm text-slate-500">
+                <p className="text-sm text-muted">
                   {c.system_outcome === "connected"
                     ? "The call is being analysed."
                     : "Only connected calls are analysed."}

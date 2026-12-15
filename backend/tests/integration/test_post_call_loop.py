@@ -200,24 +200,29 @@ async def test_a_hot_lead_gets_a_confirmation_a_counsellor_task_and_a_reminder(
     await report(
         app_container, workspace_id, attempt_id, connected(attempt_id), clock.now
     )  # repeat is harmless
-    assert await runner.run_until_idle() == 3  # analysis, then confirmation and task
+    assert await runner.run_until_idle() == 2  # analysis, then the counsellor task
 
+    recorded_at = clock.now
     [outcome] = await rows(app_container, workspace_id, Outcome)
     assert (outcome.label, outcome.sub_label, outcome.validation_status) == ("lead", "hot", "valid")
-    assert outcome.prompt_version == "call_analyser@1.0.0" and outcome.actioned_at == clock.now
+    assert outcome.prompt_version == "call_analyser@1.0.0" and outcome.actioned_at == recorded_at
     # The model saw only the fields the script uses, never the phone number.
     prompt = "".join(m.content for m in provider.requests[0][1])
     assert "Ananya" in prompt and "9810000001" not in prompt and "Website form" not in prompt
-
-    [sent] = sender.sent
-    assert (sent.to_e164, sent.template, sent.language) == ("+919810000001", "visit_confirmation", "en-IN")
-    assert sent.parameters["visit_time"] == "Sat 12 Dec, 10:30 AM"
     [task] = await rows(app_container, workspace_id, Task)
     assert (task.kind, task.due_at, task.outcome_id) == (
         "follow_up",
-        clock.now + timedelta(minutes=15),
+        recorded_at + timedelta(minutes=15),
         outcome.id,
     )
+
+    # The confirmation waits five minutes after the call.
+    assert sender.sent == []
+    clock.now = recorded_at + timedelta(minutes=5)
+    assert await runner.run_until_idle() == 1
+    [sent] = sender.sent
+    assert (sent.to_e164, sent.template, sent.language) == ("+919810000001", "visit_confirmation", "en-IN")
+    assert sent.parameters["visit_time"] == "Sat 12 Dec, 10:30 AM"
     assert task.reason == "Lead (hot): follow up with the contact"
     link = await link_of(app_container, workspace_id, ramesh)
     assert (link.status, link.final_outcome, link.attempts, link.tried_bands) == (
@@ -227,14 +232,19 @@ async def test_a_hot_lead_gets_a_confirmation_a_counsellor_task_and_a_reminder(
         ["morning"],
     )
 
-    jobs = await rows(app_container, workspace_id, JourneyJob, order=JourneyJob.run_at)
-    assert [(j.kind, j.status) for j in jobs] == [
-        ("analyse_call", "done"),
-        ("playbook_step", "done"),
-        ("playbook_step", "done"),
-        ("playbook_step", "scheduled"),
+    # The parent booked a visit, so the brochure meant for an application-only lead is skipped.
+    steps = sorted(
+        await rows(app_container, workspace_id, JourneyJob, JourneyJob.kind == "playbook_step"),
+        key=lambda j: j.step["index"],
+    )
+    assert [(j.step["template"], j.status) for j in steps] == [
+        ("visit_confirmation", "done"),
+        ("brochure_and_fees", "skipped"),
+        (None, "done"),
+        ("visit_reminder", "scheduled"),
     ]
-    assert jobs[-1].run_at == datetime.fromisoformat(VISIT) - timedelta(days=1)
+    assert steps[1].result == {"skipped": "condition_not_met"}
+    assert steps[-1].run_at == datetime.fromisoformat(VISIT) - timedelta(days=1)
     usage = await rows(app_container, workspace_id, UsageRecord, order=UsageRecord.kind)
     assert [u.kind for u in usage] == ["llm:call_analysis", "whatsapp:utility"]
 
@@ -329,10 +339,12 @@ async def test_a_low_confidence_call_waits_for_a_reviewer_before_any_follow_up(
     ).status_code == 409
     assert (await client.get("/v1/review-queue", headers=h)).json() == []
 
+    # The brochure goes 30 minutes after the review, which came through the API (the API clock, NOW).
+    assert await runner.run_until_idle() == 0
+    clock.now = NOW + timedelta(minutes=30)
     assert await runner.run_until_idle() == 1
     assert [m.template for m in sender.sent] == ["brochure_and_fees"]
     recall = (await rows(app_container, workspace_id, JourneyJob, JourneyJob.status == "scheduled"))[0]
-    # The review came through the API, so the playbook is timed from the review (the API clock, NOW).
     assert recall.step["action"] == "recall" and recall.run_at == NOW + timedelta(days=3)
 
     # Three days later the recall puts Leela back in the dialling queue.
@@ -379,7 +391,10 @@ async def test_an_unreached_contact_is_retried_in_new_bands_then_messaged(
     assert (link.attempts, link.tried_bands) == (3, ["morning", "afternoon", "evening"])
     assert (link.status, link.final_outcome) == ("done", "unreached")
 
+    # The call-me-back message waits 30 minutes after the last attempt.
     clock.now = last_at + timedelta(minutes=1)
+    assert await runner.run_until_idle() == 0
+    clock.now = last_at + timedelta(minutes=30)
     assert await runner.run_until_idle() == 1
     [sent] = sender.sent
     assert sent.template == "call_me_back" and sent.to_e164 == "+919810000003"

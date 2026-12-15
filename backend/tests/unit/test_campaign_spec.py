@@ -37,8 +37,8 @@ def spec_dict() -> dict:
 
 def test_admissions_template_is_registered():
     template = template_registry().get("admissions")
-    assert template.meta.version == "1.4.0"
-    assert template_registry().get("admissions", "1.4.0") is template
+    assert template.meta.version == "1.5.0"
+    assert template_registry().get("admissions", "1.5.0") is template
     assert (
         "virtual assistant" in template_registry().get("admissions", "1.3.0").spec.disclosure.opening["en-IN"]
     )

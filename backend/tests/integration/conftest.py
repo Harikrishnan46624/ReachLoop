@@ -15,6 +15,7 @@ import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import text
 
 from reachloop.api.app import build_container, create_app
 from reachloop.api.deps import Container
@@ -118,6 +119,20 @@ async def client(app_container: Container) -> AsyncIterator[httpx.AsyncClient]:
     app.state.container = app_container  # ASGITransport does not run the lifespan
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
         yield http
+
+
+@pytest.fixture(autouse=True)
+async def no_jobs_left_by_earlier_tests(admin_db: Database) -> None:
+    """A runner works due jobs in every workspace, so a follow-up an earlier test left scheduled
+    (most wait a while after the call) would run in, and be counted by, a later test whose clock
+    moves past it. Retire them before each test."""
+    async with admin_db.unscoped() as session:
+        await session.execute(
+            text(
+                "UPDATE journey_jobs SET status = 'skipped', finished_at = now() "
+                "WHERE status IN ('scheduled', 'running')"
+            )
+        )
 
 
 NewWorkspace = Callable[..., Awaitable[tuple[uuid.UUID, str]]]

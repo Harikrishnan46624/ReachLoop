@@ -30,18 +30,18 @@ function VersionDialog({
       ) : query.data ? (
         <div className="space-y-3">
           <dl className="grid grid-cols-[8rem_1fr] gap-y-1 text-sm">
-            <dt className="text-slate-500">Published</dt>
+            <dt className="text-muted">Published</dt>
             <dd>{formatDateTime(query.data.published_at)}</dd>
-            <dt className="text-slate-500">By</dt>
+            <dt className="text-muted">By</dt>
             <dd title={query.data.published_by}>{actorName(query.data.published_by)}</dd>
-            <dt className="text-slate-500">Template</dt>
+            <dt className="text-muted">Template</dt>
             <dd>
               {humanize(query.data.template_key)} v{query.data.template_version}
             </dd>
-            <dt className="text-slate-500">SHA-256</dt>
+            <dt className="text-muted">SHA-256</dt>
             <dd className="font-mono text-xs break-all">{query.data.spec_sha256}</dd>
           </dl>
-          <pre className="max-h-96 overflow-auto rounded-md bg-slate-900 p-4 text-xs text-slate-100">
+          <pre className="max-h-96 overflow-auto rounded-control bg-code p-4 text-xs text-code-ink">
             {JSON.stringify(query.data.spec, null, 2)}
           </pre>
         </div>
@@ -91,16 +91,14 @@ export function CampaignHistory({
                       <StatusBadge status={run.status} />
                     </td>
                     <td>{formatDateTime(run.started_at)}</td>
-                    <td className="text-slate-600" title={run.started_by}>
+                    <td className="text-ink-2" title={run.started_by}>
                       {actorName(run.started_by)}
                     </td>
-                    <td className="text-slate-600">
+                    <td className="text-ink-2">
                       {run.paused_at ? (
                         <>
                           {formatDateTime(run.paused_at)}
-                          {run.pause_reason && (
-                            <div className="text-xs text-slate-500">{humanize(run.pause_reason)}</div>
-                          )}
+                          {run.pause_reason && <div className="text-xs text-muted">{humanize(run.pause_reason)}</div>}
                         </>
                       ) : (
                         "—"
@@ -120,12 +118,12 @@ export function CampaignHistory({
       <Card className="self-start">
         <CardHeader title="Published versions" />
         {versions.length ? (
-          <ul className="divide-y divide-slate-100">
+          <ul className="divide-y divide-rule">
             {versions.map((v) => (
               <li key={v} className="flex items-center justify-between px-5 py-2.5 text-sm">
                 <span>
                   Version {v}
-                  {v === campaign.current_version && <span className="ml-2 text-xs text-emerald-700">live</span>}
+                  {v === campaign.current_version && <span className="ml-2 text-xs text-success">live</span>}
                 </span>
                 <Button size="sm" variant="ghost" onClick={() => setViewing(v)}>
                   View
@@ -135,7 +133,7 @@ export function CampaignHistory({
           </ul>
         ) : (
           <CardBody>
-            <p className="text-sm text-slate-500">Nothing published yet.</p>
+            <p className="text-sm text-muted">Nothing published yet.</p>
           </CardBody>
         )}
       </Card>

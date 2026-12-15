@@ -1,0 +1,482 @@
+"""Read views of people and their journeys: who is where, and everything that happened to one person.
+
+A journey is one contact in one campaign. Its stage is the furthest step it has reached:
+
+    new -> called -> reached -> messaged -> replied -> visit_booked
+
+new: not called yet; called: dialled but never answered; reached: a call was answered; messaged:
+a WhatsApp message went out; replied: the person wrote back on WhatsApp; visit_booked: a campus
+visit is booked. Steps can be skipped (an unreached contact is messaged), so the stage is a summary
+and the journey view shows each step on its own.
+
+Everything here is counted from the operational tables at request time and holds no message text:
+the words people wrote and said are read through the conversation and transcript routes, which
+are audited.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import Select, and_, case, false, func, literal, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from reachloop.db.models import (
+    CallAttempt,
+    CallTranscript,
+    Campaign,
+    CampaignContact,
+    Contact,
+    ConversationTurn,
+    Message,
+    Outcome,
+    Task,
+    VisitBooking,
+    VisitSlot,
+)
+from reachloop.services.calls import masked_from_last4
+from reachloop.services.common import not_found
+
+STAGES = ("new", "called", "reached", "messaged", "replied", "visit_booked")
+OPEN_TASK_STATUSES = ("open", "acknowledged")
+_DIGITS = re.compile(r"\d")
+
+
+@dataclass(frozen=True)
+class Page:
+    items: list[dict[str, Any]]
+    total: int
+
+
+def _effective_label() -> Any:
+    """A reviewer's label wins over the model's."""
+    return func.coalesce(Outcome.review_label, Outcome.label)
+
+
+def _search(q: str | None) -> Any:
+    """Match a name, or the last four digits of the number when the search holds four or more."""
+    if not q or not q.strip():
+        return None
+    q = q.strip()
+    digits = "".join(_DIGITS.findall(q))
+    clauses = [Contact.name.ilike(f"%{_escape_like(q)}%", escape="\\")]
+    if len(digits) >= 4:
+        clauses.append(Contact.phone_last4 == digits[-4:])
+    return or_(*clauses)
+
+
+def _escape_like(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _journeys(campaign_id: uuid.UUID | None, q: str | None) -> Select[Any]:
+    """One row per contact in a campaign, with the counts its stage is worked out from."""
+    call_scope = [CallAttempt.campaign_id == campaign_id] if campaign_id else []
+    calls = (
+        select(
+            CallAttempt.contact_id,
+            CallAttempt.campaign_id,
+            func.count().label("calls"),
+            func.bool_or(CallAttempt.answered_at.is_not(None)).label("reached"),
+            func.max(func.coalesce(CallAttempt.started_at, CallAttempt.created_at)).label("last_call_at"),
+        )
+        .where(*call_scope)
+        .group_by(CallAttempt.contact_id, CallAttempt.campaign_id)
+        .subquery("calls")
+    )
+    ranked = (
+        select(
+            CallAttempt.contact_id,
+            CallAttempt.campaign_id,
+            _effective_label().label("label"),
+            Outcome.validation_status,
+            func.row_number()
+            .over(
+                partition_by=(CallAttempt.contact_id, CallAttempt.campaign_id),
+                order_by=Outcome.created_at.desc(),
+            )
+            .label("n"),
+        )
+        .join(Outcome, Outcome.call_attempt_id == CallAttempt.id)
+        .where(*call_scope)
+        .subquery("ranked")
+    )
+    message_scope = [Message.campaign_id == campaign_id] if campaign_id else []
+    messages = (
+        select(
+            Message.contact_id,
+            Message.campaign_id,
+            func.count().filter(Message.status != "failed").label("messages"),
+            func.count().filter(Message.status == "failed").label("failed_messages"),
+            func.max(Message.created_at).label("last_message_at"),
+        )
+        .where(*message_scope)
+        .group_by(Message.contact_id, Message.campaign_id)
+        .subquery("messages")
+    )
+    turns = (
+        select(
+            ConversationTurn.contact_id,
+            func.bool_or(
+                and_(ConversationTurn.speaker == "person", ConversationTurn.channel == "whatsapp")
+            ).label("replied"),
+            func.max(ConversationTurn.at).label("last_turn_at"),
+        )
+        .group_by(ConversationTurn.contact_id)
+        .subquery("turns")
+    )
+    tasks = (
+        select(Task.contact_id, func.count().label("open_tasks"))
+        .where(Task.status.in_(OPEN_TASK_STATUSES))
+        .group_by(Task.contact_id)
+        .subquery("tasks")
+    )
+    # A visit belongs to the campaign it was booked in; one booked on WhatsApp without a campaign
+    # counts for every campaign the person is in.
+    visit_at = (
+        select(func.min(VisitSlot.starts_at))
+        .select_from(VisitBooking)
+        .join(VisitSlot, VisitSlot.id == VisitBooking.slot_id)
+        .where(
+            VisitBooking.contact_id == CampaignContact.contact_id,
+            VisitBooking.status == "booked",
+            or_(VisitBooking.campaign_id == CampaignContact.campaign_id, VisitBooking.campaign_id.is_(None)),
+        )
+        .correlate(CampaignContact)
+        .scalar_subquery()
+    )
+
+    n_calls = func.coalesce(calls.c.calls, 0)
+    n_messages = func.coalesce(messages.c.messages, 0)
+    reached = func.coalesce(calls.c.reached, false())
+    replied = func.coalesce(turns.c.replied, false())
+    stage = case(
+        (visit_at.is_not(None), literal("visit_booked")),
+        (replied, literal("replied")),
+        (n_messages > 0, literal("messaged")),
+        (reached, literal("reached")),
+        (n_calls > 0, literal("called")),
+        else_=literal("new"),
+    )
+    last_activity = func.greatest(
+        CampaignContact.created_at, calls.c.last_call_at, messages.c.last_message_at, turns.c.last_turn_at
+    )
+    on_link = lambda sub: and_(  # noqa: E731
+        sub.c.contact_id == CampaignContact.contact_id, sub.c.campaign_id == CampaignContact.campaign_id
+    )
+    query = (
+        select(
+            Contact.id.label("contact_id"),
+            Contact.name,
+            Contact.phone_last4,
+            Contact.language,
+            Contact.opted_out_at,
+            CampaignContact.campaign_id,
+            Campaign.name.label("campaign_name"),
+            CampaignContact.status,
+            CampaignContact.final_outcome,
+            CampaignContact.callback_at,
+            CampaignContact.created_at.label("added_at"),
+            n_calls.label("calls"),
+            reached.label("reached"),
+            calls.c.last_call_at,
+            ranked.c.label.label("latest_outcome"),
+            ranked.c.validation_status.label("latest_outcome_status"),
+            n_messages.label("messages"),
+            func.coalesce(messages.c.failed_messages, 0).label("failed_messages"),
+            replied.label("replied"),
+            visit_at.label("visit_at"),
+            func.coalesce(tasks.c.open_tasks, 0).label("open_tasks"),
+            stage.label("stage"),
+            last_activity.label("last_activity_at"),
+        )
+        .select_from(CampaignContact)
+        .join(Contact, Contact.id == CampaignContact.contact_id)
+        .join(Campaign, Campaign.id == CampaignContact.campaign_id)
+        .outerjoin(calls, on_link(calls))
+        .outerjoin(ranked, and_(on_link(ranked), ranked.c.n == 1))
+        .outerjoin(messages, on_link(messages))
+        .outerjoin(turns, turns.c.contact_id == CampaignContact.contact_id)
+        .outerjoin(tasks, tasks.c.contact_id == CampaignContact.contact_id)
+    )
+    if campaign_id:
+        query = query.where(CampaignContact.campaign_id == campaign_id)
+    matched = _search(q)
+    if matched is not None:
+        query = query.where(matched)
+    return query
+
+
+def _journey_row(row: Any) -> dict[str, Any]:
+    out = dict(row._mapping)
+    out["phone_masked"] = masked_from_last4(out.pop("phone_last4"))
+    out["opted_out"] = out.pop("opted_out_at") is not None or out["final_outcome"] == "do_not_call"
+    return out
+
+
+async def list_journeys(
+    session: AsyncSession,
+    *,
+    campaign_id: uuid.UUID | None,
+    stage: str | None,
+    q: str | None,
+    limit: int,
+    offset: int,
+) -> tuple[Page, dict[str, int]]:
+    """A page of journeys, most recent activity first, and how many sit at each stage.
+
+    The stage counts follow the campaign and search filters but not the stage filter, so they can
+    be shown as the choices that filter offers.
+    """
+    journeys = _journeys(campaign_id, q).subquery("journeys")
+    counts = {key: 0 for key in STAGES}
+    for key, n in (
+        await session.execute(select(journeys.c.stage, func.count()).group_by(journeys.c.stage))
+    ).all():
+        counts[key] = int(n)
+    where = [journeys.c.stage == stage] if stage else []
+    total = await session.scalar(select(func.count()).select_from(journeys).where(*where))
+    rows = (
+        await session.execute(
+            select(journeys)
+            .where(*where)
+            .order_by(journeys.c.last_activity_at.desc(), journeys.c.contact_id)
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+    return Page([_journey_row(r) for r in rows], int(total or 0)), counts
+
+
+# --- One person ------------------------------------------------------------------------------
+
+
+async def contact_journey(session: AsyncSession, contact_id: uuid.UUID) -> dict[str, Any]:
+    """Everything that happened to one contact, across campaigns: no message text, only facts."""
+    contact = await session.get(Contact, contact_id)
+    if contact is None:
+        raise not_found("Contact")
+
+    journeys = [
+        _journey_row(r)
+        for r in (
+            await session.execute(
+                _journeys(None, None)
+                .where(CampaignContact.contact_id == contact_id)
+                .order_by(CampaignContact.created_at)
+            )
+        ).all()
+    ]
+
+    calls = (
+        await session.execute(
+            select(CallAttempt, Outcome, CallTranscript.turn_count, CallTranscript.opening_language)
+            .outerjoin(Outcome, Outcome.call_attempt_id == CallAttempt.id)
+            .outerjoin(CallTranscript, CallTranscript.call_attempt_id == CallAttempt.id)
+            .where(CallAttempt.contact_id == contact_id)
+            .order_by(func.coalesce(CallAttempt.started_at, CallAttempt.created_at))
+        )
+    ).all()
+    messages = (
+        await session.scalars(
+            select(Message).where(Message.contact_id == contact_id).order_by(Message.created_at)
+        )
+    ).all()
+    tasks = (
+        await session.scalars(select(Task).where(Task.contact_id == contact_id).order_by(Task.created_at))
+    ).all()
+    visits = (
+        await session.execute(
+            select(VisitBooking, VisitSlot)
+            .join(VisitSlot, VisitSlot.id == VisitBooking.slot_id)
+            .where(VisitBooking.contact_id == contact_id)
+            .order_by(VisitBooking.created_at)
+        )
+    ).all()
+
+    return {
+        "contact": {
+            "id": contact.id,
+            "name": contact.name,
+            "phone_masked": masked_from_last4(contact.phone_last4),
+            "language": contact.language,
+            "subject_is_minor": contact.subject_is_minor,
+            "enquiry_at": contact.enquiry_at,
+            "enquiry_source": contact.enquiry_source,
+            "fields": contact.fields,
+            "opted_out_at": contact.opted_out_at,
+            "invalid_reason": contact.invalid_reason,
+            "created_at": contact.created_at,
+        },
+        "journeys": journeys,
+        "calls": [
+            {
+                "id": attempt.id,
+                "campaign_id": attempt.campaign_id,
+                "direction": attempt.direction,
+                "attempt_no": attempt.attempt_no,
+                "band": attempt.band,
+                "system_outcome": attempt.system_outcome,
+                "started_at": attempt.started_at or attempt.created_at,
+                "answered_at": attempt.answered_at,
+                "ended_at": attempt.ended_at,
+                "duration_seconds": attempt.duration_seconds,
+                "has_transcript": turn_count is not None,
+                "turn_count": turn_count,
+                "opening_language": language,
+                "outcome": _outcome_brief(outcome),
+            }
+            for attempt, outcome, turn_count, language in calls
+        ],
+        "messages": [
+            {
+                "id": m.id,
+                "campaign_id": m.campaign_id,
+                "kind": m.kind,
+                "template_name": m.template_name,
+                "language": m.template_language,
+                "status": m.status,
+                "error": m.error,
+                "created_at": m.created_at,
+                "sent_at": m.sent_at,
+                "delivered_at": m.delivered_at,
+                "read_at": m.read_at,
+                "replied_at": m.replied_at,
+            }
+            for m in messages
+        ],
+        "tasks": [
+            {
+                "id": t.id,
+                "campaign_id": t.campaign_id,
+                "kind": t.kind,
+                "reason": t.reason,
+                "status": t.status,
+                "due_at": t.due_at,
+                "created_at": t.created_at,
+                "completed_at": t.completed_at,
+                "completed_by": t.completed_by,
+            }
+            for t in tasks
+        ],
+        "visits": [
+            {
+                "id": booking.id,
+                "campaign_id": booking.campaign_id,
+                "call_attempt_id": booking.call_attempt_id,
+                "label": slot.label,
+                "starts_at": slot.starts_at,
+                "visitors": booking.visitors,
+                "status": booking.status,
+                "created_at": booking.created_at,
+            }
+            for booking, slot in visits
+        ],
+    }
+
+
+def _outcome_brief(outcome: Outcome | None) -> dict[str, Any] | None:
+    if outcome is None:
+        return None
+    return {
+        "id": outcome.id,
+        "label": outcome.review_label or outcome.label,
+        "sub_label": outcome.sub_label,
+        "summary": outcome.summary,
+        "next_action": outcome.next_action,
+        "validation_status": outcome.validation_status,
+        "confidence": float(outcome.confidence),
+    }
+
+
+# --- Calls -----------------------------------------------------------------------------------
+
+
+async def list_calls(
+    session: AsyncSession,
+    *,
+    campaign_id: uuid.UUID | None,
+    contact_id: uuid.UUID | None,
+    result: str | None,
+    direction: str | None,
+    with_transcript: bool,
+    q: str | None,
+    limit: int,
+    offset: int,
+) -> Page:
+    """Call attempts, newest first, with who was called and what the analysis found."""
+    started = func.coalesce(CallAttempt.started_at, CallAttempt.created_at)
+    where: list[Any] = []
+    if campaign_id:
+        where.append(CallAttempt.campaign_id == campaign_id)
+    if contact_id:
+        where.append(CallAttempt.contact_id == contact_id)
+    if result:
+        where.append(CallAttempt.system_outcome == result)
+    if direction:
+        where.append(CallAttempt.direction == direction)
+    if with_transcript:
+        where.append(CallTranscript.id.is_not(None))
+    matched = _search(q)
+    if matched is not None:
+        where.append(matched)
+
+    base = (
+        select(
+            CallAttempt.id,
+            CallAttempt.campaign_id,
+            Campaign.name.label("campaign_name"),
+            CallAttempt.contact_id,
+            Contact.name.label("contact_name"),
+            Contact.phone_last4,
+            CallAttempt.direction,
+            CallAttempt.attempt_no,
+            CallAttempt.band,
+            CallAttempt.system_outcome,
+            started.label("started_at"),
+            CallAttempt.answered_at,
+            CallAttempt.duration_seconds,
+            CallTranscript.turn_count,
+            CallTranscript.opening_language,
+            Outcome.id.label("outcome_id"),
+            _effective_label().label("outcome_label"),
+            Outcome.sub_label.label("outcome_sub_label"),
+            Outcome.summary.label("outcome_summary"),
+            Outcome.validation_status.label("outcome_status"),
+        )
+        .select_from(CallAttempt)
+        .join(Contact, Contact.id == CallAttempt.contact_id)
+        .join(Campaign, Campaign.id == CallAttempt.campaign_id)
+        .outerjoin(CallTranscript, CallTranscript.call_attempt_id == CallAttempt.id)
+        .outerjoin(Outcome, Outcome.call_attempt_id == CallAttempt.id)
+        .where(*where)
+    )
+    total = await session.scalar(select(func.count()).select_from(base.subquery()))
+    rows = (
+        await session.execute(base.order_by(started.desc(), CallAttempt.id).limit(limit).offset(offset))
+    ).all()
+    items = []
+    for row in rows:
+        item = dict(row._mapping)
+        item["phone_masked"] = masked_from_last4(item.pop("phone_last4"))
+        item["has_transcript"] = item["turn_count"] is not None
+        items.append(item)
+    return Page(items, int(total or 0))
+
+
+async def message_statuses(session: AsyncSession, ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """The delivery status of each outbound message named."""
+    if not ids:
+        return {}
+    rows = await session.execute(select(Message.id, Message.status).where(Message.id.in_(ids)))
+    return {message_id: status for message_id, status in rows.all()}
+
+
+def parse_uuid(text: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(text)
+    except ValueError:
+        return None

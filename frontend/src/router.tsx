@@ -57,6 +57,20 @@ export const routes: RouteObject[] = [
                 ),
               },
               {
+                path: "people/:contactId?",
+                ...screen(
+                  () => import("./pages/people/People"),
+                  (m) => m.People,
+                ),
+              },
+              {
+                path: "calls",
+                ...screen(
+                  () => import("./pages/Calls"),
+                  (m) => m.Calls,
+                ),
+              },
+              {
                 path: "calls/:callId",
                 ...screen(
                   () => import("./pages/CallDetail"),

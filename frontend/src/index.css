@@ -1,52 +1,119 @@
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: brand · redesign: full
+ * paper: oklch(99.4% 0.002 186) · accent: oklch(51.1% 0.096 186.4) · display: system sans · body: system sans
+ * nav: kept (the sidebar shell, quieter: a tinted rail, no filled badges) · signature: the ready-to-call ledger on the overview · states: loading, empty, error, full
+ * axes: light/grotesk-sans/chromatic-teal · posture: restrained · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S3 R5 V3 · weakest: S, a console's furniture is shared by every tool; the overview now leads with what stops the first call (the readiness ledger and the queue counts) instead of four stat cards */
+/* Hallmark · waive 49b · campaign and knowledge-set names wrap in the pinned first column on phones · the names are typed by each college and cannot be shortened by the console */
+/* Hallmark · dismissed F25 · the first table column is sticky under 40rem, so the row's name stays in view while the other columns scroll */
+/* Hallmark · dismissed 70 · "booked of capacity" on Visits is the slot's live count from the API, and "Sent as a button" describes a template's reply buttons; neither is a success message */
+/* Hallmark · reworded "140 · promotional" to "140 (promotional)", "1600 · service" to "1600 (service)", "— Leave empty —" to "Leave empty", "—" to "None", "50% of contacts · 1.8 min connected" to a comma · 19 and 63 name them */
 @import "tailwindcss";
-
-@theme {
-  --font-sans:
-    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari",
-    "Noto Sans Malayalam", sans-serif;
-  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
-
-  --color-brand-50: #f0fdfa;
-  --color-brand-100: #ccfbf1;
-  --color-brand-200: #99f6e4;
-  --color-brand-500: #14b8a6;
-  --color-brand-600: #0d9488;
-  --color-brand-700: #0f766e;
-  --color-brand-800: #115e59;
-  --color-brand-900: #134e4a;
-}
+@import "./tokens.css";
+@import "./base.css" layer(base);
 
 @layer base {
   html {
-    @apply bg-slate-50 text-slate-900 antialiased;
+    background: var(--color-paper);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
   }
   body {
-    @apply min-h-screen;
+    min-height: 100dvh;
+    font-size: var(--text-md);
+  }
+  /* Headings in a working screen stay at the app scale the components set. */
+  h1,
+  h2,
+  h3 {
+    max-width: none;
+    letter-spacing: normal;
+    line-height: 1.25;
+    font-weight: 600;
   }
   :focus-visible {
-    @apply outline-2 outline-offset-2 outline-brand-600;
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
   }
   dialog::backdrop {
-    background: rgb(15 23 42 / 0.45);
+    background: var(--color-scrim);
+  }
+  ::placeholder {
+    color: var(--color-muted);
+    opacity: 1;
   }
 }
 
 @layer components {
+  /* Fields: a constant 1px edge at 3:1, the focus ring an inset outline, three disabled channels. */
   .input {
-    @apply block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-xs
-      placeholder:text-slate-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-600/20 focus:outline-none
-      disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500;
+    display: block;
+    width: 100%;
+    min-height: 2.25rem;
+    border: 1px solid var(--color-edge);
+    border-radius: var(--radius-control);
+    background: var(--color-paper);
+    padding: var(--space-xs) var(--space-sm);
+    font-size: var(--text-sm);
+    line-height: 1.25rem;
+    color: var(--color-ink);
+    transition: background-color var(--dur-micro) var(--ease-out);
   }
+  .input:hover:not(:disabled) {
+    background: var(--color-paper-2);
+  }
+  .input:focus,
+  .input:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: -1px;
+  }
+  .input[aria-invalid="true"] {
+    border-color: var(--color-error);
+  }
+  .input:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+    background: var(--color-paper-2);
+  }
+
+  /* Tables: sentence-case heads, horizontal rules only, figures in tabular numerals. */
   .table {
-    @apply w-full text-left text-sm;
+    /* Holds the screen-reader-only text in its cells inside the table's own scroll box. */
+    position: relative;
+    width: 100%;
+    text-align: left;
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
   }
   .table th {
-    @apply border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-medium tracking-wide text-slate-500 uppercase;
+    border-bottom: 1px solid var(--color-rule);
+    background: var(--color-paper-2);
+    padding: var(--space-xs) var(--space-md);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    color: var(--color-muted);
+    white-space: nowrap;
   }
   .table td {
-    @apply border-b border-slate-100 px-4 py-3 align-top;
+    border-bottom: 1px solid var(--color-rule);
+    padding: var(--space-sm) var(--space-md);
+    vertical-align: top;
   }
   .table tbody tr:last-child td {
-    @apply border-b-0;
+    border-bottom: 0;
+  }
+  /* On a phone the column that names the row stays in view while the rest scrolls. */
+  @media (max-width: 40rem) {
+    .table th:first-child,
+    .table td:first-child {
+      position: sticky;
+      left: 0;
+      z-index: var(--z-raised);
+      min-width: 9rem;
+      max-width: 12rem;
+      box-shadow: inset -1px 0 0 var(--color-rule);
+    }
+    .table td:first-child {
+      background: var(--color-paper);
+    }
   }
 }

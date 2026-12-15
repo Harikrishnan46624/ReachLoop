@@ -28,19 +28,16 @@ export function SignIn() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-brand-50 to-slate-50 px-4">
-      <div className="w-full max-w-md">
-        <div className="mb-8 text-center">
+    <div className="min-h-dvh bg-paper-2">
+      <div className="mx-auto grid min-h-dvh max-w-5xl content-center gap-10 px-4 py-12 sm:px-8 md:grid-cols-[minmax(0,1fr)_25rem] md:items-center md:gap-16">
+        <div>
           <Logo large />
-          <p className="mt-3 text-sm text-slate-600">
+          <p className="mt-5 max-w-[30ch] text-xl leading-snug text-ink-2">
             Voice agents that call every enquiry in their own language and follow up on WhatsApp.
           </p>
         </div>
-        <form
-          onSubmit={(event) => void submit(event)}
-          className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm"
-        >
-          <h1 className="text-lg font-semibold text-slate-900">Sign in to your workspace</h1>
+        <form onSubmit={(event) => void submit(event)} className="rounded-card border border-rule bg-paper p-6 sm:p-8">
+          <h1 className="text-lg font-semibold text-ink">Sign in to your workspace</h1>
           {notice && (
             <Notice tone="amber" className="mt-4">
               {notice}

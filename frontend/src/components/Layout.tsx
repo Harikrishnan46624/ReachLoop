@@ -7,7 +7,9 @@ import {
   LogOut,
   Megaphone,
   Menu,
+  PhoneCall,
   Settings,
+  Users,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -38,17 +40,20 @@ function NavItem({
       onClick={onNavigate}
       className={({ isActive }) =>
         cn(
-          "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-          isActive ? "bg-brand-50 text-brand-800" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
+          "flex h-9 items-center gap-3 rounded-control px-3 text-sm",
+          "transition-[background-color,color] duration-(--dur-micro) ease-out",
+          isActive
+            ? "bg-accent-soft font-medium text-accent-strong"
+            : "text-ink-2 hover:bg-paper-3 hover:text-ink active:bg-paper-3",
         )
       }
     >
-      <span className="[&>svg]:size-4.5" aria-hidden>
+      <span className="[&>svg]:size-4 [&>svg]:stroke-[1.75]" aria-hidden>
         {icon}
       </span>
       <span className="flex-1">{label}</span>
       {count !== undefined && count > 0 && (
-        <span className="rounded-full bg-brand-700 px-1.5 py-0.5 text-[11px] leading-none font-semibold text-white tabular-nums">
+        <span className="min-w-5 rounded-tag bg-paper px-1.5 py-0.5 text-center text-xs leading-4 font-medium text-ink tabular-nums ring-1 ring-rule ring-inset">
           {count > 99 ? "99+" : count}
           <span className="sr-only"> waiting</span>
         </span>
@@ -66,25 +71,29 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2 px-5 py-5">
+      <div className="flex h-16 items-center px-5">
         <Logo />
       </div>
-      <nav className="flex-1 space-y-0.5 px-3" aria-label="Main">
+      <nav className="flex-1 space-y-0.5 px-3 pt-2" aria-label="Main">
         <NavItem to="/" icon={<LayoutDashboard />} label="Overview" {...item} />
         <NavItem to="/campaigns" icon={<Megaphone />} label="Campaigns" {...item} />
+        <NavItem to="/people" icon={<Users />} label="People" {...item} />
+        <NavItem to="/calls" icon={<PhoneCall />} label="Calls" {...item} />
         <NavItem to="/review" icon={<ClipboardCheck />} label="Review queue" count={review.data?.length} {...item} />
         <NavItem to="/tasks" icon={<ListTodo />} label="Tasks" count={tasks.data?.length} {...item} />
         <NavItem to="/knowledge" icon={<BookOpen />} label="Knowledge" {...item} />
         <NavItem to="/visits" icon={<CalendarDays />} label="Visits" {...item} />
         <NavItem to="/settings" icon={<Settings />} label="Settings" {...item} />
       </nav>
-      <div className="border-t border-slate-200 px-5 py-4">
-        <div className="truncate text-sm font-medium text-slate-900">{workspace.data?.name ?? "…"}</div>
-        <div className="text-xs text-slate-500 capitalize">{workspace.data ? `${workspace.data.plan} plan` : ""}</div>
+      <div className="flex items-end justify-between gap-3 border-t border-rule px-5 py-4">
+        <div className="min-w-0">
+          <div className="truncate text-sm font-medium text-ink">{workspace.data?.name ?? "…"}</div>
+          <div className="text-xs text-muted capitalize">{workspace.data ? `${workspace.data.plan} plan` : ""}</div>
+        </div>
         <button
           type="button"
           onClick={() => signOut()}
-          className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900"
+          className="relative -mr-2 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control px-2 text-xs font-medium text-ink-2 transition-colors duration-(--dur-micro) before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-[''] hover:bg-paper-3 hover:text-ink active:bg-paper-3"
         >
           <LogOut className="size-3.5" aria-hidden /> Sign out
         </button>
@@ -118,7 +127,7 @@ function MobileNav({ open, onClose }: { open: boolean; onClose: () => void }) {
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className="m-0 h-full max-h-none w-64 max-w-[85vw] bg-white p-0 shadow-xl lg:hidden"
+      className="m-0 h-full max-h-none w-64 max-w-[85%] border-r border-rule bg-paper-2 p-0 lg:hidden"
     >
       {open && (
         <div className="relative h-full">
@@ -126,7 +135,7 @@ function MobileNav({ open, onClose }: { open: boolean; onClose: () => void }) {
             type="button"
             onClick={onClose}
             aria-label="Close menu"
-            className="absolute top-4 right-3 rounded p-1.5 hover:bg-slate-100"
+            className="absolute top-3 right-3 inline-flex size-10 items-center justify-center rounded-control text-ink-2 hover:bg-paper-3 hover:text-ink active:bg-paper-3"
           >
             <X className="size-5" aria-hidden />
           </button>
@@ -156,26 +165,26 @@ export function Layout() {
     <UnsavedChangesGuard>
       <a
         href="#main"
-        className="sr-only z-50 rounded-md bg-white px-3 py-2 text-sm font-medium text-brand-800 shadow focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
+        className="sr-only z-50 rounded-control border border-rule bg-paper px-3 py-2 text-sm font-medium text-accent-strong focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
       >
         Skip to main content
       </a>
       {navigation.state !== "idle" && (
-        <div className="fixed inset-x-0 top-0 z-50 h-0.5 animate-pulse bg-brand-600" aria-hidden />
+        <div className="fixed inset-x-0 top-0 z-50 h-0.5 bg-accent motion-safe:animate-pulse" aria-hidden />
       )}
       <div className="min-h-screen lg:flex">
-        <aside className="hidden w-60 shrink-0 border-r border-slate-200 bg-white lg:fixed lg:inset-y-0 lg:block">
+        <aside className="hidden w-60 shrink-0 border-r border-rule bg-paper-2 lg:fixed lg:inset-y-0 lg:block">
           <Sidebar />
         </aside>
 
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 lg:hidden">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-rule bg-paper-2 px-4 lg:hidden">
           <Logo />
           <button
             type="button"
             onClick={() => setOpen(true)}
             aria-label="Open menu"
             aria-haspopup="dialog"
-            className="rounded p-1.5 hover:bg-slate-100"
+            className="-mr-2 inline-flex size-10 items-center justify-center rounded-control text-ink-2 hover:bg-paper-3 hover:text-ink active:bg-paper-3"
           >
             <Menu className="size-5" aria-hidden />
           </button>
@@ -183,7 +192,7 @@ export function Layout() {
         <MobileNav open={open} onClose={() => setOpen(false)} />
 
         <main id="main" ref={main} tabIndex={-1} className="min-w-0 flex-1 outline-none lg:pl-60">
-          <div key={location.pathname} className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+          <div key={location.pathname} className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6 lg:px-10 lg:pt-10">
             <Outlet />
           </div>
         </main>

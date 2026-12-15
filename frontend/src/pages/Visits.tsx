@@ -168,28 +168,28 @@ function SlotRow({ slot, campaignName }: { slot: VisitSlot; campaignName: string
   return (
     <tr>
       <td>
-        <div className="font-medium text-slate-900">{slot.label}</div>
-        <div className="text-xs text-slate-500">{campaignName}</div>
+        <div className="font-medium text-ink">{slot.label}</div>
+        <div className="text-xs text-muted">{campaignName}</div>
       </td>
       <td className="whitespace-nowrap">
         {formatDateTime(slot.starts_at)}
-        <div className="text-xs text-slate-500">to {formatTime(slot.ends_at)}</div>
+        <div className="text-xs text-muted">to {formatTime(slot.ends_at)}</div>
       </td>
       <td className="w-48">
         <div className="flex items-center gap-2">
           <div
-            className="h-2 flex-1 rounded bg-brand-100"
+            className="h-2 flex-1 rounded bg-accent-soft"
             role="img"
             aria-label={`${slot.booked} of ${slot.capacity} booked`}
           >
             {slot.booked > 0 && (
               <div
-                className="h-full rounded bg-brand-600"
+                className="h-full rounded bg-accent"
                 style={{ width: `${Math.min(100, (slot.booked / slot.capacity) * 100)}%` }}
               />
             )}
           </div>
-          <span className="text-xs whitespace-nowrap text-slate-600 tabular-nums">
+          <span className="text-xs whitespace-nowrap text-ink-2 tabular-nums">
             {slot.booked} / {slot.capacity}
           </span>
         </div>
@@ -369,23 +369,27 @@ export function Visits() {
                           {slot ? (
                             <>
                               {formatDateTime(slot.starts_at)}
-                              <div className="text-xs text-slate-500">{slot.label}</div>
+                              <div className="text-xs text-muted">{slot.label}</div>
                             </>
                           ) : (
                             shortId(b.slot_id)
                           )}
                         </td>
-                        <td className="font-mono text-xs">{shortId(b.contact_id)}</td>
+                        <td className="font-mono text-xs">
+                          <Link to={`/people/${b.contact_id}`} className="text-accent-strong hover:underline">
+                            {shortId(b.contact_id)}
+                          </Link>
+                        </td>
                         <td className="tabular-nums">{b.visitors}</td>
                         <td>
                           <StatusBadge status={b.status} />
                         </td>
-                        <td className="text-slate-500">{formatDateTime(b.created_at)}</td>
+                        <td className="text-muted">{formatDateTime(b.created_at)}</td>
                         <td>
                           {b.call_attempt_id ? (
                             <Link
                               to={`/calls/${b.call_attempt_id}`}
-                              className="text-sm font-medium text-brand-700 hover:text-brand-800"
+                              className="text-sm font-medium text-accent hover:text-accent-strong"
                             >
                               Open
                             </Link>

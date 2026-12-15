@@ -78,12 +78,21 @@ export interface OutcomeSpec {
   rules: OutcomeRule[];
 }
 
+/** A test on one field the analyser took from the call; exactly one of the three tests is set. */
+export interface FieldCondition {
+  field: string;
+  is_set: boolean | null;
+  equals: boolean | number | string | null;
+  includes: string | null;
+}
+
 export interface PlaybookStep {
   action: string;
   template: string | null;
   anchor: "outcome" | "visit_slot";
   offset_minutes: number;
   task_due_minutes: number | null;
+  only_if: FieldCondition[];
 }
 
 export interface PlaybookRule {
@@ -252,6 +261,25 @@ export interface ContactImport {
   created_at: Timestamp;
   committed_at: Timestamp | null;
   fields: ImportField[] | null;
+}
+
+/** One upload in a campaign's list, without its mapping or row problems. */
+export interface ContactImportSummary {
+  id: UUID;
+  filename: string;
+  status: "uploaded" | "committed";
+  row_count: number;
+  created_at: Timestamp;
+  committed_at: Timestamp | null;
+  added_to_campaign: number | null;
+  rejected: number | null;
+}
+
+export interface CampaignContacts {
+  /** Contacts in the campaign, from every upload together. */
+  total_contacts: number;
+  /** Newest first. */
+  imports: ContactImportSummary[];
 }
 
 // --- Workspace -----------------------------------------------------------------------------
@@ -500,6 +528,217 @@ export interface Transcript {
   end_reason: string | null;
   turns: TranscriptTurn[];
   tool_calls: TranscriptToolCall[];
+}
+
+// --- People, journeys and conversations -----------------------------------------------------
+
+/** The furthest step a contact has reached in a campaign. */
+export type JourneyStage = "new" | "called" | "reached" | "messaged" | "replied" | "visit_booked";
+
+/** One contact in one campaign, and how far they have come. */
+export interface JourneyRow {
+  contact_id: UUID;
+  name: string | null;
+  phone_masked: string;
+  language: string | null;
+  opted_out: boolean;
+  campaign_id: UUID;
+  campaign_name: string;
+  status: "pending" | "in_progress" | "done" | "stopped";
+  final_outcome: string | null;
+  callback_at: Timestamp | null;
+  added_at: Timestamp;
+  calls: number;
+  reached: boolean;
+  last_call_at: Timestamp | null;
+  latest_outcome: string | null;
+  latest_outcome_status: Outcome["validation_status"] | null;
+  messages: number;
+  failed_messages: number;
+  replied: boolean;
+  visit_at: Timestamp | null;
+  open_tasks: number;
+  stage: JourneyStage;
+  last_activity_at: Timestamp;
+}
+
+export interface JourneyPage {
+  items: JourneyRow[];
+  total: number;
+  stage_counts: Record<JourneyStage, number>;
+}
+
+export interface ContactInfo {
+  id: UUID;
+  name: string | null;
+  phone_masked: string;
+  language: string | null;
+  subject_is_minor: boolean;
+  enquiry_at: Timestamp | null;
+  enquiry_source: string | null;
+  fields: Record<string, unknown>;
+  opted_out_at: Timestamp | null;
+  invalid_reason: string | null;
+  created_at: Timestamp;
+}
+
+export interface OutcomeBrief {
+  id: UUID;
+  label: string;
+  sub_label: string;
+  summary: string;
+  next_action: string;
+  validation_status: Outcome["validation_status"];
+  confidence: number;
+}
+
+export interface JourneyCall {
+  id: UUID;
+  campaign_id: UUID;
+  direction: "outbound" | "inbound";
+  attempt_no: number;
+  band: string | null;
+  system_outcome: string | null;
+  started_at: Timestamp;
+  answered_at: Timestamp | null;
+  ended_at: Timestamp | null;
+  duration_seconds: number | null;
+  has_transcript: boolean;
+  turn_count: number | null;
+  opening_language: string | null;
+  outcome: OutcomeBrief | null;
+}
+
+export type MessageStatus = "queued" | "sent" | "delivered" | "read" | "replied" | "failed";
+
+export interface JourneyMessage {
+  id: UUID;
+  campaign_id: UUID | null;
+  kind: "template" | "session";
+  template_name: string;
+  language: string | null;
+  status: MessageStatus;
+  error: string | null;
+  created_at: Timestamp;
+  sent_at: Timestamp | null;
+  delivered_at: Timestamp | null;
+  read_at: Timestamp | null;
+  replied_at: Timestamp | null;
+}
+
+export interface JourneyTask {
+  id: UUID;
+  campaign_id: UUID | null;
+  kind: Task["kind"];
+  reason: string;
+  status: TaskStatus;
+  due_at: Timestamp;
+  created_at: Timestamp;
+  completed_at: Timestamp | null;
+  completed_by: string | null;
+}
+
+export interface JourneyVisit {
+  id: UUID;
+  campaign_id: UUID | null;
+  call_attempt_id: UUID | null;
+  label: string;
+  starts_at: Timestamp;
+  visitors: number;
+  status: "booked" | "cancelled";
+  created_at: Timestamp;
+}
+
+/** Everything that happened to one contact: facts only, no message text. */
+export interface ContactJourney {
+  contact: ContactInfo;
+  journeys: JourneyRow[];
+  calls: JourneyCall[];
+  messages: JourneyMessage[];
+  tasks: JourneyTask[];
+  visits: JourneyVisit[];
+}
+
+export interface ConversationTurn {
+  at: Timestamp;
+  channel: "whatsapp" | "call";
+  speaker: "person" | "assistant" | "agent" | "counsellor" | "system";
+  /** text, tap, form, reply, template or call */
+  kind: string;
+  text: string;
+  call_attempt_id: UUID | null;
+  message_id: UUID | null;
+  message_status: MessageStatus | null;
+}
+
+/** The WhatsApp assistant's notes on a contact. A model wrote them, so they may be wrong. */
+export interface AssistantNotes {
+  summary: string;
+  facts: { name: string; value: string }[];
+  asked_about: string[];
+  open_items: { item: string; owner: "whatsapp" | "call" | "counsellor" }[];
+  next_step: string;
+}
+
+export interface Conversation {
+  contact_id: UUID;
+  assistant_paused: boolean;
+  assistant_paused_at: Timestamp | null;
+  assistant_paused_by: string | null;
+  whatsapp_window_open: boolean;
+  last_inbound_at: Timestamp | null;
+  memory: AssistantNotes;
+  memory_version: number;
+  turns: ConversationTurn[];
+}
+
+/** A call attempt in the list of every call. */
+export interface CallRow {
+  id: UUID;
+  campaign_id: UUID;
+  campaign_name: string;
+  contact_id: UUID;
+  contact_name: string | null;
+  phone_masked: string;
+  direction: "outbound" | "inbound";
+  attempt_no: number;
+  band: string | null;
+  system_outcome: string | null;
+  started_at: Timestamp;
+  answered_at: Timestamp | null;
+  duration_seconds: number | null;
+  has_transcript: boolean;
+  turn_count: number | null;
+  opening_language: string | null;
+  outcome_id: UUID | null;
+  outcome_label: string | null;
+  outcome_sub_label: string | null;
+  outcome_summary: string | null;
+  outcome_status: Outcome["validation_status"] | null;
+}
+
+export interface CallPage {
+  items: CallRow[];
+  total: number;
+}
+
+export interface ContactFilters {
+  campaign_id?: UUID;
+  stage?: JourneyStage;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface CallFilters {
+  campaign_id?: UUID;
+  contact_id?: UUID;
+  result?: string;
+  direction?: "outbound" | "inbound";
+  with_transcript?: boolean;
+  q?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export interface ReviewItem {

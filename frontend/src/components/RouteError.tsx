@@ -34,10 +34,10 @@ export function RouteError() {
   return (
     <Card className="mx-auto mt-10 max-w-xl">
       <CardBody className="py-8 text-center">
-        <h1 className="text-lg font-semibold text-slate-900">{title}</h1>
-        <p className="mt-2 text-sm text-slate-600">{detail}</p>
+        <h1 className="text-lg font-semibold text-ink">{title}</h1>
+        <p className="mt-2 text-sm text-ink-2">{detail}</p>
         {!stale && !notFound && error instanceof Error && (
-          <p className="mt-3 font-mono text-xs break-words text-slate-500">{error.message}</p>
+          <p className="mt-3 font-mono text-xs break-words text-muted">{error.message}</p>
         )}
         <div className="mt-6 flex justify-center gap-2">
           <Button variant="primary" icon={<RefreshCw className="size-4" />} onClick={() => window.location.reload()}>

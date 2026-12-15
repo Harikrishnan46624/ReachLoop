@@ -64,6 +64,7 @@ function spec(overrides: Partial<CampaignSpec> = {}): CampaignSpec {
             anchor: "outcome",
             offset_minutes: 0,
             task_due_minutes: null,
+            only_if: [],
           },
         ],
       },

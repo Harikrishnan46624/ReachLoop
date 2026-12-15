@@ -13,9 +13,10 @@ from sqlalchemy.dialects.postgresql import insert
 
 from reachloop.api.deps import READ_TRANSCRIPTS, WORK_TASKS, RequestContext, require
 from reachloop.db.models import Contact, ContactMemory
-from reachloop.domain.memory import Memory
+from reachloop.domain.memory import Memory, TimelineEntry
 from reachloop.services.common import audit, not_found
 from reachloop.services.contact_memory import memory_row, read_memory, timeline, window_open
+from reachloop.services.contact_views import message_statuses, parse_uuid
 
 router = APIRouter(prefix="/v1")
 
@@ -30,6 +31,27 @@ class TurnOut(BaseModel):
     speaker: Literal["person", "assistant", "agent", "counsellor", "system"]
     kind: str
     text: str
+    # What the entry records: the call it summarises, or the outbound message and its delivery.
+    call_attempt_id: UUID | None = None
+    message_id: UUID | None = None
+    message_status: str | None = None
+
+
+def _turn_out(entry: TimelineEntry, statuses: dict[UUID, str]) -> TurnOut:
+    prefix, _, rest = entry.ref.partition(":")
+    ref = parse_uuid(rest)
+    call_id = ref if prefix == "call" else None
+    message_id = ref if prefix == "wa-out" else None
+    return TurnOut(
+        at=entry.at,
+        channel=entry.channel,
+        speaker=entry.speaker,
+        kind=entry.kind,
+        text=entry.text,
+        call_attempt_id=call_id,
+        message_id=message_id,
+        message_status=statuses.get(message_id) if message_id else None,
+    )
 
 
 class ConversationOut(BaseModel):
@@ -56,6 +78,8 @@ async def _conversation(ctx: RequestContext, contact_id: UUID, limit: int) -> Co
         cipher = await ctx.container.keyring.cipher(session, ctx.workspace_id)
         row = await memory_row(session, contact_id)
         entries = await timeline(session, cipher, contact_id, limit=limit)
+        sent = [parse_uuid(e.ref.partition(":")[2]) for e in entries if e.ref.startswith("wa-out:")]
+        statuses = await message_statuses(session, [m for m in sent if m is not None])
         audit(
             session,
             ctx.workspace_id,
@@ -74,9 +98,7 @@ async def _conversation(ctx: RequestContext, contact_id: UUID, limit: int) -> Co
         last_inbound_at=row.last_inbound_at if row else None,
         memory=read_memory(row, cipher),
         memory_version=row.version if row else 0,
-        turns=[
-            TurnOut(at=e.at, channel=e.channel, speaker=e.speaker, kind=e.kind, text=e.text) for e in entries
-        ],
+        turns=[_turn_out(e, statuses) for e in entries],
     )
 
 

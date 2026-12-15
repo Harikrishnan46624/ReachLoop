@@ -90,14 +90,16 @@ function Documents({ set, editable }: { set: KnowledgeSetDetail; editable: boole
         </CardBody>
       ) : null}
       {set.documents.length ? (
-        <ul className="divide-y divide-slate-100">
+        <ul className="divide-y divide-rule">
           {set.documents.map((d) => (
             <li key={d.id} className="flex items-center gap-3 px-5 py-3 text-sm">
-              <FileText className="size-4 shrink-0 text-slate-400" aria-hidden />
+              <FileText className="size-4 shrink-0 text-muted" aria-hidden />
               <div className="min-w-0 flex-1">
-                <div className="truncate font-medium text-slate-900">{d.filename}</div>
-                <div className="text-xs text-slate-500">
-                  {formatBytes(d.size_bytes)} · {d.chunk_count} passages · {formatDateTime(d.created_at)}
+                <div className="truncate font-medium text-ink">{d.filename}</div>
+                <div className="flex flex-wrap gap-x-4 text-xs text-muted">
+                  <span>{formatBytes(d.size_bytes)}</span>
+                  <span>{d.chunk_count} passages</span>
+                  <span>{formatDateTime(d.created_at)}</span>
                 </div>
               </div>
               {editable && (
@@ -195,7 +197,7 @@ function FactSheetEditor({ set, editable }: { set: KnowledgeSetDetail; editable:
         }
       />
       {!hasFacts && editable && (
-        <CardBody className="space-y-3 border-b border-slate-100">
+        <CardBody className="space-y-3 border-b border-rule">
           {set.documents.length ? (
             <form
               className="flex flex-wrap items-end gap-3"
@@ -229,18 +231,18 @@ function FactSheetEditor({ set, editable }: { set: KnowledgeSetDetail; editable:
               </Button>
             </form>
           ) : (
-            <p className="text-sm text-slate-500">
+            <p className="text-sm text-muted">
               Upload documents first, then draft the fact sheet from them, or write facts by hand below.
             </p>
           )}
           {generate.isPending && (
-            <p className="text-xs text-slate-500">Reading every document. This can take a minute or two.</p>
+            <p className="text-xs text-muted">Reading every document. This can take a minute or two.</p>
           )}
           {generate.error ? <ErrorBox error={generate.error} title="The fact sheet was not drafted" /> : null}
         </CardBody>
       )}
       {generated && (
-        <CardBody className="border-b border-slate-100 py-2 text-xs text-slate-500">
+        <CardBody className="border-b border-rule py-2 text-xs text-muted">
           Drafted by {generated.model ?? "the model"}
           {generated.cost_inr && ` for ${formatInr(generated.cost_inr)}`}
           {dropped > 0 &&
@@ -311,7 +313,7 @@ function FactSheetEditor({ set, editable }: { set: KnowledgeSetDetail; editable:
                       fact.statement
                     )}
                   </td>
-                  <td className="text-xs text-slate-500">{fact.source ?? "Added by hand"}</td>
+                  <td className="text-xs text-muted">{fact.source ?? "Added by hand"}</td>
                   {editable && (
                     <td>
                       <Button
@@ -339,7 +341,7 @@ function FactSheetEditor({ set, editable }: { set: KnowledgeSetDetail; editable:
               <ErrorBox error={save.error} title="The fact sheet was not saved" />
             </CardBody>
           ) : null}
-          <div className="flex items-center gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+          <div className="flex items-center gap-2 border-t border-rule bg-paper-2 px-5 py-3">
             <Button
               size="sm"
               variant="ghost"
@@ -348,7 +350,7 @@ function FactSheetEditor({ set, editable }: { set: KnowledgeSetDetail; editable:
             >
               Add a fact
             </Button>
-            {facts.dirty && <span className="ml-auto text-xs text-amber-700">Unsaved changes</span>}
+            {facts.dirty && <span className="ml-auto text-xs text-warning">Unsaved changes</span>}
             <Button
               size="sm"
               variant="ghost"
@@ -389,7 +391,7 @@ function FactSheetEditor({ set, editable }: { set: KnowledgeSetDetail; editable:
             onChange={(e) => setInstitution(e.target.value)}
           />
         </Field>
-        {generate.isPending && <p className="mt-2 text-xs text-slate-500">This can take a minute or two.</p>}
+        {generate.isPending && <p className="mt-2 text-xs text-muted">This can take a minute or two.</p>}
         {generate.error ? <ErrorBox error={generate.error} className="mt-3" /> : null}
       </ConfirmDialog>
     </Card>
@@ -434,20 +436,20 @@ function SearchTester({ setId }: { setId: string }) {
           (search.data.length ? (
             <ol className="space-y-3">
               {search.data.map((p) => (
-                <li key={p.chunk_id} className="rounded-md border border-slate-200 px-3 py-2">
-                  <div className="flex justify-between gap-2 text-xs text-slate-500">
+                <li key={p.chunk_id} className="rounded-control border border-rule px-3 py-2">
+                  <div className="flex justify-between gap-2 text-xs text-muted">
                     <span>
                       {p.document}
                       {p.section && ` · ${p.section}`}
                     </span>
                     <span className="tabular-nums">score {p.score.toFixed(3)}</span>
                   </div>
-                  <p className="mt-1 text-sm whitespace-pre-wrap text-slate-700">{p.content}</p>
+                  <p className="mt-1 text-sm whitespace-pre-wrap text-ink-2">{p.content}</p>
                 </li>
               ))}
             </ol>
           ) : (
-            <p className="text-sm text-slate-500">Nothing matched. The agent would say a counsellor will confirm.</p>
+            <p className="text-sm text-muted">Nothing matched. The agent would say a counsellor will confirm.</p>
           ))}
       </CardBody>
     </Card>
@@ -492,14 +494,14 @@ export function KnowledgeDetail() {
       <PageHeader
         documentTitle={`${s.name} v${s.version}`}
         eyebrow={
-          <Link to="/knowledge" className="hover:text-slate-700">
+          <Link to="/knowledge" className="hover:text-ink-2">
             Knowledge
           </Link>
         }
         title={
           <span className="flex flex-wrap items-center gap-3">
             {s.name}
-            <span className="text-base font-normal text-slate-500">v{s.version}</span>
+            <span className="text-base font-normal text-muted">v{s.version}</span>
             <StatusBadge status={s.status} />
           </span>
         }
@@ -553,7 +555,7 @@ export function KnowledgeDetail() {
           The agent will quote these {factCount} facts to parents, and look up answers in the {s.documents.length}{" "}
           documents. The approval is recorded with your identity, and the set cannot be edited afterwards.
         </p>
-        <p className="mt-2 text-slate-500">Only saved facts are approved: save any edits to the fact sheet first.</p>
+        <p className="mt-2 text-muted">Only saved facts are approved: save any edits to the fact sheet first.</p>
         {approve.error ? <ErrorBox error={approve.error} className="mt-3" /> : null}
       </ConfirmDialog>
     </>

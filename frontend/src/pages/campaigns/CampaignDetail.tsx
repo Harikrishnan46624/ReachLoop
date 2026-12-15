@@ -100,10 +100,10 @@ function RunControls({ campaign, active }: { campaign: Campaign; active: Campaig
       >
         <p>
           The agent will start calling the contacts in <strong>{campaign.name}</strong> using published version{" "}
-          <strong>v{campaign.current_version}</strong>, inside the campaign's calling window. Each call is charged to
+          <strong>v{campaign.current_version}</strong>, inside the campaign’s calling window. Each call is charged to
           your prepaid credit.
         </p>
-        <p className="mt-2 text-slate-500">This is the approval step: it is recorded with your API key's identity.</p>
+        <p className="mt-2 text-muted">This is the approval step: it is recorded with your API key’s identity.</p>
         {change.error ? <ErrorBox error={change.error} title="Calling did not start" className="mt-3" /> : null}
       </ConfirmDialog>
 
@@ -177,7 +177,7 @@ export function CampaignDetail() {
       <PageHeader
         documentTitle={c.name}
         eyebrow={
-          <Link to="/campaigns" className="hover:text-slate-700">
+          <Link to="/campaigns" className="hover:text-ink-2">
             Campaigns
           </Link>
         }
@@ -188,7 +188,15 @@ export function CampaignDetail() {
             {c.current_version ? <Badge tone="blue">v{c.current_version} live</Badge> : null}
           </span>
         }
-        description={`${humanize(c.campaign_type)} · ${humanize(c.template_key)} template v${c.template_version} · draft revision ${c.draft_revision}`}
+        description={
+          <span className="flex flex-wrap gap-x-5 gap-y-1">
+            <span>{humanize(c.campaign_type)}</span>
+            <span>
+              {humanize(c.template_key)} template v{c.template_version}
+            </span>
+            <span>Draft revision {c.draft_revision}</span>
+          </span>
+        }
         actions={<RunControls campaign={c} active={active} />}
       />
 

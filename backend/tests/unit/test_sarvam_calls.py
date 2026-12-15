@@ -80,6 +80,9 @@ def test_the_request_carries_the_opening_line_the_number_and_the_attempts_token(
     assert app["agent_variables"]["call_instructions"] == "You are Asha..."
     assert app["agent_variables"]["contact_name"] == "Ramesh Nair"
     assert app["agent_variables"]["reachloop_token"] == TOKEN
+    # The app's first message is {{opening_line}}: the same line as the override, never Sarvam's own.
+    assert app["agent_variables"]["opening_line"] == app["app_overrides"]["initial_bot_message"]
+    assert app["agent_variables"]["opening_language"] == "Hindi"
     assert body["user_config"] == {"user_phone_number": "+919810000001"}
     assert body["webhook_config"]["url"] == f"https://api.test{WEBHOOK_PATH}"
     assert body["webhook_config"]["metadata"] == {

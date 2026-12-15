@@ -1,0 +1,35 @@
+[
+ {
+  "mode": "redesign",
+  "depth": "full",
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "brand",
+  "axes": "light/grotesk-sans/chromatic-teal",
+  "hero": "none",
+  "nav": "kept sidebar",
+  "footer": "none",
+  "imagery": "none",
+  "photos": [],
+  "entry": "overview",
+  "fingerprint": "stat strip, table-led, tinted readiness rail",
+  "sections": [
+   "overview",
+   "campaigns",
+   "campaign detail",
+   "call",
+   "review",
+   "tasks",
+   "knowledge",
+   "visits",
+   "settings",
+   "sign-in"
+  ],
+  "signature": "ready-to-call ledger",
+  "waived": [
+   "49b"
+  ],
+  "prompt": "web console where admissions staff run calling campaigns and work the review queue",
+  "date": "2026-12-15"
+ }
+]

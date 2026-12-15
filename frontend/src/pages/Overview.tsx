@@ -22,6 +22,7 @@ import {
   PageHeader,
   Spinner,
   Stat,
+  StatRow,
   StatusBadge,
 } from "../components/ui";
 import { formatCount, formatDateTime, formatInr, formatRelative } from "../lib/format";
@@ -29,21 +30,21 @@ import { useNow } from "../lib/hooks";
 
 function Check({ done, label, detail, to }: { done: boolean; label: string; detail: string; to: string }) {
   return (
-    <li className="flex items-start gap-3 py-2.5">
+    <li className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-3 py-3">
       {done ? (
-        <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-600" aria-label="Done" />
+        <CheckCircle2 className="mt-px size-5 text-success" aria-label="Done" />
       ) : (
-        <Circle className="mt-0.5 size-5 shrink-0 text-slate-300" aria-label="To do" />
+        <Circle className="mt-px size-5 text-edge" aria-label="To do" />
       )}
-      <div className="min-w-0 flex-1">
-        <div className={done ? "text-sm text-slate-500" : "text-sm font-medium text-slate-900"}>{label}</div>
-        <div className="text-xs text-slate-500">{detail}</div>
+      <div>
+        <div className={done ? "text-sm text-ink-2" : "text-sm font-semibold text-ink"}>{label}</div>
+        <p className="mt-0.5 text-xs leading-relaxed text-muted">{detail}</p>
+        {!done && (
+          <LinkButton to={to} size="sm" className="mt-2.5">
+            Set up
+          </LinkButton>
+        )}
       </div>
-      {!done && (
-        <Link to={to} className="text-sm font-medium text-brand-700 hover:text-brand-800">
-          Set up
-        </Link>
-      )}
     </li>
   );
 }
@@ -127,7 +128,7 @@ export function Overview() {
         }
       />
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <StatRow>
         <Stat
           label="Calling now"
           value={formatCount(live.filter((c) => c.status === "running").length)}
@@ -155,15 +156,15 @@ export function Overview() {
           hint={credits.data ? `${formatInr(credits.data.voice_rate_inr_per_minute)} per minute` : undefined}
           tone={credits.data && balance <= 0 ? "bad" : "default"}
         />
-      </div>
+      </StatRow>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
+      <div className="mt-8 grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="min-w-0 space-y-8">
           <Card>
             <CardHeader
               title="Campaigns"
               actions={
-                <Link to="/campaigns" className="text-sm font-medium text-brand-700 hover:text-brand-800">
+                <Link to="/campaigns" className="text-sm font-medium text-accent hover:text-accent-strong">
                   All campaigns
                 </Link>
               }
@@ -187,17 +188,17 @@ export function Overview() {
                   </thead>
                   <tbody>
                     {campaigns.data.slice(0, 6).map((c) => (
-                      <tr key={c.id} className="hover:bg-slate-50">
+                      <tr key={c.id} className="hover:bg-paper-2">
                         <td>
-                          <Link to={`/campaigns/${c.id}`} className="font-medium text-slate-900 hover:text-brand-700">
+                          <Link to={`/campaigns/${c.id}`} className="font-medium text-ink hover:text-accent">
                             {c.name}
                           </Link>
                         </td>
                         <td>
                           <StatusBadge status={c.status} />
                         </td>
-                        <td className="text-slate-600">{c.current_version ? `v${c.current_version}` : "Draft"}</td>
-                        <td className="text-slate-500">{formatRelative(c.updated_at)}</td>
+                        <td className="text-ink-2">{c.current_version ? `v${c.current_version}` : "Draft"}</td>
+                        <td className="text-muted">{formatRelative(c.updated_at)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -222,7 +223,7 @@ export function Overview() {
             <CardHeader
               title="Upcoming campus visits"
               actions={
-                <Link to="/visits" className="text-sm font-medium text-brand-700 hover:text-brand-800">
+                <Link to="/visits" className="text-sm font-medium text-accent hover:text-accent-strong">
                   Manage slots
                 </Link>
               }
@@ -230,22 +231,29 @@ export function Overview() {
             {slots.isLoading ? (
               <Spinner />
             ) : upcoming.length ? (
-              <ul className="divide-y divide-slate-100">
-                {upcoming.map((slot) => (
-                  <li key={slot.id} className="flex items-center justify-between px-5 py-3 text-sm">
-                    <div>
-                      <div className="font-medium text-slate-900">{slot.label}</div>
-                      <div className="text-slate-500">{formatDateTime(slot.starts_at)}</div>
-                    </div>
-                    <div className="text-right tabular-nums">
-                      <div className="font-medium">
-                        {slot.booked} / {slot.capacity}
-                      </div>
-                      <div className="text-xs text-slate-500">booked</div>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              <div className="overflow-x-auto">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Visit</th>
+                      <th>When</th>
+                      <th className="text-right">Booked</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {upcoming.map((slot) => (
+                      <tr key={slot.id}>
+                        <td className="font-medium text-ink">{slot.label}</td>
+                        <td className="whitespace-nowrap text-ink-2">{formatDateTime(slot.starts_at)}</td>
+                        <td className="text-right whitespace-nowrap">
+                          <span className="font-medium text-ink">{slot.booked}</span>
+                          <span className="text-muted"> of {slot.capacity}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             ) : (
               <EmptyState title="No open slots ahead">
                 The agent can only book visits into open slots. Add some before calling starts.
@@ -254,23 +262,47 @@ export function Overview() {
           </Card>
         </div>
 
-        <Card className="self-start">
-          <CardHeader
-            title="Ready to call"
-            description={
-              remaining
-                ? `${remaining} step${remaining === 1 ? "" : "s"} left before the first call`
-                : "The workspace is set up."
-            }
-          />
-          <CardBody className="py-1">
-            <ul className="divide-y divide-slate-100">
+        <section aria-labelledby="ready-heading" className="rounded-card bg-paper-2 px-5 py-4 lg:sticky lg:top-8">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 id="ready-heading" className="text-[15px] font-semibold text-ink">
+              Ready to call
+            </h2>
+            <span className="text-sm text-muted tabular-nums">
+              {checks.length - remaining} of {checks.length}
+            </span>
+          </div>
+          <p className="mt-0.5 text-sm text-ink-2">
+            {remaining
+              ? `${remaining} step${remaining === 1 ? "" : "s"} left before the first call`
+              : "The workspace is set up."}
+          </p>
+          <div className="mt-3 flex h-1 gap-1" aria-hidden>
+            {checks.map((check) => (
+              <span
+                key={check.label}
+                className={check.done ? "flex-1 rounded-full bg-success" : "flex-1 rounded-full bg-rule"}
+              />
+            ))}
+          </div>
+          {remaining ? (
+            <ul className="mt-2 divide-y divide-rule">
               {checks.map((check) => (
                 <Check key={check.label} {...check} />
               ))}
             </ul>
-          </CardBody>
-        </Card>
+          ) : (
+            <details className="group mt-3">
+              <summary className="cursor-pointer text-sm font-medium text-accent hover:text-accent-strong">
+                Show the checks
+              </summary>
+              <ul className="mt-1 divide-y divide-rule">
+                {checks.map((check) => (
+                  <Check key={check.label} {...check} />
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
       </div>
     </>
   );

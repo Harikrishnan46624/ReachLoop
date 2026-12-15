@@ -5,12 +5,19 @@ import type {
   CallerId,
   CallerIdIn,
   Call,
+  CallFilters,
+  CallPage,
   CampaignDetail,
   CampaignRun,
   CampaignSpec,
   CampaignSummary,
   CampaignVersion,
+  CampaignContacts,
+  ContactFilters,
   ContactImport,
+  ContactJourney,
+  Conversation,
+  JourneyPage,
   Credits,
   Eligibility,
   Fact,
@@ -106,6 +113,7 @@ export const api = {
     return request<ContactImport>("/v1/contact-imports", { method: "POST", form, timeoutMs: SLOW });
   },
   contactImport: (importId: UUID) => request<ContactImport>(`/v1/contact-imports/${id(importId)}`),
+  campaignImports: (campaignId: UUID) => request<CampaignContacts>(`/v1/campaigns/${id(campaignId)}/contact-imports`),
   commitImport: (
     importId: UUID,
     mapping: Record<string, string | null>,
@@ -150,7 +158,16 @@ export const api = {
   optOut: (body: OptOutIn) => request<OptOutOut>("/v1/opt-outs", { method: "POST", body }),
   credits: (limit = 50) => request<Credits>("/v1/credits", { query: { limit } }),
 
+  // People and their journeys. Reading a conversation or a journey is written to the audit log.
+  contacts: (filters: ContactFilters) => request<JourneyPage>("/v1/contacts", { query: { ...filters } }),
+  contact: (contactId: UUID) => request<ContactJourney>(`/v1/contacts/${id(contactId)}`),
+  conversation: (contactId: UUID, limit = 200) =>
+    request<Conversation>(`/v1/contacts/${id(contactId)}/conversation`, { query: { limit } }),
+  setAssistant: (contactId: UUID, paused: boolean) =>
+    request<Conversation>(`/v1/contacts/${id(contactId)}/assistant`, { method: "PUT", body: { paused } }),
+
   // Calls, review, tasks
+  calls: (filters: CallFilters) => request<CallPage>("/v1/calls", { query: { ...filters } }),
   call: (attemptId: UUID) => request<Call>(`/v1/calls/${id(attemptId)}`),
   transcript: (attemptId: UUID) => request<Transcript>(`/v1/calls/${id(attemptId)}/transcript`),
   reviewQueue: (limit = 50) => request<ReviewItem[]>("/v1/review-queue", { query: { limit } }),

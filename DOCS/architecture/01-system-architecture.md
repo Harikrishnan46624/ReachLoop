@@ -180,7 +180,7 @@ flowchart TB
 
 | Container | Responsibility | Technology | State | Scales by | Status |
 | --- | --- | --- | --- | --- | --- |
-| Web console | Staff UI: campaigns, imports, knowledge, review queue, tasks, visits, settings | React 19, TypeScript, Vite, Tailwind, TanStack Query, React Router | API key in session storage | Static files on a CDN | Built |
+| Web console | Staff UI: campaigns, imports, people and their journeys (calls with transcripts and WhatsApp messages in one timeline), every call, knowledge, review queue, tasks, visits, settings | React 19, TypeScript, Vite, Tailwind, TanStack Query, React Router | API key in session storage | Static files on a CDN | Built |
 | API | v1 REST API, agent API (`/v1/agent/attempts/{id}/...`), WhatsApp and Sarvam webhooks | Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2 async, asyncpg | None | Replicas behind a load balancer | Built |
 | Dialler | Picks due contacts for running campaigns, checks eligibility, places calls, sweeps stale attempts, pauses runs on low credit or an opt-out spike | Python asyncio loop, 2 s tick | None; all state in Postgres | One active instance per region today; partition by campaign later | Built, not live |
 | Journey worker | Runs `analyse_call`, `playbook_step`, `whatsapp_reply` and `assistant_turn` jobs | Python asyncio, `FOR UPDATE SKIP LOCKED` leasing, concurrency 5 per process | None | Add processes | Built |

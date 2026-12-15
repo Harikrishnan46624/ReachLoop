@@ -88,7 +88,7 @@ function TestCallCard({ campaign }: { campaign: CampaignDetail }) {
               >
                 Ring my phone
               </Button>
-              <span className="text-sm text-slate-500">Calls from {setup.data.from_number}.</span>
+              <span className="text-sm text-muted">Calls from {setup.data.from_number}.</span>
             </div>
             <ErrorBox error={ring.error} title="The test call was not placed" />
             {placed && !ring.error && (
@@ -163,7 +163,7 @@ function IncomingCallsCard({ campaign }: { campaign: CampaignDetail }) {
           </Notice>
         ) : (
           <>
-            <p className="text-sm text-slate-700">
+            <p className="text-sm text-ink-2">
               People call <strong className="font-mono">{l.number_e164}</strong>. The agent answers, says it is a
               virtual assistant and that the call is recorded, then helps the caller.
             </p>
@@ -173,7 +173,7 @@ function IncomingCallsCard({ campaign }: { campaign: CampaignDetail }) {
               </Notice>
             )}
             {mine && (
-              <p className="text-sm text-slate-500">
+              <p className="text-sm text-muted">
                 Switched on {formatDateTime(l.updated_at)}. The agent uses the draft as it was then: after you change
                 the campaign, update the snapshot.
               </p>
@@ -220,7 +220,7 @@ function IncomingCallsCard({ campaign }: { campaign: CampaignDetail }) {
         {l.enabled && !mine && (
           <p className="mt-2">“{l.source_campaign_name}” stops answering. Its recorded calls are kept.</p>
         )}
-        <p className="mt-2 text-slate-500">
+        <p className="mt-2 text-muted">
           The draft must pass every publish check except the calling number's. Callers are never called back
           automatically; the campaign's playbook still sends its WhatsApp follow-ups and counsellor tasks.
         </p>

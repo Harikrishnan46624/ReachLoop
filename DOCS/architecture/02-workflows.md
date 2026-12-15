@@ -327,6 +327,8 @@ stateDiagram-v2
 
 Job kinds: `analyse_call`, `playbook_step`, `whatsapp_reply`, `assistant_turn`.
 
+Each planned step runs `offset_minutes` after the outcome is recorded (or around the visit, for steps anchored to `visit_slot`). A step's `only_if` conditions are tested against the call's fields when it is planned. One that fails is stored as `skipped` (`condition_not_met`), so the follow-up depends on what the person said: a booked visit gets the confirmation, and an application request without a visit gets the brochure. Implemented in `domain/followups.py` (`plan_steps`, `condition_holds`).
+
 ## 11. Sending a WhatsApp template
 
 `playbook_step` job. Implemented in `services/journeys.py` (`_send_whatsapp`) and `domain/followups.py` (`send_blocks`).

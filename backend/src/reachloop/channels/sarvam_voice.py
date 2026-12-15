@@ -65,12 +65,21 @@ CONTACT_NAME = "contact_name"
 API_URL = "reachloop_api_url"
 ATTEMPT_ID = "reachloop_attempt_id"
 TOKEN = "reachloop_token"
-AGENT_VARIABLES = (CALL_INSTRUCTIONS, CONTACT_NAME, API_URL, ATTEMPT_ID, TOKEN)
-# Set only by the on-start API of an incoming call: the app's first message should be
-# {{opening_line}}. An outbound call overrides the first message itself, so it never reads it.
+# The approved opening line and its language. The app's first message must be {{opening_line}}:
+# Sarvam ignored the outbound first-message override on every live call (Dec 2026) and spoke the
+# app's own greeting instead, so both outbound calls and the on-start API of an incoming call
+# set these variables.
 OPENING_LINE = "opening_line"
 OPENING_LANGUAGE = "opening_language"
-INBOUND_VARIABLES = (*AGENT_VARIABLES, OPENING_LINE, OPENING_LANGUAGE)
+AGENT_VARIABLES = (
+    CALL_INSTRUCTIONS,
+    CONTACT_NAME,
+    API_URL,
+    ATTEMPT_ID,
+    TOKEN,
+    OPENING_LINE,
+    OPENING_LANGUAGE,
+)
 
 # A failed call whose reason names Sarvam's or the carrier's side, not the number: tried again
 # without using one of the contact's attempts.
@@ -106,8 +115,11 @@ def outbound_request(
                 API_URL: api_url,
                 ATTEMPT_ID: str(context.attempt_id),
                 TOKEN: token,
+                OPENING_LINE: context.opening_text,
+                OPENING_LANGUAGE: language,
             },
-            # The disclosure line is spoken first and verbatim, in the contact's language.
+            # The disclosure line is spoken first and verbatim, in the contact's language. The
+            # override is kept as well, for when Sarvam starts honouring it.
             "app_overrides": {"initial_bot_message": context.opening_text, "initial_language_name": language},
         },
         "user_config": {"user_phone_number": context.call_to},

@@ -35,6 +35,15 @@ export function formatDate(iso: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? iso : dateOnly.format(date);
 }
 
+const dayMonth = new Intl.DateTimeFormat("en-IN", { timeZone: IST, day: "numeric", month: "short" });
+
+/** "9 Dec": for tight spaces, where the year is plain from context. */
+export function formatDayMonth(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : dayMonth.format(date);
+}
+
 export function formatTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   const date = new Date(iso);

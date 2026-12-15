@@ -1,0 +1,246 @@
+"""v1 routes for people and calls across campaigns: who is at which step of their journey, one
+person's whole journey, and every call. They hold names and facts, never message text: what people
+wrote and said is read through the conversation and transcript routes, which are audited."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
+
+from reachloop.api.deps import READ_TRANSCRIPTS, RequestContext, require
+from reachloop.services import contact_views
+from reachloop.services.common import audit
+
+router = APIRouter(prefix="/v1")
+
+# Names are shown to the roles that already read what people said; a viewer sees only totals.
+PeopleReader = Annotated[RequestContext, Depends(require(*READ_TRANSCRIPTS))]
+
+Stage = Literal["new", "called", "reached", "messaged", "replied", "visit_booked"]
+
+
+class JourneyOut(BaseModel):
+    """One contact in one campaign, and how far they have come."""
+
+    contact_id: UUID
+    name: str | None
+    phone_masked: str
+    language: str | None
+    opted_out: bool
+    campaign_id: UUID
+    campaign_name: str
+    status: str
+    final_outcome: str | None
+    callback_at: datetime | None
+    added_at: datetime
+    calls: int
+    reached: bool
+    last_call_at: datetime | None
+    latest_outcome: str | None
+    latest_outcome_status: str | None
+    messages: int
+    failed_messages: int
+    replied: bool
+    visit_at: datetime | None
+    open_tasks: int
+    stage: Stage
+    last_activity_at: datetime
+
+
+class JourneyPage(BaseModel):
+    items: list[JourneyOut]
+    total: int
+    stage_counts: dict[str, int]
+
+
+class ContactOut(BaseModel):
+    id: UUID
+    name: str | None
+    phone_masked: str
+    language: str | None
+    subject_is_minor: bool
+    enquiry_at: datetime | None
+    enquiry_source: str | None
+    fields: dict[str, Any]
+    opted_out_at: datetime | None
+    invalid_reason: str | None
+    created_at: datetime
+
+
+class OutcomeBrief(BaseModel):
+    id: UUID
+    label: str
+    sub_label: str
+    summary: str
+    next_action: str
+    validation_status: str
+    confidence: float
+
+
+class JourneyCall(BaseModel):
+    id: UUID
+    campaign_id: UUID
+    direction: Literal["outbound", "inbound"]
+    attempt_no: int
+    band: str | None
+    system_outcome: str | None
+    started_at: datetime
+    answered_at: datetime | None
+    ended_at: datetime | None
+    duration_seconds: int | None
+    has_transcript: bool
+    turn_count: int | None
+    opening_language: str | None
+    outcome: OutcomeBrief | None
+
+
+class JourneyMessage(BaseModel):
+    id: UUID
+    campaign_id: UUID | None
+    kind: Literal["template", "session"]
+    template_name: str
+    language: str | None
+    status: str
+    error: str | None
+    created_at: datetime
+    sent_at: datetime | None
+    delivered_at: datetime | None
+    read_at: datetime | None
+    replied_at: datetime | None
+
+
+class JourneyTask(BaseModel):
+    id: UUID
+    campaign_id: UUID | None
+    kind: str
+    reason: str
+    status: str
+    due_at: datetime
+    created_at: datetime
+    completed_at: datetime | None
+    completed_by: str | None
+
+
+class JourneyVisit(BaseModel):
+    id: UUID
+    campaign_id: UUID | None
+    call_attempt_id: UUID | None
+    label: str
+    starts_at: datetime
+    visitors: int
+    status: str
+    created_at: datetime
+
+
+class ContactJourneyOut(BaseModel):
+    contact: ContactOut
+    journeys: list[JourneyOut]
+    calls: list[JourneyCall]
+    messages: list[JourneyMessage]
+    tasks: list[JourneyTask]
+    visits: list[JourneyVisit]
+
+
+class CallRow(BaseModel):
+    id: UUID
+    campaign_id: UUID
+    campaign_name: str
+    contact_id: UUID
+    contact_name: str | None
+    phone_masked: str
+    direction: Literal["outbound", "inbound"]
+    attempt_no: int
+    band: str | None
+    system_outcome: str | None
+    started_at: datetime
+    answered_at: datetime | None
+    duration_seconds: int | None
+    has_transcript: bool
+    turn_count: int | None
+    opening_language: str | None
+    outcome_id: UUID | None
+    outcome_label: str | None
+    outcome_sub_label: str | None
+    outcome_summary: str | None
+    outcome_status: str | None
+
+
+class CallPage(BaseModel):
+    items: list[CallRow]
+    total: int
+
+
+@router.get(
+    "/contacts",
+    response_model=JourneyPage,
+    tags=["contacts"],
+    summary="Contacts in campaigns with the step each has reached, most recent activity first",
+)
+async def get_contacts(
+    ctx: PeopleReader,
+    campaign_id: UUID | None = None,
+    stage: Stage | None = None,
+    q: Annotated[str | None, Query(max_length=100, description="A name, or the number's last digits")] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> JourneyPage:
+    async with ctx.session() as session:
+        page, counts = await contact_views.list_journeys(
+            session, campaign_id=campaign_id, stage=stage, q=q, limit=limit, offset=offset
+        )
+    return JourneyPage(
+        items=[JourneyOut.model_validate(i) for i in page.items], total=page.total, stage_counts=counts
+    )
+
+
+@router.get(
+    "/contacts/{contact_id}",
+    response_model=ContactJourneyOut,
+    tags=["contacts"],
+    summary="One contact's whole journey: campaigns, calls, messages, tasks and visits; audited",
+)
+async def get_contact(contact_id: UUID, ctx: PeopleReader) -> ContactJourneyOut:
+    async with ctx.session() as session:
+        journey = await contact_views.contact_journey(session, contact_id)
+        audit(
+            session, ctx.workspace_id, ctx.actor, "contact.read", target_type="contact", target_id=contact_id
+        )
+    return ContactJourneyOut.model_validate(journey)
+
+
+@router.get(
+    "/calls",
+    response_model=CallPage,
+    tags=["calls"],
+    summary="Call attempts across campaigns, newest first, with who was called and the outcome",
+)
+async def get_calls(
+    ctx: PeopleReader,
+    campaign_id: UUID | None = None,
+    contact_id: UUID | None = None,
+    result: Annotated[
+        str | None, Query(max_length=30, description="A system outcome, e.g. connected")
+    ] = None,
+    direction: Literal["outbound", "inbound"] | None = None,
+    with_transcript: bool = False,
+    q: Annotated[str | None, Query(max_length=100)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> CallPage:
+    async with ctx.session() as session:
+        page = await contact_views.list_calls(
+            session,
+            campaign_id=campaign_id,
+            contact_id=contact_id,
+            result=result,
+            direction=direction,
+            with_transcript=with_transcript,
+            q=q,
+            limit=limit,
+            offset=offset,
+        )
+    return CallPage(items=[CallRow.model_validate(i) for i in page.items], total=page.total)

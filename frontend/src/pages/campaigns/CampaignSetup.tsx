@@ -6,6 +6,7 @@ import type {
   CallingRules,
   CampaignDetail,
   CampaignSpec,
+  FieldCondition,
   LanguageCode,
   Persona,
   PlaybookRule,
@@ -222,7 +223,7 @@ function Agent({ campaign, spec, readOnly }: SectionProps) {
         </Field>
       </div>
       <fieldset>
-        <legend className="mb-2 text-sm font-medium text-slate-700">Languages the agent speaks (up to 5)</legend>
+        <legend className="mb-2 text-sm font-medium text-ink-2">Languages the agent speaks (up to 5)</legend>
         <div className="flex flex-wrap gap-2">
           {LANGUAGE_CODES.map((code) => {
             const on = persona.languages.includes(code);
@@ -230,10 +231,11 @@ function Agent({ campaign, spec, readOnly }: SectionProps) {
               <label
                 key={code}
                 className={cn(
-                  "cursor-pointer rounded-full border px-3 py-1 text-sm",
+                  "inline-flex h-8 cursor-pointer items-center rounded-control border px-3 text-sm",
+                  "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus",
                   on
-                    ? "border-brand-600 bg-brand-50 text-brand-800"
-                    : "border-slate-300 text-slate-600 hover:bg-slate-50",
+                    ? "border-accent bg-accent-soft font-medium text-accent-strong"
+                    : "border-rule text-ink-2 hover:border-edge hover:bg-paper-2",
                   (readOnly || (!on && persona.languages.length >= 5) || (on && persona.languages.length === 1)) &&
                     "cursor-not-allowed opacity-60",
                 )}
@@ -255,9 +257,9 @@ function Agent({ campaign, spec, readOnly }: SectionProps) {
       </fieldset>
       <div className="space-y-4">
         {persona.languages.map((code) => (
-          <div key={code} className="rounded-md border border-slate-200 p-4">
+          <div key={code} className="rounded-control border border-rule p-4">
             <div className="mb-3 flex items-center justify-between">
-              <span className="text-sm font-semibold text-slate-900">{languageName(code)}</span>
+              <span className="text-sm font-semibold text-ink">{languageName(code)}</span>
               {code === persona.default_language && <Badge tone="teal">Opening language</Badge>}
             </div>
             <div className="grid gap-4 md:grid-cols-[12rem_1fr]">
@@ -285,13 +287,13 @@ function Agent({ campaign, spec, readOnly }: SectionProps) {
               </Field>
             </div>
             {opening[code] && (
-              <p className="mt-3 rounded bg-slate-50 px-3 py-2 text-sm text-slate-600 italic">
+              <p className="mt-3 rounded bg-paper-2 px-3 py-2 text-sm text-ink-2 italic">
                 “{fillOpening(opening[code] ?? "", sample)}”
               </p>
             )}
             {(nameOptional || unnamed[code]) && (
               <div className="mt-4 grid gap-4 md:grid-cols-[12rem_1fr]">
-                <div className="text-xs text-slate-500 md:pt-7">For contacts imported without a name.</div>
+                <div className="text-xs text-muted md:pt-7">For contacts imported without a name.</div>
                 <Field
                   label="Opening line without the contact's name"
                   htmlFor={`opening-unnamed-${code}`}
@@ -309,7 +311,7 @@ function Agent({ campaign, spec, readOnly }: SectionProps) {
               </div>
             )}
             {unnamed[code] && (
-              <p className="mt-3 rounded bg-slate-50 px-3 py-2 text-sm text-slate-600 italic">
+              <p className="mt-3 rounded bg-paper-2 px-3 py-2 text-sm text-ink-2 italic">
                 “{fillOpening(unnamed[code] ?? "", sample)}”
               </p>
             )}
@@ -376,7 +378,7 @@ function Script({ campaign, spec, readOnly }: SectionProps) {
         </Field>
       </div>
       <div>
-        <div className="mb-2 text-sm font-medium text-slate-700">Steps the agent follows</div>
+        <div className="mb-2 text-sm font-medium text-ink-2">Steps the agent follows</div>
         <ListEditor
           items={script.questions}
           disabled={readOnly}
@@ -386,7 +388,7 @@ function Script({ campaign, spec, readOnly }: SectionProps) {
         />
       </div>
       <div>
-        <div className="mb-2 text-sm font-medium text-slate-700">Guardrails</div>
+        <div className="mb-2 text-sm font-medium text-ink-2">Guardrails</div>
         <ListEditor
           items={script.guardrails}
           disabled={readOnly}
@@ -438,7 +440,7 @@ function Links({ campaign, spec, readOnly }: SectionProps) {
       onSave={() => save.mutate({ knowledge, caller_id_ids }, { onSuccess: draft.saved })}
     >
       <fieldset className="space-y-2">
-        <legend className="mb-2 text-sm font-medium text-slate-700">Caller IDs</legend>
+        <legend className="mb-2 text-sm font-medium text-ink-2">Caller IDs</legend>
         {caller_id_ids.length === 0 &&
           (platformNumber ? (
             <Notice tone={platformProblems.length ? "amber" : "blue"}>
@@ -489,7 +491,7 @@ function Links({ campaign, spec, readOnly }: SectionProps) {
             })}
           </div>
         ) : (
-          <p className="text-sm text-slate-600">
+          <p className="text-sm text-ink-2">
             You have no caller IDs of your own.{" "}
             <Link to="/settings" className="font-medium underline">
               Register one in Settings
@@ -514,7 +516,7 @@ function Links({ campaign, spec, readOnly }: SectionProps) {
           <option value="">None</option>
           {knowledgeSets.data?.map((k) => (
             <option key={k.id} value={k.id}>
-              {k.name} · v{k.version} · {k.status}
+              {k.name}, v{k.version} ({k.status})
             </option>
           ))}
         </Select>
@@ -661,7 +663,7 @@ function Calling({ campaign, spec, readOnly }: SectionProps) {
         />
       </div>
       <fieldset>
-        <legend className="mb-2 text-sm font-medium text-slate-700">Calling days</legend>
+        <legend className="mb-2 text-sm font-medium text-ink-2">Calling days</legend>
         <div className="flex flex-wrap gap-2">
           {WEEKDAYS.map((day) => {
             const on = c.days.includes(day.key);
@@ -669,8 +671,8 @@ function Calling({ campaign, spec, readOnly }: SectionProps) {
               <label
                 key={day.key}
                 className={cn(
-                  "cursor-pointer rounded-md border px-3 py-1.5 text-sm",
-                  on ? "border-brand-600 bg-brand-50 text-brand-800" : "border-slate-300 text-slate-600",
+                  "cursor-pointer rounded-control border px-3 py-1.5 text-sm",
+                  on ? "border-accent bg-accent-soft text-accent-strong" : "border-edge text-ink-2",
                   readOnly && "cursor-not-allowed opacity-60",
                 )}
               >
@@ -694,8 +696,8 @@ function Calling({ campaign, spec, readOnly }: SectionProps) {
         </div>
       </fieldset>
       <fieldset>
-        <legend className="mb-1 text-sm font-medium text-slate-700">Time bands</legend>
-        <p className="mb-2 text-xs text-slate-500">
+        <legend className="mb-1 text-sm font-medium text-ink-2">Time bands</legend>
+        <p className="mb-2 text-xs text-muted">
           Each retry goes to a band not yet tried, so people are tried at different times of day.
         </p>
         <div className="space-y-2">
@@ -716,7 +718,7 @@ function Calling({ campaign, spec, readOnly }: SectionProps) {
                 disabled={readOnly}
                 onChange={(e) => set({ bands: c.bands.map((b, j) => (j === i ? { ...b, start: e.target.value } : b)) })}
               />
-              <span className="text-slate-400">to</span>
+              <span className="text-muted">to</span>
               <Input
                 aria-label="Band end"
                 type="time"
@@ -775,12 +777,24 @@ function describeStep(step: PlaybookStep): string {
       stop_calling: "Stop calling this contact",
       block_contact: "Block the number on every channel",
     }[step.action] ?? humanize(step.action);
+  const when = (step.only_if ?? []).map(describeCondition).join(" and ");
+  const only = when ? ` — only if ${when}` : "";
   if (step.anchor === "visit_slot") {
-    if (step.offset_minutes < 0) return `${what}, ${formatMinutes(step.offset_minutes)} before the visit`;
-    if (step.offset_minutes > 0) return `${what}, ${formatMinutes(step.offset_minutes)} after the visit`;
-    return `${what}, at the visit time`;
+    if (step.offset_minutes < 0) return `${what}, ${formatMinutes(step.offset_minutes)} before the visit${only}`;
+    if (step.offset_minutes > 0) return `${what}, ${formatMinutes(step.offset_minutes)} after the visit${only}`;
+    return `${what}, at the visit time${only}`;
   }
-  return step.offset_minutes > 0 ? `${what}, ${formatMinutes(step.offset_minutes)} later` : what;
+  const delay = step.offset_minutes > 0 ? `, ${formatMinutes(step.offset_minutes)} after the call` : "";
+  return `${what}${delay}${only}`;
+}
+
+/** "a visit slot was recorded", "application requested is yes", "questions include fees". */
+function describeCondition(condition: FieldCondition): string {
+  const field = humanize(condition.field).toLowerCase();
+  if (condition.is_set != null) return condition.is_set ? `${field} was recorded` : `no ${field} was recorded`;
+  if (condition.includes != null) return `${field} include ${humanize(condition.includes).toLowerCase()}`;
+  const value = typeof condition.equals === "boolean" ? (condition.equals ? "yes" : "no") : String(condition.equals);
+  return `${field} is ${value}`;
 }
 
 function Outcomes({ spec }: { spec: CampaignSpec }) {
@@ -791,43 +805,43 @@ function Outcomes({ spec }: { spec: CampaignSpec }) {
   return (
     <div className="space-y-6">
       <div>
-        <div className="mb-2 text-sm font-medium text-slate-700">How each call is labelled</div>
+        <div className="mb-2 text-sm font-medium text-ink-2">How each call is labelled</div>
         <div className="grid gap-3 md:grid-cols-2">
           {spec.outcome.labels.map((label) => (
-            <div key={label.key} className="rounded-md border border-slate-200 p-3">
+            <div key={label.key} className="rounded-control border border-rule p-3">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium text-slate-900">{label.label}</span>
+                <span className="font-medium text-ink">{label.label}</span>
                 {label.sub_labels.map((s) => (
                   <Badge key={s}>{humanize(s)}</Badge>
                 ))}
               </div>
-              <p className="mt-1 text-sm text-slate-600">{label.description}</p>
+              <p className="mt-1 text-sm text-ink-2">{label.description}</p>
               {label.signals.length > 0 && (
-                <p className="mt-1 text-xs text-slate-500">Signals: {label.signals.join(" · ")}</p>
+                <p className="mt-1 text-xs text-muted">Signals: {label.signals.join(", ")}</p>
               )}
             </div>
           ))}
         </div>
-        <p className="mt-2 text-xs text-slate-500">
+        <p className="mt-2 text-xs text-muted">
           An answer below {Math.round(spec.outcome.confidence_threshold * 100)}% confidence, or without the evidence its
           label needs, waits in the review queue and its follow-ups wait with it.
         </p>
         {spec.outcome.rules.map((rule) => (
-          <p key={`${rule.when.outcome}-${rule.when.sub_label}`} className="mt-1 text-xs text-slate-500">
+          <p key={`${rule.when.outcome}-${rule.when.sub_label}`} className="mt-1 text-xs text-muted">
             Evidence rule: {rule.description}
           </p>
         ))}
       </div>
       <div>
-        <div className="mb-2 text-sm font-medium text-slate-700">Follow-up playbook</div>
-        <ol className="divide-y divide-slate-100 rounded-md border border-slate-200">
+        <div className="mb-2 text-sm font-medium text-ink-2">Follow-up playbook</div>
+        <ol className="divide-y divide-rule rounded-control border border-rule">
           {spec.playbook.map((rule) => (
             <li
               key={`${rule.when.outcome}-${rule.when.sub_label}`}
               className="grid gap-1 px-4 py-3 md:grid-cols-[14rem_1fr]"
             >
-              <span className="text-sm font-medium text-slate-900">{trigger(rule)}</span>
-              <ul className="space-y-0.5 text-sm text-slate-600">
+              <span className="text-sm font-medium text-ink">{trigger(rule)}</span>
+              <ul className="space-y-0.5 text-sm text-ink-2">
                 {rule.steps.map((step, i) => (
                   <li key={i}>
                     {i + 1}. {describeStep(step)}
@@ -840,9 +854,9 @@ function Outcomes({ spec }: { spec: CampaignSpec }) {
       </div>
       {spec.whatsapp_templates.length > 0 && (
         <div>
-          <div className="mb-2 text-sm font-medium text-slate-700">WhatsApp templates this playbook needs</div>
+          <div className="mb-2 text-sm font-medium text-ink-2">WhatsApp templates this playbook needs</div>
           <div className="overflow-x-auto">
-            <table className="table rounded-md border border-slate-200">
+            <table className="table rounded-control border border-rule">
               <thead>
                 <tr>
                   <th>Template</th>
@@ -859,7 +873,7 @@ function Outcomes({ spec }: { spec: CampaignSpec }) {
                       <StatusBadge status={t.category} />
                     </td>
                     <td>{languageName(t.language)}</td>
-                    <td className="text-slate-600">{t.purpose}</td>
+                    <td className="text-ink-2">{t.purpose}</td>
                   </tr>
                 ))}
               </tbody>
@@ -945,7 +959,7 @@ function Advanced({ campaign, spec, readOnly }: SectionProps) {
         disabled={readOnly}
         onChange={(e) => draft.set(e.target.value)}
       />
-      {draft.dirty && <p className="text-xs text-slate-500">Save or discard before switching to another part.</p>}
+      {draft.dirty && <p className="text-xs text-muted">Save or discard before switching to another part.</p>}
     </SetupSection>
   );
 }
@@ -962,10 +976,7 @@ export function CampaignSetup({ campaign }: { campaign: CampaignDetail }) {
         <ul className="sticky top-6 space-y-1 text-sm">
           {SECTIONS.map((s) => (
             <li key={s.id}>
-              <a
-                href={`#${s.id}`}
-                className="block rounded px-2 py-1 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-              >
+              <a href={`#${s.id}`} className="block rounded px-2 py-1 text-ink-2 hover:bg-paper-3 hover:text-ink">
                 {s.label}
               </a>
             </li>

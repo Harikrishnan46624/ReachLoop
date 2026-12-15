@@ -21,12 +21,14 @@ from reachloop.api.deps import (
 from reachloop.api.schemas import (
     CallerIdIn,
     CallerIdOut,
+    CampaignContactsOut,
     CampaignCreate,
     CampaignDetail,
     CampaignSummary,
     CampaignVersionOut,
     ContactImportCommit,
     ContactImportOut,
+    ContactImportSummary,
     DraftUpdate,
     FieldOut,
     OptOutIn,
@@ -183,6 +185,33 @@ async def upload_contact_import(
             data=data,
         )
     return _import_out(record, spec)
+
+
+@router.get(
+    "/campaigns/{campaign_id}/contact-imports",
+    response_model=CampaignContactsOut,
+    tags=["contact imports"],
+    summary="The campaign's uploads, newest first, and how many contacts they added together",
+)
+async def list_campaign_imports(campaign_id: UUID, ctx: Reader) -> CampaignContactsOut:
+    async with ctx.session() as session:
+        total, records = await ctx.container.imports.for_campaign(session, campaign_id)
+    imports = []
+    for record in records:
+        report = record.report or {}
+        imports.append(
+            ContactImportSummary(
+                id=record.id,
+                filename=record.filename,
+                status=record.status,
+                row_count=record.row_count,
+                created_at=record.created_at,
+                committed_at=record.committed_at,
+                added_to_campaign=report.get("added_to_campaign"),
+                rejected=report.get("rejected"),
+            )
+        )
+    return CampaignContactsOut(total_contacts=total, imports=imports)
 
 
 @router.get("/contact-imports/{import_id}", response_model=ContactImportOut, tags=["contact imports"])

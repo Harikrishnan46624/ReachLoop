@@ -108,8 +108,8 @@ export function SetupSection({
         ) : null}
       </CardBody>
       {onSave && !readOnly && (
-        <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
-          {dirty && <span className="mr-auto text-xs text-amber-700">Unsaved changes</span>}
+        <div className="flex items-center justify-end gap-2 border-t border-rule bg-paper-2 px-5 py-3">
+          {dirty && <span className="mr-auto text-xs text-warning">Unsaved changes</span>}
           <Button size="sm" variant="ghost" onClick={onReset} disabled={!dirty || saving}>
             Discard
           </Button>
@@ -162,7 +162,7 @@ export function ListEditor({
     <div className="space-y-2">
       {items.map((item, i) => (
         <div key={rows.keys[i] ?? i} className="flex items-start gap-2">
-          <span className="mt-2 w-5 shrink-0 text-right text-xs text-slate-400 tabular-nums">{i + 1}.</span>
+          <span className="mt-2 w-5 shrink-0 text-right text-xs text-muted tabular-nums">{i + 1}.</span>
           <Textarea
             value={item}
             rows={2}

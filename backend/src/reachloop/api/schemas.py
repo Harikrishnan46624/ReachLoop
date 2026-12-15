@@ -101,6 +101,24 @@ class ContactImportOut(_Out):
     fields: list[FieldOut] | None = None
 
 
+class ContactImportSummary(BaseModel):
+    """One upload in a campaign's list, without its column mapping or row problems."""
+
+    id: UUID
+    filename: str
+    status: str
+    row_count: int
+    created_at: datetime
+    committed_at: datetime | None
+    added_to_campaign: int | None = None
+    rejected: int | None = None
+
+
+class CampaignContactsOut(BaseModel):
+    total_contacts: int = Field(description="Contacts in the campaign, from every upload together.")
+    imports: list[ContactImportSummary] = Field(description="Uploads, newest first.")
+
+
 class ContactImportCommit(BaseModel):
     mapping: dict[str, str | None] = Field(
         description="Field key to column header; null leaves a field empty."

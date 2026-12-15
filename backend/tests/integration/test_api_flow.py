@@ -357,6 +357,50 @@ async def test_a_list_of_student_names_and_numbers_is_enough(client, new_workspa
     assert preview["open_contacts"] == 3
     assert preview["blocks"]["no_consent_or_enquiry"] == 1
 
+    # Each upload adds to the campaign; the list shows both, newest first, and the total.
+    listed = await client.get(f"/v1/campaigns/{campaign['id']}/contact-imports", headers=h)
+    assert listed.status_code == 200, listed.text
+    body = listed.json()
+    assert body["total_contacts"] == 3
+    assert [(i["id"], i["status"], i["added_to_campaign"]) for i in body["imports"]] == [
+        (second["id"], "committed", 1),
+        (first["id"], "committed", 2),
+    ]
+    assert "report" not in body["imports"][0]
+
+
+async def test_contacts_typed_in_the_console_are_added(client, new_workspace):
+    """The console sends typed contacts as a CSV with a column per field, labels as headers,
+    empty cells for what was not typed, and maps every field to its own column."""
+    _, key = await new_workspace()
+    h = auth(key)
+    campaign = (await client.post("/v1/campaigns", json={"name": "Phone enquiries"}, headers=h)).json()
+    fields = campaign["draft_spec"]["contact_fields"]
+    values = {
+        "student_name": "Meera",
+        "phone": "9876543230",
+        "enquiry_date": "2026-12-07",
+        "whatsapp_opt_in": "yes",
+    }
+    header = ",".join(f["label"] for f in fields)
+    row = ",".join(values.get(f["key"], "") for f in fields)
+    upload = await client.post(
+        "/v1/contact-imports",
+        data={"campaign_id": campaign["id"]},
+        files={"file": ("typed-in-2026-12-08.csv", f"{header}\r\n{row}\r\n".encode(), "text/csv")},
+        headers=h,
+    )
+    assert upload.status_code == 201, upload.text
+    commit = await client.post(
+        f"/v1/contact-imports/{upload.json()['id']}/commit",
+        json={"mapping": {f["key"]: f["label"] for f in fields}, "keep_unmapped_columns": False},
+        headers=h,
+    )
+    assert commit.status_code == 200, commit.text
+    report = commit.json()["report"]
+    assert (report["added_to_campaign"], report["rejected"], report["whatsapp_opt_ins"]) == (1, 0, 1)
+    assert report["no_enquiry_date"] == 0
+
 
 async def test_workspaces_cannot_reach_each_other(client, new_workspace):
     _, key_a = await new_workspace("School A")
@@ -371,6 +415,8 @@ async def test_workspaces_cannot_reach_each_other(client, new_workspace):
         headers=auth(key_b),
     )
     assert upload.status_code == 404
+    listed = await client.get(f"/v1/campaigns/{campaign['id']}/contact-imports", headers=auth(key_b))
+    assert listed.status_code == 404
 
 
 async def test_upload_rejects_bad_files(client, new_workspace):

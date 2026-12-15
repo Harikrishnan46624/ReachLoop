@@ -16,25 +16,25 @@ const SHOWN_BUTTONS = 3;
 export function TemplatePreview({ template }: { template: LibraryTemplate }) {
   const shown = template.buttons.slice(0, SHOWN_BUTTONS);
   return (
-    <div className="rounded-md bg-[#efeae2] p-3" aria-label={`Preview of ${template.name}`}>
-      <div className="max-w-[94%] overflow-hidden rounded-lg rounded-tl-none bg-white text-[13px] text-slate-800 shadow-sm">
+    <div className="rounded-control bg-chat p-3" aria-label={`Preview of ${template.name}`}>
+      <div className="max-w-[94%] overflow-hidden rounded-card rounded-tl-none bg-paper text-[13px] text-ink">
         <div className="px-3 pt-2 pb-1.5">
           {template.header && <p className="mb-1 font-semibold">{template.header}</p>}
           <p className="whitespace-pre-line">{template.preview}</p>
-          {template.footer && <p className="mt-1.5 text-xs text-slate-400">{template.footer}</p>}
-          <p className="mt-0.5 text-right text-[10px] text-slate-400">10:30 am</p>
+          {template.footer && <p className="mt-1.5 text-xs text-muted">{template.footer}</p>}
+          <p className="mt-0.5 text-right text-[11px] text-muted">10:30 am</p>
         </div>
         {shown.map((button) => (
           <div
             key={button.text}
-            className="flex items-center justify-center gap-1.5 border-t border-slate-100 py-2 font-medium text-sky-600"
+            className="flex items-center justify-center gap-1.5 border-t border-rule py-2 font-medium text-info"
           >
             <Reply className="size-3.5" aria-hidden />
             {button.text}
           </div>
         ))}
         {template.buttons.length > SHOWN_BUTTONS && (
-          <div className="flex items-center justify-center gap-1.5 border-t border-slate-100 py-2 font-medium text-sky-600">
+          <div className="flex items-center justify-center gap-1.5 border-t border-rule py-2 font-medium text-info">
             <List className="size-3.5" aria-hidden />
             See all options
           </div>
@@ -46,11 +46,11 @@ export function TemplatePreview({ template }: { template: LibraryTemplate }) {
 
 function TemplateCard({ template }: { template: LibraryTemplate }) {
   return (
-    <article className="flex flex-col rounded-lg border border-slate-200">
+    <article className="flex flex-col rounded-card border border-rule">
       <div className="flex items-start justify-between gap-2 px-3 pt-3">
         <div className="min-w-0">
-          <h3 className="font-mono text-xs font-medium text-slate-800">{template.name}</h3>
-          <p className="mt-0.5 text-xs text-slate-500">{template.purpose}</p>
+          <h3 className="font-mono text-xs font-medium text-ink">{template.name}</h3>
+          <p className="mt-0.5 text-xs text-muted">{template.purpose}</p>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
           <Badge tone={template.category === "utility" ? "blue" : "violet"}>{humanize(template.category)}</Badge>
@@ -61,11 +61,11 @@ function TemplateCard({ template }: { template: LibraryTemplate }) {
         <TemplatePreview template={template} />
       </div>
       {template.buttons.length > 0 && (
-        <dl className="mt-auto space-y-1.5 border-t border-slate-100 px-3 py-2.5 text-xs">
+        <dl className="mt-auto space-y-1.5 border-t border-rule px-3 py-2.5 text-xs">
           {template.buttons.map((button) => (
             <div key={button.text} className="flex gap-2">
-              <dt className="w-32 shrink-0 font-medium text-slate-700">{button.text}</dt>
-              <dd className="text-slate-500">{button.does}</dd>
+              <dt className="w-32 shrink-0 font-medium text-ink-2">{button.text}</dt>
+              <dd className="text-muted">{button.does}</dd>
             </div>
           ))}
         </dl>
@@ -92,8 +92,8 @@ export function MessageLibrary() {
           ))}
         </div>
         <div>
-          <h3 className="text-sm font-semibold text-slate-900">Forms inside WhatsApp</h3>
-          <p className="mt-0.5 text-sm text-slate-500">
+          <h3 className="text-sm font-semibold text-ink">Forms inside WhatsApp</h3>
+          <p className="mt-0.5 text-sm text-muted">
             Parents fill these in without leaving the chat. Until they are switched on, the same requests are answered
             with lists and buttons.
           </p>
@@ -101,8 +101,8 @@ export function MessageLibrary() {
             {data.flows.map((flow) => (
               <li key={flow.name} className="flex items-start justify-between gap-3 text-sm">
                 <div>
-                  <span className="font-mono text-xs font-medium text-slate-800">{flow.name}</span>
-                  <p className="text-slate-500">{flow.purpose}</p>
+                  <span className="font-mono text-xs font-medium text-ink">{flow.name}</span>
+                  <p className="text-muted">{flow.purpose}</p>
                 </div>
                 <Badge tone={data.flows_enabled ? "green" : "gray"}>{data.flows_enabled ? "On" : "Not on yet"}</Badge>
               </li>
@@ -195,7 +195,7 @@ function DetailsEditor({ initial }: { initial: WhatsAppProfile }) {
       <Field
         label={
           <span className="inline-flex items-center gap-1.5">
-            <Globe className="size-3.5 text-slate-400" aria-hidden /> Website
+            <Globe className="size-3.5 text-muted" aria-hidden /> Website
           </span>
         }
         htmlFor="wa-website"
@@ -207,7 +207,7 @@ function DetailsEditor({ initial }: { initial: WhatsAppProfile }) {
       <Field
         label={
           <span className="inline-flex items-center gap-1.5">
-            <FileText className="size-3.5 text-slate-400" aria-hidden /> Brochure (PDF link)
+            <FileText className="size-3.5 text-muted" aria-hidden /> Brochure (PDF link)
           </span>
         }
         htmlFor="wa-brochure"
@@ -219,7 +219,7 @@ function DetailsEditor({ initial }: { initial: WhatsAppProfile }) {
       <Field
         label={
           <span className="inline-flex items-center gap-1.5">
-            <MapPin className="size-3.5 text-slate-400" aria-hidden /> Campus name
+            <MapPin className="size-3.5 text-muted" aria-hidden /> Campus name
           </span>
         }
         htmlFor="wa-campus"

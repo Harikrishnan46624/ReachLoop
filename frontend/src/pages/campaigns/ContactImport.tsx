@@ -1,11 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, FileSpreadsheet, Upload } from "lucide-react";
+import { Download, FileSpreadsheet, Keyboard, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { useRef, useState, type DragEvent } from "react";
 import { useSearchParams } from "react-router";
 import { api } from "../../api/endpoints";
 import { keys } from "../../api/queries";
-import type { CampaignDetail, ContactImport as Import, ImportField } from "../../api/types";
+import type {
+  CampaignContacts,
+  CampaignDetail,
+  ContactField,
+  ContactImport as Import,
+  ImportField,
+} from "../../api/types";
 import { ErrorBox, useToast } from "../../components/feedback";
+import { useUnsavedChanges } from "../../components/unsaved";
 import {
   Badge,
   Button,
@@ -19,11 +26,14 @@ import {
   Select,
   Spinner,
   Stat,
+  StatRow,
+  StatusBadge,
 } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { downloadText } from "../../lib/download";
 import { daysBetween, formatCount, formatDate, formatDateTime, humanize, istToday } from "../../lib/format";
-import { IMPORT_COUNTS } from "../../lib/labels";
+import { IMPORT_COUNTS, LANGUAGE_CODES, LANGUAGES } from "../../lib/labels";
+import { buildTypedImport, isBlankRow, missingRequired, type TypedRow } from "../../lib/typedContacts";
 
 const ACCEPT = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -42,6 +52,314 @@ function downloadTemplate(campaign: CampaignDetail) {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "") || "campaign";
   downloadText(`${slug}-contacts-template.csv`, `﻿${header}\r\n`);
+}
+
+const MAX_TYPED_ROWS = 200;
+
+const emptyRow = (fields: ContactField[], keep: TypedRow = {}): TypedRow =>
+  Object.fromEntries(fields.map((f) => [f.key, keep[f.key] ?? ""]));
+
+/** One input per field, shaped by its type. */
+function TypedInput({
+  field,
+  id,
+  value,
+  onChange,
+}: {
+  field: ContactField;
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  switch (field.type) {
+    case "language":
+      return (
+        <Select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+          <option value="">Not known</option>
+          {LANGUAGE_CODES.map((code) => (
+            <option key={code} value={code}>
+              {LANGUAGES[code]}
+            </option>
+          ))}
+        </Select>
+      );
+    case "boolean":
+      return (
+        <Select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+          <option value="">Not asked</option>
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+        </Select>
+      );
+    case "date":
+      return <Input id={id} type="date" max={istToday()} value={value} onChange={(e) => onChange(e.target.value)} />;
+    case "integer":
+      return <Input id={id} type="number" step={1} value={value} onChange={(e) => onChange(e.target.value)} />;
+    case "phone":
+      return (
+        <Input
+          id={id}
+          type="tel"
+          inputMode="tel"
+          autoComplete="off"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      );
+    default:
+      return <Input id={id} value={value} maxLength={500} onChange={(e) => onChange(e.target.value)} />;
+  }
+}
+
+/**
+ * Contacts that came by phone, walk-in or message, typed one at a time. They are sent as a
+ * small file through the same import as an upload, so every check and the consent proof apply.
+ */
+function TypedEntryStep({
+  campaign,
+  promotional,
+  onCommitted,
+  onCancel,
+}: {
+  campaign: CampaignDetail;
+  promotional: boolean;
+  onCommitted: (record: Import) => void;
+  onCancel: () => void;
+}) {
+  const fields = campaign.draft_spec.contact_fields;
+  const [row, setRow] = useState<TypedRow>(() => emptyRow(fields));
+  const [rows, setRows] = useState<TypedRow[]>([]);
+  const [tried, setTried] = useState(false);
+  const save = useMutation({
+    mutationFn: async () => {
+      const { csv, mapping } = buildTypedImport(rows, fields);
+      const file = new File([csv], `typed-in-${istToday()}.csv`, { type: "text/csv" });
+      const uploaded = await api.uploadImport(campaign.id, file);
+      return api.commitImport(uploaded.id, mapping, false, null);
+    },
+    onSuccess: onCommitted,
+  });
+  // Not while saving: the report opens when the save ends, and the guard must not stop it.
+  useUnsavedChanges(!save.isPending && (rows.length > 0 || !isBlankRow(row)));
+
+  const missing = missingRequired(row, fields);
+  const full = rows.length >= MAX_TYPED_ROWS;
+  const name = (r: TypedRow) => r.student_name || r.contact_name || fields.map((f) => r[f.key]).find(Boolean) || "—";
+  const dateField = fields.find((f) => f.key === "enquiry_date");
+  const sourceField = fields.find((f) => f.key === "enquiry_source");
+
+  function add() {
+    setTried(true);
+    if (missing.length || isBlankRow(row) || full) return;
+    setRows([...rows, row]);
+    // The next person usually enquired the same day, the same way.
+    setRow(emptyRow(fields, { enquiry_date: row.enquiry_date ?? "", enquiry_source: row.enquiry_source ?? "" }));
+    setTried(false);
+  }
+
+  function edit(index: number) {
+    setRow(rows[index]!);
+    setRows(rows.filter((_, i) => i !== index));
+  }
+
+  return (
+    <Card>
+      <CardHeader
+        title="Type in contacts"
+        description="For enquiries that come by phone, walk-in or message. Add each person to the list, then add the list to the campaign. The numbers are checked the same way as an uploaded file."
+      />
+      <CardBody>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            add();
+          }}
+        >
+          <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+            {fields.map((f) => {
+              const id = `typed-${f.key}`;
+              const empty = tried && f.required && !row[f.key]?.trim();
+              return (
+                <Field
+                  key={f.key}
+                  htmlFor={id}
+                  label={
+                    <>
+                      {f.label}
+                      {f.required && <span className="ml-1 text-error">*</span>}
+                    </>
+                  }
+                  error={empty ? "Needed for every contact." : undefined}
+                  hint={
+                    f.key === "enquiry_date"
+                      ? promotional
+                        ? "The day they enquired. Without it, a promotional campaign does not call them."
+                        : "The day they enquired."
+                      : f.key === "whatsapp_opt_in"
+                        ? "Yes only if they agreed to WhatsApp messages; it is recorded as their consent."
+                        : undefined
+                  }
+                >
+                  <TypedInput
+                    field={f}
+                    id={id}
+                    value={row[f.key] ?? ""}
+                    onChange={(value) => setRow({ ...row, [f.key]: value })}
+                  />
+                </Field>
+              );
+            })}
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <Button type="submit" icon={<Plus className="size-4" />} disabled={full}>
+              Add to list
+            </Button>
+            {(dateField || sourceField) && (
+              <span className="text-xs text-muted">
+                {dateField && sourceField
+                  ? "The enquiry date and source stay filled in for the next person."
+                  : dateField
+                    ? "The enquiry date stays filled in for the next person."
+                    : "The enquiry source stays filled in for the next person."}
+              </span>
+            )}
+          </div>
+          {full && (
+            <Notice tone="amber" className="mt-3">
+              Add these {MAX_TYPED_ROWS} to the campaign first. For longer lists, upload a file.
+            </Notice>
+          )}
+        </form>
+      </CardBody>
+      {rows.length > 0 && (
+        <div className="overflow-x-auto border-t border-rule">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Name</th>
+                <th>Mobile</th>
+                {dateField && <th>Enquiry date</th>}
+                <th>
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={i}>
+                  <td className="text-muted tabular-nums">{i + 1}</td>
+                  <td className="font-medium text-ink">{name(r)}</td>
+                  <td className="tabular-nums">{r.phone}</td>
+                  {dateField && <td>{r.enquiry_date ? formatDate(r.enquiry_date) : "None"}</td>}
+                  <td className="text-right whitespace-nowrap">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={<Pencil className="size-3.5" />}
+                      onClick={() => edit(i)}
+                      aria-label={`Edit ${name(r)}`}
+                    >
+                      Edit
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={<Trash2 className="size-3.5" />}
+                      onClick={() => setRows(rows.filter((_, j) => j !== i))}
+                      aria-label={`Remove ${name(r)}`}
+                    >
+                      Remove
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {save.error ? (
+        <CardBody className="border-t border-rule">
+          <ErrorBox error={save.error} title="The contacts were not added" />
+        </CardBody>
+      ) : null}
+      <div className="flex justify-end gap-2 border-t border-rule bg-paper-2 px-5 py-3">
+        <Button onClick={onCancel} disabled={save.isPending}>
+          Cancel
+        </Button>
+        <Button variant="primary" onClick={() => save.mutate()} loading={save.isPending} disabled={rows.length === 0}>
+          {rows.length === 0
+            ? "Add contacts to campaign"
+            : `Add ${formatCount(rows.length)} ${rows.length === 1 ? "contact" : "contacts"} to campaign`}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/** Every upload into this campaign: they add up, so the list is the campaign's contact history. */
+function ImportHistory({ data, onOpen }: { data: CampaignContacts; onOpen: (importId: string) => void }) {
+  if (!data.imports.length) return null;
+  return (
+    <Card>
+      <CardHeader
+        title="Added so far"
+        description="Each upload or typed list adds to this campaign. Open one to see its report, or finish one that was not added."
+      />
+      <div className="overflow-x-auto">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Source</th>
+              <th>When</th>
+              <th className="text-right">Rows</th>
+              <th className="text-right">Added</th>
+              <th>Status</th>
+              <th>
+                <span className="sr-only">Open</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.imports.map((i) => {
+              const typed = i.filename.startsWith("typed-in-");
+              return (
+                <tr key={i.id}>
+                  <td>
+                    <span className="flex items-center gap-2">
+                      {typed ? (
+                        <Keyboard className="size-4 shrink-0 text-muted" aria-hidden />
+                      ) : (
+                        <FileSpreadsheet className="size-4 shrink-0 text-muted" aria-hidden />
+                      )}
+                      <span className="truncate font-medium text-ink">{typed ? "Typed in" : i.filename}</span>
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap text-ink-2">{formatDateTime(i.committed_at ?? i.created_at)}</td>
+                  <td className="text-right tabular-nums">{formatCount(i.row_count)}</td>
+                  <td className="text-right tabular-nums">
+                    {i.added_to_campaign === null ? "—" : formatCount(i.added_to_campaign)}
+                  </td>
+                  <td>
+                    {i.status === "committed" ? (
+                      <StatusBadge status="committed" label="Added" />
+                    ) : (
+                      <StatusBadge status="uploaded" label="Not finished" />
+                    )}
+                  </td>
+                  <td className="text-right">
+                    <Button size="sm" variant="ghost" onClick={() => onOpen(i.id)}>
+                      {i.status === "committed" ? "Report" : "Finish"}
+                    </Button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
 }
 
 function UploadStep({ campaign, onUploaded }: { campaign: CampaignDetail; onUploaded: (record: Import) => void }) {
@@ -66,7 +384,7 @@ function UploadStep({ campaign, onUploaded }: { campaign: CampaignDetail; onUplo
   return (
     <Card>
       <CardHeader
-        title="Upload contacts"
+        title="Upload a file"
         description="A CSV or Excel file with one enquiry per row. You match its columns to the campaign's fields next."
         actions={
           <Button
@@ -88,12 +406,12 @@ function UploadStep({ campaign, onUploaded }: { campaign: CampaignDetail; onUplo
           onDragLeave={() => setDragging(false)}
           onDrop={drop}
           className={cn(
-            "flex flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-12 text-center",
-            dragging ? "border-brand-600 bg-brand-50" : "border-slate-300",
+            "flex flex-col items-center justify-center rounded-card border-2 border-dashed px-6 py-12 text-center",
+            dragging ? "border-accent bg-accent-soft" : "border-edge",
           )}
         >
-          <FileSpreadsheet className="size-10 text-slate-400" aria-hidden />
-          <p className="mt-3 text-sm text-slate-700">Drop a .csv or .xlsx file here, or</p>
+          <FileSpreadsheet className="size-10 text-muted" aria-hidden />
+          <p className="mt-3 text-sm text-ink-2">Drop a .csv or .xlsx file here, or</p>
           <Button
             className="mt-3"
             variant="primary"
@@ -104,7 +422,7 @@ function UploadStep({ campaign, onUploaded }: { campaign: CampaignDetail; onUplo
             Choose a file
           </Button>
           <input ref={input} type="file" accept={ACCEPT} className="hidden" onChange={(e) => pick(e.target.files)} />
-          <p className="mt-4 max-w-lg text-xs text-slate-500">
+          <p className="mt-4 max-w-lg text-xs text-muted">
             Needed for every row:{" "}
             {campaign.draft_spec.contact_fields
               .filter((f) => f.required)
@@ -224,11 +542,11 @@ function MappingStep({
             {fields.map((f) => (
               <tr key={f.key}>
                 <td>
-                  <div className="font-medium text-slate-900">
+                  <div className="font-medium text-ink">
                     {f.label}
-                    {f.required && <span className="ml-1 text-red-600">*</span>}
+                    {f.required && <span className="ml-1 text-error">*</span>}
                   </div>
-                  <div className="text-xs text-slate-500">
+                  <div className="text-xs text-muted">
                     {humanize(f.type)}
                     {f.key === "whatsapp_opt_in" && " · a “yes” is recorded as consent to WhatsApp"}
                   </div>
@@ -238,9 +556,9 @@ function MappingStep({
                     aria-label={`Column for ${f.label}`}
                     value={mapping[f.key] ?? ""}
                     onChange={(e) => setMapping({ ...mapping, [f.key]: e.target.value || null })}
-                    className={cn(f.required && !mapping[f.key] && "border-red-300")}
+                    className={cn(f.required && !mapping[f.key] && "border-error/40")}
                   >
-                    <option value="">— Leave empty —</option>
+                    <option value="">Leave empty</option>
                     {record.headers.map((h) => (
                       <option key={h} value={h}>
                         {h}
@@ -253,7 +571,7 @@ function MappingStep({
           </tbody>
         </table>
       </div>
-      <CardBody className="space-y-3 border-t border-slate-100">
+      <CardBody className="space-y-3 border-t border-rule">
         {askDate && (
           <StatedEnquiryDate
             value={statedDate}
@@ -264,7 +582,7 @@ function MappingStep({
         )}
         {unmapped.length > 0 && (
           <div>
-            <div className="text-sm text-slate-700">Columns not used:</div>
+            <div className="text-sm text-ink-2">Columns not used:</div>
             <div className="mt-1 flex flex-wrap gap-1.5">
               {unmapped.map((h) => (
                 <Badge key={h}>{h}</Badge>
@@ -288,7 +606,7 @@ function MappingStep({
         {futureDate && <Notice tone="amber">The enquiry date cannot be in the future.</Notice>}
         {commit.error ? <ErrorBox error={commit.error} title="The contacts were not added" /> : null}
       </CardBody>
-      <div className="flex justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+      <div className="flex justify-end gap-2 border-t border-rule bg-paper-2 px-5 py-3">
         <Button onClick={onCancel} disabled={commit.isPending}>
           Use another file
         </Button>
@@ -351,7 +669,7 @@ function ReportStep({
           they enquired.
         </Notice>
       )}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <StatRow>
         <Stat label="Rows in file" value={formatCount(report.rows)} />
         <Stat label="Added to campaign" value={formatCount(value("added_to_campaign"))} tone="good" />
         <Stat
@@ -361,7 +679,7 @@ function ReportStep({
           hint="Fix and upload these again"
         />
         <Stat label="Duplicates in file" value={formatCount(report.duplicates_in_file)} />
-      </div>
+      </StatRow>
       {report.enquiries_older_than_7_days > 0 && (
         <Notice
           tone="amber"
@@ -380,7 +698,7 @@ function ReportStep({
                 {/* Only the counts the server reported: a missing count is unknown, not zero. */}
                 {IMPORT_COUNTS.filter((c) => typeof report[c.key] === "number").map((c) => (
                   <tr key={c.key}>
-                    <td className="text-slate-600">{c.label}</td>
+                    <td className="text-ink-2">{c.label}</td>
                     <td className="text-right font-medium tabular-nums">{formatCount(value(c.key))}</td>
                   </tr>
                 ))}
@@ -414,7 +732,7 @@ function ReportStep({
                   {issues.map((issue, i) => (
                     <tr key={i}>
                       <td className="tabular-nums">{issue.row}</td>
-                      <td className="text-slate-600">{issue.field ? humanize(issue.field) : "—"}</td>
+                      <td className="text-ink-2">{issue.field ? humanize(issue.field) : "—"}</td>
                       <td>
                         <Badge
                           tone={issue.severity === "error" ? "red" : issue.severity === "duplicate" ? "gray" : "amber"}
@@ -431,13 +749,13 @@ function ReportStep({
             </div>
           ) : (
             <CardBody>
-              <p className="text-sm text-slate-500">Every row was clean.</p>
+              <p className="text-sm text-muted">Every row was clean.</p>
             </CardBody>
           )}
         </Card>
       </div>
-      <Button icon={<Upload className="size-4" />} onClick={onAnother}>
-        Upload another file
+      <Button variant="primary" icon={<Plus className="size-4" />} onClick={onAnother}>
+        Add more contacts
       </Button>
     </div>
   );
@@ -451,7 +769,13 @@ export function ContactImport({ campaign }: { campaign: CampaignDetail }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const importId = params.get("import");
+  const typing = params.get("add") === "typed";
   const [fresh, setFresh] = useState<Import | null>(null);
+  const history = useQuery({
+    queryKey: keys.campaignImports(campaign.id),
+    queryFn: () => api.campaignImports(campaign.id),
+    enabled: !importId,
+  });
 
   // Keep the import in the URL so a reload resumes the mapping or shows the report again.
   const stored = useQuery({
@@ -467,10 +791,41 @@ export function ContactImport({ campaign }: { campaign: CampaignDetail }) {
       (current) => {
         if (next) current.set("import", next.id);
         else current.delete("import");
+        current.delete("add");
         return current;
       },
       { replace: true },
     );
+  }
+
+  /** Open an earlier upload: its report, or its column matching if it was never added. */
+  function open(id: string) {
+    setFresh(null);
+    setParams(
+      (current) => {
+        current.set("import", id);
+        current.delete("add");
+        return current;
+      },
+      { replace: true },
+    );
+  }
+
+  function setTyping(on: boolean) {
+    setParams(
+      (current) => {
+        if (on) current.set("add", "typed");
+        else current.delete("add");
+        return current;
+      },
+      { replace: true },
+    );
+  }
+
+  function committed(done: Import) {
+    queryClient.invalidateQueries({ queryKey: keys.campaign(campaign.id) });
+    toast(`${formatCount(Number(done.report?.added_to_campaign ?? 0))} contacts added.`);
+    show(done);
   }
 
   if (importId && !record) {
@@ -485,7 +840,72 @@ export function ContactImport({ campaign }: { campaign: CampaignDetail }) {
 
   const promotional = campaign.draft_spec.campaign_type === "promotional";
 
-  if (!record) return <UploadStep campaign={campaign} onUploaded={show} />;
+  if (!record) {
+    const closed = campaign.status === "completed" || campaign.status === "archived";
+    const live = campaign.status === "running" || campaign.status === "paused";
+    const added = history.data?.imports.filter((i) => i.status === "committed").length ?? 0;
+    return (
+      <div className="space-y-6">
+        {history.data && (
+          <StatRow>
+            <Stat label="Contacts in this campaign" value={formatCount(history.data.total_contacts)} />
+            <Stat
+              label="Lists added"
+              value={formatCount(added)}
+              hint={history.data.imports.length > added ? "Some uploads are not finished" : undefined}
+            />
+          </StatRow>
+        )}
+        {history.error ? <ErrorBox error={history.error} title="The earlier uploads could not be loaded" /> : null}
+
+        {closed ? (
+          <Notice tone="amber" title={`This campaign is ${campaign.status}`}>
+            Contacts cannot be added to a completed or archived campaign. Start a new campaign for new enquiries.
+          </Notice>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="max-w-[68ch] text-sm text-ink-2">
+                Add contacts whenever they come in, as often as you need. Each list adds to this campaign: a number
+                already in it is not added twice, and a newer enquiry date updates that person.
+                {live && " New contacts are called in the current run."}
+              </p>
+              <div role="group" aria-label="How to add contacts" className="flex gap-2">
+                <Button
+                  variant={typing ? "secondary" : "primary"}
+                  icon={<Upload className="size-4" />}
+                  aria-pressed={!typing}
+                  onClick={() => setTyping(false)}
+                >
+                  Upload a file
+                </Button>
+                <Button
+                  variant={typing ? "primary" : "secondary"}
+                  icon={<Keyboard className="size-4" />}
+                  aria-pressed={typing}
+                  onClick={() => setTyping(true)}
+                >
+                  Type in contacts
+                </Button>
+              </div>
+            </div>
+            {typing ? (
+              <TypedEntryStep
+                campaign={campaign}
+                promotional={promotional}
+                onCommitted={committed}
+                onCancel={() => setTyping(false)}
+              />
+            ) : (
+              <UploadStep campaign={campaign} onUploaded={show} />
+            )}
+          </>
+        )}
+
+        {history.data && <ImportHistory data={history.data} onOpen={open} />}
+      </div>
+    );
+  }
 
   if (record.status === "committed")
     return <ReportStep record={record} promotional={promotional} onAnother={() => show(null)} />;
@@ -501,11 +921,7 @@ export function ContactImport({ campaign }: { campaign: CampaignDetail }) {
       fields={fields}
       promotional={promotional}
       onCancel={() => show(null)}
-      onCommitted={(committed) => {
-        queryClient.invalidateQueries({ queryKey: keys.campaign(campaign.id) });
-        toast(`${formatCount(Number(committed.report?.added_to_campaign ?? 0))} contacts added.`);
-        show(committed);
-      }}
+      onCommitted={committed}
     />
   );
 }

@@ -142,7 +142,7 @@ function FixLink({ code }: { code: string }) {
   if (!fix) return null;
   if (fix.to.startsWith("/")) {
     return (
-      <Link to={fix.to} className="text-sm font-medium whitespace-nowrap text-brand-700 hover:text-brand-800">
+      <Link to={fix.to} className="text-sm font-medium whitespace-nowrap text-accent hover:text-accent-strong">
         {fix.where}
       </Link>
     );
@@ -150,7 +150,7 @@ function FixLink({ code }: { code: string }) {
   return (
     <button
       type="button"
-      className="text-sm font-medium whitespace-nowrap text-brand-700 hover:text-brand-800"
+      className="text-sm font-medium whitespace-nowrap text-accent hover:text-accent-strong"
       onClick={() => {
         setParams((current) => {
           current.set("tab", fix.to);
@@ -216,19 +216,19 @@ export function CampaignPublish({ campaign }: { campaign: CampaignDetail }) {
           ) : loadError ? (
             <ErrorBox error={loadError} />
           ) : (
-            <ul className="divide-y divide-slate-100">
+            <ul className="divide-y divide-rule">
               {checks.map((check) => (
                 <li key={check.code + check.label} className="flex items-start gap-3 py-2.5">
                   {check.ok ? (
-                    <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-600" aria-label="Passes" />
+                    <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-success" aria-label="Passes" />
                   ) : (
-                    <CircleAlert className="mt-0.5 size-5 shrink-0 text-amber-600" aria-label="Needs attention" />
+                    <CircleAlert className="mt-0.5 size-5 shrink-0 text-warning" aria-label="Needs attention" />
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className={check.ok ? "text-sm text-slate-600" : "text-sm font-medium text-slate-900"}>
+                    <div className={check.ok ? "text-sm text-ink-2" : "text-sm font-medium text-ink"}>
                       {check.label}
                     </div>
-                    {check.detail && !check.ok && <div className="text-xs text-slate-500">{check.detail}</div>}
+                    {check.detail && !check.ok && <div className="text-xs text-muted">{check.detail}</div>}
                   </div>
                   {!check.ok && <FixLink code={check.code} />}
                 </li>
@@ -250,9 +250,9 @@ export function CampaignPublish({ campaign }: { campaign: CampaignDetail }) {
           )}
           {publish.error && !blocked ? <ErrorBox error={publish.error} className="mt-4" /> : null}
         </CardBody>
-        <div className="flex items-center justify-end gap-3 border-t border-slate-100 bg-slate-50 px-5 py-3">
+        <div className="flex items-center justify-end gap-3 border-t border-rule bg-paper-2 px-5 py-3">
           {failing.length > 0 && (
-            <span className="mr-auto text-xs text-amber-700">
+            <span className="mr-auto text-xs text-warning">
               {failing.length} check{failing.length === 1 ? "" : "s"} to fix
             </span>
           )}
@@ -270,12 +270,12 @@ export function CampaignPublish({ campaign }: { campaign: CampaignDetail }) {
         </div>
       </Card>
 
-      <div className="space-y-4 text-sm text-slate-600">
+      <div className="space-y-4 text-sm text-ink-2">
         <Card>
           <CardBody className="space-y-2">
             <p>
-              <strong className="text-slate-900">What gets frozen:</strong> draft revision {campaign.draft_revision},
-              with its script, opening lines, outcomes, follow-ups and calling rules.
+              <strong className="text-ink">What gets frozen:</strong> draft revision {campaign.draft_revision}, with its
+              script, opening lines, outcomes, follow-ups and calling rules.
             </p>
             <p>
               {campaign.current_version
@@ -299,7 +299,7 @@ export function CampaignPublish({ campaign }: { campaign: CampaignDetail }) {
           published version cannot be changed or deleted, and the approval is recorded with your identity.
         </p>
         {campaign.status === "running" && (
-          <p className="mt-2 font-medium text-amber-800">
+          <p className="mt-2 font-medium text-warning">
             The campaign is calling now: the next calls use this version straight away.
           </p>
         )}

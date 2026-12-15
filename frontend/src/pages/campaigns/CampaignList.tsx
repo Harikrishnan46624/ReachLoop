@@ -76,7 +76,7 @@ function NewCampaignDialog({ open, onClose }: { open: boolean; onClose: () => vo
           />
         </Field>
         <fieldset>
-          <legend className="mb-1 text-sm font-medium text-slate-700">Start from a template</legend>
+          <legend className="mb-1 text-sm font-medium text-ink-2">Start from a template</legend>
           {templates.isLoading ? (
             <Spinner />
           ) : templates.error ? (
@@ -87,8 +87,8 @@ function NewCampaignDialog({ open, onClose }: { open: boolean; onClose: () => vo
                 <label
                   key={t.key}
                   className={cn(
-                    "flex cursor-pointer gap-3 rounded-md border p-3",
-                    templateKey === t.key ? "border-brand-600 bg-brand-50" : "border-slate-200 hover:bg-slate-50",
+                    "flex cursor-pointer gap-3 rounded-control border p-3",
+                    templateKey === t.key ? "border-accent bg-accent-soft" : "border-rule hover:bg-paper-2",
                   )}
                 >
                   <input
@@ -97,20 +97,20 @@ function NewCampaignDialog({ open, onClose }: { open: boolean; onClose: () => vo
                     value={t.key}
                     checked={templateKey === t.key}
                     onChange={() => setTemplateKey(t.key)}
-                    className="mt-1 accent-brand-700"
+                    className="mt-1 accent-accent"
                   />
                   <span>
-                    <span className="font-medium text-slate-900">{t.title}</span>{" "}
-                    <span className="text-xs text-slate-500">v{t.version}</span>
-                    <span className="mt-0.5 block text-sm text-slate-600">{t.description}</span>
+                    <span className="font-medium text-ink">{t.title}</span>{" "}
+                    <span className="text-xs text-muted">v{t.version}</span>
+                    <span className="mt-0.5 block text-sm text-ink-2">{t.description}</span>
                   </span>
                 </label>
               ))}
             </div>
           )}
         </fieldset>
-        <p className="text-xs text-slate-500">
-          The draft starts with the template's script, outcomes and follow-ups. Nothing is called until you publish and
+        <p className="text-xs text-muted">
+          The draft starts with the template’s script, outcomes and follow-ups. Nothing is called until you publish and
           start the campaign.
         </p>
         {create.error ? <ErrorBox error={create.error} /> : null}
@@ -171,28 +171,28 @@ export function CampaignList() {
               </thead>
               <tbody>
                 {campaigns.data.map((c) => (
-                  <tr key={c.id} className="hover:bg-slate-50">
+                  <tr key={c.id} className="hover:bg-paper-2">
                     <td>
-                      <Link to={`/campaigns/${c.id}`} className="font-medium text-slate-900 hover:text-brand-700">
+                      <Link to={`/campaigns/${c.id}`} className="font-medium text-ink hover:text-accent">
                         {c.name}
                       </Link>
                     </td>
                     <td>
                       <StatusBadge status={c.status} />
                     </td>
-                    <td className="text-slate-600">{humanize(c.campaign_type)}</td>
+                    <td className="text-ink-2">{humanize(c.campaign_type)}</td>
                     <td>
                       {c.current_version ? (
                         <Badge tone="blue">v{c.current_version}</Badge>
                       ) : (
-                        <span className="text-slate-400">Not yet</span>
+                        <span className="text-muted">Not yet</span>
                       )}
                     </td>
-                    <td className="text-slate-600">
-                      {humanize(c.template_key)} <span className="text-xs text-slate-400">v{c.template_version}</span>
+                    <td className="text-ink-2">
+                      {humanize(c.template_key)} <span className="text-xs text-muted">v{c.template_version}</span>
                     </td>
-                    <td className="text-slate-500">{formatDate(c.created_at)}</td>
-                    <td className="text-slate-500">{formatRelative(c.updated_at)}</td>
+                    <td className="text-muted">{formatDate(c.created_at)}</td>
+                    <td className="text-muted">{formatRelative(c.updated_at)}</td>
                   </tr>
                 ))}
               </tbody>

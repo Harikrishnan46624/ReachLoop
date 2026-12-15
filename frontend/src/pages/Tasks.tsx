@@ -47,30 +47,33 @@ function TaskRow({ task, campaignName, now }: { task: Task; campaignName: string
   const overdue = (task.status === "open" || task.status === "acknowledged") && due < now;
 
   return (
-    <tr className={cn(overdue && "bg-red-50/50")}>
+    <tr className={cn(overdue && "bg-error-soft/50")}>
       <td>
         <Badge tone={task.kind === "follow_up" ? "teal" : task.kind === "reply" ? "blue" : "gray"}>
           {TASK_KINDS[task.kind] ?? task.kind}
         </Badge>
       </td>
       <td className="max-w-md">
-        <p className="text-slate-800">{task.reason}</p>
-        <p className="mt-0.5 text-xs text-slate-500">
+        <p className="text-ink">{task.reason}</p>
+        <p className="mt-0.5 text-xs text-muted">
           {task.campaign_id ? (
-            <Link to={`/campaigns/${task.campaign_id}`} className="hover:text-slate-700">
+            <Link to={`/campaigns/${task.campaign_id}`} className="hover:text-ink-2">
               {campaignName ?? "Campaign"}
             </Link>
           ) : (
             "No campaign"
           )}{" "}
-          · contact {shortId(task.contact_id)}
+          ·{" "}
+          <Link to={`/people/${task.contact_id}`} className="hover:text-ink-2 hover:underline">
+            contact {shortId(task.contact_id)}
+          </Link>
         </p>
       </td>
-      <td className={cn("whitespace-nowrap", overdue ? "font-medium text-red-700" : "text-slate-600")}>
+      <td className={cn("whitespace-nowrap", overdue ? "font-medium text-error" : "text-ink-2")}>
         {formatRelative(task.due_at)}
-        <div className="text-xs font-normal text-slate-500">{formatDateTime(task.due_at)}</div>
+        <div className="text-xs font-normal text-muted">{formatDateTime(task.due_at)}</div>
       </td>
-      <td className="whitespace-nowrap text-xs text-slate-500">
+      <td className="whitespace-nowrap text-xs text-muted">
         {task.completed_at ? (
           <>
             Done {formatRelative(task.completed_at)}
