@@ -32,6 +32,7 @@ How ReachLoop sends WhatsApp messages, routes replies and answers parents.
 - **Send rules.**
   - A message needs an opt-in, an approved template and no opt-out; these are checked again just before each send.
   - Messages go out only between 09:00 and 21:00 IST, at most 3 to a contact in 24 hours.
+  - **Free inside the service window.** If the person wrote to us in the last 24 hours, a playbook step goes out as a free session message instead of the paid template: the same words, with the quick replies as reply buttons carrying the same ids (a list when there are more than three). This needs at least 10 minutes of the window left and the same number the person wrote to; otherwise the template goes out. The step still counts towards the 3-a-day limit and records no cost line. Only templates from the library are sent this way.
 - **At most once.** A message row is written before the provider is called. If the worker dies mid-send, the message is marked `delivery_unknown` rather than sent twice.
 
 ## Templates

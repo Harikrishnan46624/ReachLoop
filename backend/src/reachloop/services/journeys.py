@@ -34,24 +34,34 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import exists, func, select, text, update
+from sqlalchemy import exists, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.analysis.call_analyser import UNANALYSED, Analysis, CallAnalyser, placeholder_outcome
-from reachloop.channels.library import message_library
+from reachloop.channels.library import LibraryTemplate, message_library
 from reachloop.channels.whatsapp import (
     SESSION_CONTENT,
+    ButtonsReply,
     ChannelError,
+    ListReply,
+    ListRow,
+    ReplyButton,
+    SessionContent,
     SessionMessage,
     TemplateMessage,
+    TextReply,
+    WhatsAppCredentials,
     WhatsAppSender,
+    clip,
+    fit,
 )
 from reachloop.costs.rates import rate_card
 from reachloop.db.models import (
     CallAttempt,
     ConsentRecord,
     Contact,
+    ContactMemory,
     JourneyJob,
     Message,
     OptOut,
@@ -59,6 +69,7 @@ from reachloop.db.models import (
     Task,
     VisitBooking,
     VisitSlot,
+    WhatsAppAccount,
     WhatsAppTemplateRecord,
 )
 from reachloop.db.session import Database
@@ -79,7 +90,7 @@ from reachloop.services.assistant import record_usage as record_assistant_usage
 from reachloop.services.billing import charge
 from reachloop.services.calls import CallService, campaign_link, load_spec, masked_from_last4
 from reachloop.services.common import SYSTEM, Actor, KeyRing, audit
-from reachloop.services.contact_memory import MemoryConflict, record_turn
+from reachloop.services.contact_memory import MemoryConflict, content_text, memory_row, record_turn
 from reachloop.services.followup_plans import enqueue_playbook
 from reachloop.services.inbound import record_send
 from reachloop.services.opt_outs import block_phone_hash
@@ -90,6 +101,9 @@ logger = logging.getLogger("reachloop.journeys")
 
 # Free-form replies are allowed for 24 hours after the person's last message.
 SERVICE_WINDOW = timedelta(hours=24)
+# A playbook step goes out free only while the window has at least this long left, so a slow
+# send never lands just after it closed.
+FREE_SEND_MARGIN = timedelta(minutes=10)
 LEASE_SECONDS = 600  # longer than the analyser's worst case: 4 tries of 60 s plus backoff
 MAX_JOB_ATTEMPTS = 8
 # An analysis that fails for a retryable reason (a provider outage) is retried this many times
@@ -515,6 +529,16 @@ class JourneyRunner:
                     self._finish(row, "failed", {"error": "template_parameter_missing", "missing": missing})
                     return
                 parameters = {name: parameters[name] for name in expected}
+            # Inside a service window the person's own message opened, the same words and buttons
+            # go out as a free session message instead of a paid template.
+            known = message_library().template(template_name, declared.language)
+            free = None
+            if (
+                known is not None
+                and all(name in parameters for name in known.variables)
+                and free_window_open(await memory_row(session, contact.id), own, now)
+            ):
+                free = session_version(known, parameters)
             if message is None:
                 message = Message(
                     workspace_id=job.workspace_id,
@@ -527,22 +551,34 @@ class JourneyRunner:
                     created_at=now,
                 )
                 session.add(message)
+            # A retry decides again: the window may have closed since the first try.
+            message.kind = "session" if free is not None else "template"
             message.error = None
             await session.flush()
             message_id = message.id
-            outbound = TemplateMessage(
-                to_e164=phone,
-                template=template_name,
-                language=declared.language.value,
-                category=declared.category,
-                parameters=parameters,
-                idempotency_key=key,
-                credentials=own[1] if own is not None else None,
-            )
+            credentials = own[1] if own is not None else None
+            outbound: TemplateMessage | SessionMessage
+            if free is not None:
+                outbound = SessionMessage(
+                    to_e164=phone, content=free, idempotency_key=key, credentials=credentials
+                )
+            else:
+                outbound = TemplateMessage(
+                    to_e164=phone,
+                    template=template_name,
+                    language=declared.language.value,
+                    category=declared.category,
+                    parameters=parameters,
+                    idempotency_key=key,
+                    credentials=credentials,
+                )
             from_platform = own is None
 
         try:
-            receipt = await self._d.whatsapp.send_template(outbound)
+            if isinstance(outbound, SessionMessage):
+                receipt = await self._d.whatsapp.send_session(outbound)
+            else:
+                receipt = await self._d.whatsapp.send_template(outbound)
         except ChannelError as exc:
             async with self._d.db.tenant(job.workspace_id) as session:
                 stored = await session.get(Message, message_id, with_for_update=True)
@@ -563,7 +599,10 @@ class JourneyRunner:
             if from_platform:
                 # Webhooks for the shared number name no workspace; this routes them back here.
                 await record_send(session, job.workspace_id, receipt.provider_message_id, phone_hash, now)
-            known = message_library().template(template_name, declared.language)
+            if isinstance(outbound, SessionMessage):
+                turn_text = content_text(outbound.content)
+            else:
+                turn_text = known.render(parameters) if known is not None else f"[template {template_name}]"
             await record_turn(
                 session,
                 await self._d.keyring.cipher(session, job.workspace_id),
@@ -573,10 +612,18 @@ class JourneyRunner:
                 channel="whatsapp",
                 speaker="system",
                 kind="template",
-                text=known.render(parameters) if known is not None else f"[template {template_name}]",
+                text=turn_text,
                 at=now,
                 source_ref=f"wa-out:{message_id}",
             )
+            if isinstance(outbound, SessionMessage):
+                # Free inside the service window: no vendor line and nothing to charge.
+                self._finish(
+                    await self._job(session, job),
+                    "done",
+                    {"message_id": str(message_id), "sent_as": "session"},
+                )
+                return
             session.add(
                 message_line(
                     CostOwner.job(job, source_type="message", source_id=message_id),
@@ -693,6 +740,47 @@ class JourneyRunner:
 # --- Helpers ---------------------------------------------------------------------------------
 
 
+def free_window_open(
+    row: ContactMemory | None, own: tuple[WhatsAppAccount, WhatsAppCredentials] | None, now: datetime
+) -> bool:
+    """Can a playbook step go out as a free session message instead of a paid template?
+
+    Only while the service window the person's last message opened has a while left, and only
+    from the number they wrote to: the window belongs to that number.
+    """
+    if row is None or row.last_inbound_at is None:
+        return False
+    if now + FREE_SEND_MARGIN >= row.last_inbound_at + SERVICE_WINDOW:
+        return False
+    sending_from = own[0].phone_number_id if own is not None else None
+    return row.last_inbound_number == sending_from
+
+
+def session_version(template: LibraryTemplate, values: dict[str, str]) -> SessionContent:
+    """A library template as a session message: the same words, and its quick replies as reply
+    buttons carrying the same ids, so a tap is answered exactly as a tap on the template."""
+    body = template.render(values)
+    if not template.buttons:
+        parts = (f"*{template.header}*" if template.header else None, body, template.footer)
+        return TextReply(body=clip("\n\n".join(p for p in parts if p), 4096))
+    if len(template.buttons) <= 3:
+        return ButtonsReply(
+            header=template.header,
+            body=clip(body, 1024),
+            footer=template.footer,
+            buttons=tuple(ReplyButton(id=b.payload, title=fit(b.text, 20)) for b in template.buttons),
+        )
+    # More than three quick replies: a template shows them behind "See all options"; a session
+    # message shows them as a list.
+    return ListReply(
+        header=template.header,
+        body=clip(body, 4096),
+        footer=template.footer,
+        button="See all options",
+        rows=tuple(ListRow(id=b.payload, title=fit(b.text, 24)) for b in template.buttons),
+    )
+
+
 async def _booking_still_holds(session: AsyncSession, step: dict[str, Any]) -> bool:
     """For a step planned from a WhatsApp booking: is that visit still booked at the same time?"""
     booking_id = step.get("booking_id")
@@ -784,7 +872,9 @@ async def _send_facts(
         .select_from(Message)
         .where(
             Message.contact_id == contact.id,
-            Message.kind == "template",  # free replies to a person's own message do not count
+            # Free replies to a person's own message do not count; a playbook step sent free inside
+            # the service window does, as it is still a follow-up we started.
+            or_(Message.kind == "template", ~Message.template_name.startswith("reply:")),
             Message.created_at > now - timedelta(hours=24),
             Message.status != "failed",
             Message.idempotency_key != key,

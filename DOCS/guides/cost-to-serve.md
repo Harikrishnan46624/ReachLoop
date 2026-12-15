@@ -12,7 +12,7 @@ Every vendor cost is a line in `usage_records`, written in the same transaction 
 | A knowledge lookup during the call | The query's embedding |
 | `analyse_call` | Each billed model request, retries included |
 | An `assistant_turn` | Each billed model request, retries and repairs included, and the question's embedding |
-| A WhatsApp playbook step | The message. Replies inside the service window are free and add no line |
+| A WhatsApp playbook step | The message. Replies inside the service window, and playbook steps sent then as session messages, are free and add no line |
 | Knowledge-set work (no journey) | Document embeddings, staff searches, fact-sheet drafting |
 
 ## Price lists

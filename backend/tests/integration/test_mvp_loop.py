@@ -246,6 +246,7 @@ async def test_a_run_is_approved_then_the_agent_books_a_visit_and_the_call_is_bi
     assert stored.turn_count == len(transcript.turns)
     [provider] = await rows(admin_db, workspace_id, AuditEvent, AuditEvent.action == "call.provider_result")
     assert provider.data["provider_attempt_id"] == "sarvam-attempt-1"
+    assert provider.data["over_max_length"] is False  # 150 s is inside the 8-minute hard stop
     ledger = await rows(
         admin_db, workspace_id, CreditEntry, CreditEntry.ref == f"call:{ramesh_job.attempt_id}"
     )

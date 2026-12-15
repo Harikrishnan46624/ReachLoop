@@ -533,7 +533,7 @@ Under the DPDP Act the institution is the data fiduciary and ReachLoop its proce
 | --- | --- | --- |
 | The calling number (+91 80642 71393) is an 080 landline, neither 140- nor 1600-series | Every campaign is blocked by the dial checks | Obtain a declared 140- or 1600-series number on Sarvam; the rule is not relaxed without legal advice |
 | No figure check while the hosted agent speaks | An unsourced figure can reach a caller | Post-call transcript check against the pack, flagging the call for review (**Planned**) |
-| No answering-machine detection result from Sarvam | Machine-answered calls are billed and analysed as connected | Voicemail off in the app; analyser labels them |
+| No answering-machine detection result from Sarvam | Machine-answered calls are billed and analysed as connected | Voicemail off in the app; quiet-caller nudges hang up in about 15 s; analyser labels them |
 | Transcript is Sarvam's English rendering; turn latency not measured by ReachLoop | Analysis quality in Hindi and Malayalam; latency SLO unverifiable | Measure in Gate 1 calls; request native transcripts |
 | Vendor paths never run live | Defects found in Gate 1 | Gate 1 test calls in three languages before pilots |
 | DND scrub uses a local table | Promotional calls to registered numbers | Operator scrub adapter and daily re-scrub (**Planned**) |
