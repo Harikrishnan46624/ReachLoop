@@ -18,7 +18,7 @@ live:
   invalid_rate: 0.05
   language_accuracy: 0.9
   long_reply_rate: 0.1
-  max_reply_chars: 600
+  max_reply_chars: 400  # prompt 1.2.0 asks for at most 400
 oracle:
   pass_rate: 1.0
   action_accuracy: 1.0

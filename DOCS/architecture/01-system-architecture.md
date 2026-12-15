@@ -382,7 +382,7 @@ Searches filter on workspace and approved knowledge set inside the same SQL quer
 | --- | --- | --- | --- |
 | Analyser | 18 labelled calls | `--oracle` | Label accuracy ≥ 90%, no invalid answer, ≤ 1 point below baseline |
 | Retrieval | 20 questions | `--offline` with a hashing embedder | Recall@3 ≥ 0.9, p95 ≤ 300 ms |
-| Conversations | 8 situations × 3 languages | `--oracle` with a simulated control plane | ≥ 90% pass, no unsourced figure, ≤ 5% invalid tool calls, ≤ 10% replies over 60 words |
+| Conversations | 8 situations × 3 languages | `--oracle` with a simulated control plane | ≥ 90% pass, no unsourced figure, ≤ 5% invalid tool calls, ≤ 10% replies over 35 words |
 | WhatsApp assistant | None yet | Scripted-model integration tests | **Planned** before its prompt or model changes |
 
 Prompts live in `prompts/<name>/` as versioned YAML, separate from code. Any change to a prompt, model, template or retrieval setting runs the live evaluations before release.
@@ -540,7 +540,7 @@ Under the DPDP Act the institution is the data fiduciary and ReachLoop its proce
 | WhatsApp assistant has no evaluation set | Regressions on prompt or model change | Build labelled conversations and a live gate before a real number goes live |
 | Cost lines are estimates | Margin unknown | Reconcile `costs/rate_card.yaml` with first invoices |
 
-Open questions are tracked in the README's "Known gaps before any real call" and in the [technical design](../).
+Open questions are tracked in [Decisions and known gaps](../reference/decisions-and-known-gaps.md) and in the [technical design](../).
 
 ## 17. Glossary
 

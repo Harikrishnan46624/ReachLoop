@@ -1,0 +1,43 @@
+# Decisions and known gaps
+
+This page lists the design decisions to revisit and the gaps that must close before ReachLoop takes real traffic. For the full reasoning behind each decision, see [01 System architecture](../architecture/01-system-architecture.md).
+
+## Decisions to review
+
+| Decision | Why, and the trade-off |
+| --- | --- |
+| Calls run on Sarvam Voice Agents (since 9 December 2026, replacing LiveKit) | Sarvam hosts the agent and the telephony, so there is no agent worker or SIP trunk to run. The cost is control: the model's replies are no longer checked sentence by sentence before they are spoken, and the transcript is Sarvam's |
+| Python and FastAPI for the control plane | Typed Pydantic schemas double as request validation and the OpenAPI docs |
+| The agent calls the control plane over HTTP with a per-call token | The agent never reaches the database, so a compromised agent can see one call at most |
+| Embeddings are 1024 dimensions wide | This fits multilingual models such as BGE-M3. An embedding model of another width needs a migration. The hashing embedder is a development stand-in and is refused in production |
+| Hybrid retrieval | Vector and full-text search are merged by reciprocal rank fusion, with an optional reranker. If embedding the question takes longer than its budget during a call, the search falls back to full text |
+| Voices are logical names (`asha_en`) | They are mapped to Sarvam speakers in `agent/voices.yaml`, so a vendor change leaves campaign data alone |
+| Models: `sarvam-105b-conversations` in calls; `sarvam-105b` for the analyser and fact sheets | Set in `llm/models.yaml` with their prices, which are introductory until 31 December 2026. Changing a model or a prompt means a new entry or version and a passing evaluation |
+| A jobs table instead of Temporal, for now | `journey_jobs` holds every analysis and playbook step with an idempotency key. Workers lease due jobs with `FOR UPDATE SKIP LOCKED` and retry with backoff, and a job that fails 8 times is dead-lettered and audited. The dialler is a polling loop for the same reason. Both map onto Temporal when the volume calls for it |
+| WhatsApp sends are at most once | A message row is written before the provider is called. If the worker dies mid-send, the message is marked `delivery_unknown` rather than sent twice |
+| Failed calls are retried after 2 minutes | Unanswered calls wait for the next time band |
+| Reviewers are held to the outcome schema, not the evidence rules | A person may know something the transcript does not show |
+| An analysis that fails after 5 attempts is stored as `unanalysed` and sent to review | A model outage delays follow-ups but never loses a call |
+| Service campaigns keep to 09:00–21:00 too | A conservative default |
+| Students count as minors in the Admissions template | Unless a date of birth shows they are 18 or older |
+| The platform's 080 landline may call for every campaign type (`REACHLOOP_PLATFORM_CALLER_ANY_SERIES=true`) | The operator decided this on 12 December 2026. Confirm it with legal advice before calling real enquiries |
+
+## Known gaps before any real call
+
+| Gap | What closes it |
+| --- | --- |
+| The Sarvam calling path (placing calls, the result webhook, the agent's tools) and the WhatsApp Cloud API adapter have never run live | The Gate 1 test calls and a real WhatsApp number. Expect fixes |
+| No figure check while speaking: a figure the model states is not replaced before it is spoken | The prompt's rules guard the call. At hang-up, every spoken figure is checked against its sources and a counsellor gets a task for any without one. The check reads Sarvam's English transcript, so its false-alarm rate is unknown until the first live calls |
+| No answering-machine result for Instant Outbound calls | Keep the app's voicemail setting off. A call that a machine answered is recorded as connected and goes to the analyser |
+| The transcript is Sarvam's English rendering, and turn latency is not measured by ReachLoop | Accepted with the move to Sarvam |
+| The calling number's series rule is waived, and its declaration reference is a placeholder | Legal advice, then set the real `REACHLOOP_PLATFORM_CALLER_DECLARATION_REF` |
+| DND scrub: `TableDndRegistry` reads a local table and treats an unknown number as not registered | Replace it with the operator scrub and a daily re-scrub job |
+| Production adapters: the API, the worker and the dialler refuse `REACHLOOP_ENV=prod` | KMS key wrapping and Mumbai-region object storage |
+| Embeddings server | An OpenAI-compatible server running BGE-M3, and a passing live retrieval gate |
+| No evaluation baselines | The first live runs |
+| The WhatsApp assistant's live evaluation has not passed its gate | Run it live before changing its prompt or model, and before a real number goes live. Its Hindi and Malayalam cases need native-speaker review |
+| No generic `Idempotency-Key` header | Imports, opt-outs, bookings, charges and agent results are idempotent by design |
+| Tasks are workspace-wide | Assign tasks to counsellors |
+| Rate limits are counted per API process | Put the load balancer's or gateway's limit in front in production, and set `FORWARDED_ALLOW_IPS` to its address so clients are told apart |
+| Cost lines are estimates | Check Sarvam's ₹3.50 a minute, its assumed one-minute billing pulse and the assumed ₹0.50 telephony rate against the first invoices, then correct `costs/rate_card.yaml` |
+| The Hindi and Malayalam text throughout is a draft | Native-speaker review |

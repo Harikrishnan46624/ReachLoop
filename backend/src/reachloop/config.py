@@ -71,17 +71,22 @@ class Settings(BaseSettings):
     # Language models. Without a key the analyser has no provider: each connected call is retried
     # a few times, then waits in the human review queue.
     sarvam_api_key: SecretStr | None = None
+    # 1.1.0 (same rules, clearer layout) is a candidate until it passes the live call-analysis gate.
     analyser_prompt_version: str = "1.0.0"
 
     fact_sheet_prompt_version: str = "1.0.0"
     # 1.1.0 carries on from the person's earlier WhatsApp chats and calls; 1.2.0 talks like a
-    # person on the phone and answers plainly when asked whether it is an AI.
-    agent_prompt_version: str = "1.2.0"
+    # person on the phone and answers plainly when asked whether it is an AI; 1.3.0 keeps calls
+    # brief, since every minute is billed. 1.4.0 (same rules, each stated once, ~13% fewer tokens)
+    # is a candidate until it passes the live conversation evaluation.
+    agent_prompt_version: str = "1.3.0"
     # The agent that answers a call someone makes to an inbound line (services/inbound_calls.py).
-    # 1.1.0 has the same way of talking as voice_agent 1.2.0.
-    agent_inbound_prompt_version: str = "1.1.0"
-    # 1.1.0 (more natural replies) is a candidate: it has not yet beaten 1.0.0 on the live evaluation.
-    assistant_prompt_version: str = "1.0.0"
+    # 1.2.0 is as brief as voice_agent 1.3.0; 1.3.0 is its candidate rewrite, as voice_agent 1.4.0.
+    agent_inbound_prompt_version: str = "1.2.0"
+    # 1.2.0 is 1.0.0 with shorter replies and a compact memory. 1.1.0 (more natural replies) scored
+    # lower than 1.0.0 on the live evaluation and is not used. 1.2.0 has not had a live run yet.
+    # 1.3.0 (1.2.0 in fewer words) is a candidate; run it live beside 1.2.0 and keep the better one.
+    assistant_prompt_version: str = "1.2.0"
 
     # Embeddings for knowledge search. "hashing" is a development stand-in that the app refuses in
     # production; "openai_compatible" calls {embedding_base_url}/embeddings, for example a BGE-M3

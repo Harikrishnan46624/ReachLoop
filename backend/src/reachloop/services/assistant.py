@@ -119,7 +119,7 @@ PURPOSE = "whatsapp_assistant"
 SCHEMA_NAME = "whatsapp_answer"
 MAX_ROUNDS = 2  # the first answer and one repair
 PENDING_LIMIT = 6  # typed messages answered at once
-TIMELINE_CHARS = 6000
+TIMELINE_CHARS = 4000  # recent turns; the memory summary carries what is older
 PASSAGE_LIMIT = 4
 EMBED_TIMEOUT_SECONDS = 2.0
 # A model outage is retried this many job attempts before the rule-based answer goes out.

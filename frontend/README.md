@@ -13,7 +13,7 @@ It is a single-page app that talks only to the ReachLoop v1 API. It holds no sta
 
 ## Run it
 
-You need Node 20.19+ or 22.12+, and the API running (see "Run it locally" in the root README).
+You need Node 20.19+ or 22.12+, and the API running (see "Getting started" in the [root README](../README.md#getting-started)).
 
 ```powershell
 cd frontend
