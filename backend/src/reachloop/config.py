@@ -9,6 +9,7 @@ import hmac
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -168,6 +169,18 @@ class Settings(BaseSettings):
     whatsapp_assistant: bool = True
     assistant_debounce_seconds: float = Field(4.0, ge=0, le=60)
 
+    # The shared cache (reachloop/cache.py): Redis or Valkey, e.g. redis://:password@127.0.0.1:6380/0.
+    # Unset, nothing is cached. It holds only material derived from approved knowledge sets, never
+    # anything about a person, and it fails open: when Redis is slow or down, answers come from
+    # PostgreSQL as before. Production needs TLS (rediss://) and a password.
+    redis_url: SecretStr | None = None
+    # Each read or write waits at most this long; the call path cannot afford more.
+    redis_timeout_ms: int = Field(default=100, ge=5, le=2_000)
+    redis_max_connections: int = Field(default=50, ge=1, le=1_000)
+    # How long knowledge-search results live. Approved sets never change, so this only bounds how
+    # long a deleted workspace's passages could stay (`reachloop cache purge` removes them at once).
+    knowledge_cache_ttl_seconds: int = Field(default=86_400, ge=60, le=7 * 86_400)
+
     @field_validator("phone_hash_key")
     @classmethod
     def _check_hash_key(cls, value: SecretStr) -> SecretStr:
@@ -194,6 +207,17 @@ class Settings(BaseSettings):
     def _check_test_calls(self) -> Settings:
         if self.env == "prod" and self.test_call_numbers:
             raise ValueError("REACHLOOP_TEST_CALL_NUMBERS is for development only; unset it in production")
+        return self
+
+    @model_validator(mode="after")
+    def _check_redis(self) -> Settings:
+        if self.redis_url is None:
+            return self
+        url = urlsplit(self.redis_url.get_secret_value().strip())
+        if url.scheme not in ("redis", "rediss") or not url.hostname:
+            raise ValueError("REACHLOOP_REDIS_URL must look like redis://[:password@]host:port/db")
+        if self.env == "prod" and (url.scheme != "rediss" or not url.password):
+            raise ValueError("REACHLOOP_REDIS_URL needs TLS (rediss://) and a password in production")
         return self
 
     @property

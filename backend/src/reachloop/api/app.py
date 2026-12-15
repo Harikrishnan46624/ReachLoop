@@ -30,6 +30,7 @@ from reachloop.config import Settings, get_settings
 from reachloop.db.session import Database
 from reachloop.domain.campaigns.templates import template_registry
 from reachloop.runtime import (
+    build_cache,
     build_embedder,
     build_fact_sheet_extractor,
     build_gateway,
@@ -67,6 +68,7 @@ def build_container(settings: Settings) -> Container:
     store = LocalObjectStore(settings.object_dir)
     db = Database(settings.database_url)
     calls = CallService(keyring)
+    cache = build_cache(settings, process="api")
     knowledge = KnowledgeService(
         keyring,
         store,
@@ -74,6 +76,8 @@ def build_container(settings: Settings) -> Container:
         build_fact_sheet_extractor(settings, build_gateway(settings)),
         reranker=build_reranker(settings),
         max_upload_bytes=settings.max_upload_bytes,
+        cache=cache,
+        cache_ttl_seconds=settings.knowledge_cache_ttl_seconds,
     )
     campaigns = CampaignService(templates, platform_number=platform_number(settings))
     agent_calls = AgentCallService(settings, keyring, calls, knowledge, templates)
@@ -105,6 +109,7 @@ def build_container(settings: Settings) -> Container:
         inbound_calls=InboundCallService(settings, db, keyring, calls, agent_calls, campaigns),
         test_calls=test_calls,
         dispatcher=dispatcher,
+        cache=cache,
     )
 
 
@@ -131,6 +136,7 @@ def create_app(settings: Settings | None = None, container: Container | None = N
         finally:
             if app.state.container.dispatcher is not None:
                 await app.state.container.dispatcher.close()
+            await app.state.container.cache.aclose()
             await app.state.container.db.dispose()
 
     app = FastAPI(title="ReachLoop API", version=__version__, lifespan=lifespan)
@@ -161,8 +167,13 @@ def create_app(settings: Settings | None = None, container: Container | None = N
 
     @app.get("/readyz", tags=["health"])
     async def readyz(request: Request) -> JSONResponse:
-        """Readiness: the database answers within READY_TIMEOUT seconds."""
+        """Readiness: the database answers within READY_TIMEOUT seconds.
+
+        The cache is reported but never fails the check: without it answers come from the
+        database, so a Redis outage must not take instances out of rotation."""
         db: Database = request.app.state.container.db
+        cache = request.app.state.container.cache
+        cache_status = "off" if cache.kind == "off" else ("ok" if await cache.ping() else "unreachable")
         try:
             async with asyncio.timeout(READY_TIMEOUT):
                 async with db.engine.connect() as connection:
@@ -171,9 +182,14 @@ def create_app(settings: Settings | None = None, container: Container | None = N
             logger.warning("readiness check failed: %s", type(exc).__name__)
             return JSONResponse(
                 status_code=503,
-                content={"status": "unavailable", "database": "unreachable", "version": __version__},
+                content={
+                    "status": "unavailable",
+                    "database": "unreachable",
+                    "cache": cache_status,
+                    "version": __version__,
+                },
             )
-        return JSONResponse({"status": "ok", "database": "ok", "version": __version__})
+        return JSONResponse({"status": "ok", "database": "ok", "cache": cache_status, "version": __version__})
 
     app.include_router(router)
     app.include_router(post_call_router)

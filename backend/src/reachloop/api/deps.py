@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
@@ -13,6 +13,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from reachloop.cache import Cache, NullCache
 from reachloop.channels.whatsapp_cloud import CloudApiWhatsAppSender
 from reachloop.config import Settings
 from reachloop.db.session import Database
@@ -51,6 +52,8 @@ class Container:
     test_calls: TestCallService | None = None
     dispatcher: SarvamDispatcher | None = None
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    # The shared cache (Redis); NullCache when none is configured.
+    cache: Cache = field(default_factory=NullCache)
 
 
 def container(request: Request) -> Container:

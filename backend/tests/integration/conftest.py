@@ -95,6 +95,8 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
         whatsapp_assistant=False,
         # Tests fire requests faster than any client; the limiter has its own tests.
         rate_limit_per_minute=0,
+        # Never the developer's Redis: tests that need a cache put their own in place.
+        redis_url=None,
     )
 
 

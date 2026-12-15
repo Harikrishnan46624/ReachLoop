@@ -10,6 +10,7 @@
 | [WhatsApp](guides/whatsapp.md) | Sending and routing, templates, conversations, Flows and the WhatsApp assistant |
 | [Evaluations](guides/evaluations.md) | The four evaluation suites, their gates and how to run them |
 | [Cost to serve](guides/cost-to-serve.md) | Usage lines, price lists and the operator's cost reports |
+| [Caching](guides/caching.md) | The prompt cache, the shared Redis knowledge-search cache, failing open, and when a semantic cache would be worth it |
 | **Reference** | |
 | [Rule enforcement](reference/rule-enforcement.md) | Every compliance, safety and data rule, and the code that enforces it |
 | [Decisions and known gaps](reference/decisions-and-known-gaps.md) | Design decisions to revisit, and what must close before real traffic |

@@ -15,6 +15,7 @@ import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 
+from reachloop.cache import Cache
 from reachloop.channels.whatsapp import WhatsAppSender
 from reachloop.config import Settings, get_settings
 from reachloop.db.session import Database
@@ -22,6 +23,7 @@ from reachloop.llm.gateway import ModelGateway
 from reachloop.runtime import (
     build_analyser,
     build_assistant,
+    build_cache,
     build_gateway,
     build_whatsapp_sender,
     stop_on_signals,
@@ -42,6 +44,7 @@ def build_runner(
     gateway: ModelGateway | None = None,
     whatsapp: WhatsAppSender | None = None,
     clock: Callable[[], datetime] | None = None,
+    cache: Cache | None = None,
 ) -> JourneyRunner:
     if settings.env == "prod":
         # Production needs KMS key wrapping, Mumbai object storage and a WhatsApp provider adapter.
@@ -56,14 +59,15 @@ def build_runner(
         analyser=build_analyser(settings, gateway),
         whatsapp=whatsapp or build_whatsapp_sender(settings),
         clock=clock or (lambda: datetime.now(UTC)),
-        assistant=build_assistant(settings, keyring, gateway, store),
+        assistant=build_assistant(settings, keyring, gateway, store, cache),
     )
     return JourneyRunner(deps, concurrency=settings.worker_concurrency)
 
 
 async def serve(settings: Settings, stop: asyncio.Event) -> None:
     db = Database(settings.database_url)
-    runner = build_runner(settings, db=db)
+    cache = build_cache(settings, process="worker")
+    runner = build_runner(settings, db=db, cache=cache)
     logger.info("journey worker started")
     try:
         while not stop.is_set():
@@ -76,6 +80,7 @@ async def serve(settings: Settings, stop: asyncio.Event) -> None:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), settings.worker_poll_seconds)
     finally:
+        await cache.aclose()
         await db.dispose()
         logger.info("journey worker stopped")
 

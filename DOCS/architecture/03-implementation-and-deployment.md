@@ -40,6 +40,7 @@ flowchart LR
     dev["Developer machine"]
     subgraph compose["Docker Compose"]
         pg[("pgvector/pgvector:pg16<br/>port 5434<br/>roles from init.sql")]
+        redis[("redis:7.4-alpine<br/>127.0.0.1:6380<br/>cache only")]
     end
     subgraph venv["backend/.venv, Python 3.12"]
         api["uvicorn reachloop.api.app:create_app"]
@@ -51,10 +52,13 @@ flowchart LR
     api --> pg
     worker --> pg
     dialler --> pg
+    api -.-> redis
+    worker -.-> redis
+    dialler -.-> redis
 ```
 
 ```powershell
-docker compose up -d postgres
+docker compose up -d postgres redis
 copy .env.example .env                  # set REACHLOOP_PHONE_HASH_KEY and REACHLOOP_MASTER_KEY
 cd backend
 py -3.12 -m venv .venv
@@ -88,6 +92,7 @@ flowchart TB
         end
         pg[("Managed PostgreSQL 16 + pgvector<br/>multi-AZ primary, PITR,<br/>read replica for analytics")]
         obj[("Object storage<br/>encrypted, lifecycle rules")]
+        cache[("Managed Redis or Valkey<br/>TLS + password, no persistence,<br/>cache only, fail-open")]
         kms["KMS<br/>wraps workspace data keys"]
         sec["Secrets manager"]
     end
@@ -100,6 +105,9 @@ flowchart TB
     worker --> pg
     dialler --> pg
     migrate --> pg
+    api -.-> cache
+    worker -.-> cache
+    dialler -.-> cache
     api --> obj
     api --> kms
     worker --> kms
@@ -123,6 +131,7 @@ flowchart TB
 | Container platform | EKS or ECS on Fargate | GKE Autopilot or Cloud Run | One image, three entry points |
 | PostgreSQL | RDS for PostgreSQL 16, Multi-AZ | Cloud SQL for PostgreSQL 16, HA | pgvector extension supported on both |
 | Object storage | S3 with SSE-KMS | Cloud Storage with CMEK | Retention via lifecycle rules |
+| Cache | ElastiCache for Valkey or Redis, in-transit encryption and AUTH | Memorystore for Redis or Valkey, in-transit encryption and AUTH | Optional; see the [caching guide](../guides/caching.md) |
 | Key management | KMS | Cloud KMS | Implements `KeyWrapper` |
 | Secrets | Secrets Manager | Secret Manager | Mounted as environment at start |
 | Edge | CloudFront, ALB, AWS WAF | Cloud CDN, Cloud Load Balancing, Cloud Armor | |
@@ -146,6 +155,7 @@ Settings come from the environment first, then `.env` (development only). An emp
 | Keys | `PHONE_HASH_KEY`, `MASTER_KEY`, `AGENT_TOKEN_KEY` | Yes | `PHONE_HASH_KEY` can never change without re-hashing; `MASTER_KEY` is replaced by KMS in production |
 | Models | `SARVAM_API_KEY`, `*_PROMPT_VERSION` | Key | Prompt versions change only after evaluations pass |
 | Knowledge | `EMBEDDING_PROVIDER`, `EMBEDDING_BASE_URL`, `EMBEDDING_MODEL`, `RERANKER_URL` | API key | `hashing` is refused in production |
+| Cache | `REDIS_URL`, `REDIS_TIMEOUT_MS`, `REDIS_MAX_CONNECTIONS`, `KNOWLEDGE_CACHE_TTL_SECONDS` | URL holds a password | Optional; production refuses a URL without TLS (`rediss://`) and a password |
 | Calls | `SARVAM_AGENTS_API_KEY`, `SARVAM_ORG_ID`, `_WORKSPACE_ID`, `_APP_ID`, `_APP_VERSION`, `_CONNECTION_ID`, `PLATFORM_CALLER_NUMBER`, `PLATFORM_CALLER_DECLARATION_REF`, `PUBLIC_API_URL` | Key | All six Sarvam ids set, or no calls are placed |
 | Dialling | `DIAL_STARTS_PER_TICK`, `PLATFORM_MAX_CONCURRENT_CALLS`, `MIN_CREDIT_BALANCE_INR`, `DIALLER_POLL_SECONDS` | No | |
 | WhatsApp | `WHATSAPP_MODE`, `_PHONE_NUMBER_ID`, `_ACCESS_TOKEN`, `_BUSINESS_ACCOUNT_ID`, `_APP_SECRET`, `_VERIFY_TOKEN`, `_FLOWS`, `_ASSISTANT` | Token, secret | `recording` mode in tests |
@@ -297,6 +307,8 @@ Short forms; full runbooks live beside the alert that pages for them. **Planned.
 | WhatsApp template rejected or paused | Template sync status | Revise wording in `templates.yaml`, resubmit; playbook sends are blocked until approved |
 | Suspected data exposure | Any | Breach runbook: detect, contain, assess, notify the institution with facts for its DPDP notification |
 | Data-principal erasure request | Workspace request | Delete contact, transcripts and messages; keep only the opt-out hash |
+| Redis unreachable | `/readyz` shows `"cache": "unreachable"`; "cache read failed" warning | Nothing breaks: answers come from Postgres. Restore the cache service; entries rebuild themselves |
+| Workspace deleted | Workspace request | Also run `reachloop.cli cache purge --workspace <id>`; otherwise its cached passages expire within 24 hours |
 
 ## 12. Unit economics
 

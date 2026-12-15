@@ -12,6 +12,9 @@ python -m reachloop.cli whatsapp submit-templates [--only visit_reminder] [--dry
 python -m reachloop.cli whatsapp publish-flows [--dry-run]
 python -m reachloop.cli test-call --workspace <id> --campaign <id> --to 98XXXXXXXX [--name "Your name"]
 python -m reachloop.cli import-transcripts [--dry-run]
+python -m reachloop.cli cache ping
+python -m reachloop.cli cache stats [--days 7] [--workspace <id>]
+python -m reachloop.cli cache purge --workspace <id>
 
 Credits are added here, by the platform operator after payment, and never through the API: a
 workspace's own key must not be able to grant itself credit. Cost to serve is read here too: vendor
@@ -30,7 +33,7 @@ import sys
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -388,6 +391,132 @@ async def _whatsapp_library_async(args: argparse.Namespace) -> None:
     _whatsapp_library(args)
 
 
+def _rate(hits: int, total: int) -> float | None:
+    return round(hits / total, 3) if total else None
+
+
+async def _cache_ping(args: argparse.Namespace) -> None:
+    from reachloop.runtime import build_cache
+
+    cache = build_cache(get_settings(), process="cli")
+    try:
+        if cache.kind == "off":
+            raise SystemExit("No cache: REACHLOOP_REDIS_URL is unset.")
+        if not await cache.ping():
+            raise SystemExit("The cache did not answer.")
+        print("The cache answers.")
+    finally:
+        await cache.aclose()
+
+
+async def _cache_stats(args: argparse.Namespace) -> None:
+    """Knowledge-search hit rates from the cache's counters, and the share of prompt tokens the model
+    provider served from its own prompt cache, from the usage records. Together they say whether the
+    caches earn their place, and whether a semantic cache would add anything."""
+    from sqlalchemy import func, select
+
+    from reachloop.db.models import UsageRecord
+    from reachloop.runtime import build_cache
+
+    if not 1 <= args.days <= 40:
+        raise SystemExit("--days must be between 1 and 40")
+    cache = build_cache(get_settings(), process="cli")
+    try:
+        counters = await cache.stats(args.days)
+    finally:
+        await cache.aclose()
+
+    days: dict[str, dict[str, Any]] = {}
+    totals: dict[str, dict[str, int]] = {}
+    for day, values in counters.items():
+        per: dict[str, dict[str, int]] = {}
+        for name, count in values.items():
+            kind, _, rest = name.partition(":")
+            if kind != "search":
+                continue
+            purpose, _, outcome = rest.rpartition(":")
+            per.setdefault(purpose, {}).setdefault(outcome, 0)
+            per[purpose][outcome] += count
+            totals.setdefault(purpose, {}).setdefault(outcome, 0)
+            totals[purpose][outcome] += count
+        days[day] = {
+            purpose: {**c, "hit_rate": _rate(c.get("hit", 0), c.get("hit", 0) + c.get("miss", 0))}
+            for purpose, c in per.items()
+        }
+
+    since = datetime.now(UTC) - timedelta(days=args.days)
+    async with _reader(args.workspace) as session:
+        rows = (
+            await session.execute(
+                select(
+                    UsageRecord.kind,
+                    func.count(),
+                    func.coalesce(func.sum(UsageRecord.input_tokens), 0),
+                    func.coalesce(func.sum(UsageRecord.cached_tokens), 0),
+                )
+                .where(UsageRecord.created_at >= since, UsageRecord.input_tokens.is_not(None))
+                .group_by(UsageRecord.kind)
+                .order_by(UsageRecord.kind)
+            )
+        ).all()
+    _print_json(
+        {
+            "cache": cache.kind,
+            "days": args.days,
+            "knowledge_search": {
+                "total": {
+                    purpose: {**c, "hit_rate": _rate(c.get("hit", 0), c.get("hit", 0) + c.get("miss", 0))}
+                    for purpose, c in totals.items()
+                },
+                "by_day": days,
+            },
+            "prompt_cache": [
+                {
+                    "kind": kind,
+                    "requests": requests,
+                    "input_tokens": int(prompt),
+                    "cached_tokens": int(cached),
+                    "cached_share": _rate(int(cached), int(prompt)),
+                }
+                for kind, requests, prompt, cached in rows
+            ],
+        }
+    )
+
+
+async def _cache_purge(args: argparse.Namespace) -> None:
+    """Remove a workspace's cached material at once, for example when the workspace is deleted."""
+    from reachloop.cache import workspace_pattern
+    from reachloop.runtime import build_cache
+
+    workspace = uuid.UUID(args.workspace)
+    cache = build_cache(get_settings(), process="cli")
+    try:
+        if cache.kind == "off":
+            raise SystemExit("No cache: REACHLOOP_REDIS_URL is unset.")
+        removed = await cache.purge(workspace_pattern(workspace))
+    finally:
+        await cache.aclose()
+    print(f"Removed {removed} cached entries of workspace {workspace}.")
+
+
+def _add_cache(commands: Any) -> None:
+    cache = commands.add_parser("cache", help="The shared Redis cache: check, measure, purge")
+    which = cache.add_subparsers(dest="cache_command", required=True)
+
+    ping = which.add_parser("ping", help="Check that the cache answers")
+    ping.set_defaults(run=_cache_ping)
+
+    stats = which.add_parser("stats", help="Knowledge-search hit rates and the prompt-cache share")
+    stats.add_argument("--days", type=int, default=7, help="How many days back, 1 to 40")
+    stats.add_argument("--workspace", help="Prompt-cache figures for one workspace only")
+    stats.set_defaults(run=_cache_stats)
+
+    purge = which.add_parser("purge", help="Delete every cached entry of one workspace")
+    purge.add_argument("--workspace", required=True)
+    purge.set_defaults(run=_cache_purge)
+
+
 def main(argv: list[str] | None = None) -> None:
     # Template bodies hold emoji, which a Windows console's code page cannot print.
     for stream in (sys.stdout, sys.stderr):
@@ -442,6 +571,7 @@ def main(argv: list[str] | None = None) -> None:
 
     _add_costs(commands)
     _add_whatsapp(commands)
+    _add_cache(commands)
 
     args = parser.parse_args(argv)
     try:

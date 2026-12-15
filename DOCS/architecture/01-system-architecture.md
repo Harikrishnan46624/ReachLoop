@@ -265,7 +265,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | PostgreSQL 16 + pgvector | Every workspace entity, knowledge chunks with 1024-wide embeddings and full-text vectors, jobs, ledger, audit | RLS on `workspace_id`; Alembic migrations 0001–0010 | Built |
 | Object storage (S3-compatible, Mumbai) | Uploads, documents, exports | Encrypted with the workspace data key; lifecycle rules enforce retention | Local adapter built; managed **Planned** |
-| Redis | Concurrency tokens, rate counters, caches; no personal data | Not needed yet: Postgres holds counters | **Planned** when load requires |
+| Redis (or Valkey) | Knowledge-search results of approved sets, keyed by workspace, set and a hash of the question; daily hit counters. No personal data | Optional and fail-open: without it answers come from Postgres ([caching guide](../guides/caching.md)). Rate counters and concurrency tokens can move here later | Built (cache); managed **Planned** |
 | Temporal | Campaign-run and journey workflows | `journey_jobs` and the dialler loop map onto it | **Planned** when volume requires |
 
 ### Entities
@@ -469,7 +469,7 @@ Under the DPDP Act the institution is the data fiduciary and ReachLoop its proce
 | Concurrent calls | Bound by Sarvam account capacity | Enterprise agreement with reserved capacity | 300-call peak |
 | Database | Single primary | Read replica for analytics; time partitioning for `usage_records`, `tool_invocations`, `audit_events`, `conversation_turns`, `call_transcripts`; HNSW index on embeddings | Write IOPS or table size |
 | Workflows | Jobs table and polling loop | Temporal workflows per run and per journey | Complex timers or cross-service sagas |
-| Caching | None needed | Redis for rate counters and knowledge-pack cache | Hot-path DB reads |
+| Caching | Provider prompt cache for the static prompt prefix; Redis cache of knowledge-search results shared by calls and WhatsApp | Shared rate counters in Redis; a semantic cache only if `cache stats` shows low hit rates on reworded questions | Search latency on calls, or hit rates |
 
 **Capacity reference.** A 10,000-contact campaign is about 27,000 channel-minutes including ringing and retries (about 1.8 dial attempts per contact). At 30 concurrent calls this fits into two 9-hour calling days. Ten such campaigns at once is the 300-call pilot peak.
 

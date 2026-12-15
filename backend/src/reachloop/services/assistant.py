@@ -344,21 +344,30 @@ class WhatsAppAssistant:
         knowledge = await session.get(KnowledgeSet, set_id)
         if knowledge is None or knowledge.status != "approved":
             return []
+        cached = False
         try:
             async with session.begin_nested():
-                passages = await self._knowledge.search(
-                    session, set_id, query, limit=PASSAGE_LIMIT, embed_timeout=EMBED_TIMEOUT_SECONDS
+                found = await self._knowledge.search_cached(
+                    session,
+                    job.workspace_id,
+                    set_id,
+                    query,
+                    purpose="whatsapp",
+                    limit=PASSAGE_LIMIT,
+                    embed_timeout=EMBED_TIMEOUT_SECONDS,
                 )
+                passages, cached = found.passages, found.cached
         except Exception:  # noqa: BLE001  the pack still answers most questions
             logger.warning("knowledge search failed for an assistant turn", exc_info=True)
             passages = []
-        await self._knowledge.record_query_embedding(
-            session,
-            CostOwner.job(job, source_type="journey_job", source_id=job.id),
-            set_id,
-            query,
-            kind="embedding:assistant_query",
-        )
+        if not cached:
+            await self._knowledge.record_query_embedding(
+                session,
+                CostOwner.job(job, source_type="journey_job", source_id=job.id),
+                set_id,
+                query,
+                kind="embedding:assistant_query",
+            )
         return passages
 
     def prompt_values(
