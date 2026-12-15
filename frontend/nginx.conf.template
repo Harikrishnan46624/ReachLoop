@@ -1,0 +1,45 @@
+server {
+    listen 80;
+    server_name _;
+    server_tokens off;
+
+    # A little above the API's REACHLOOP_MAX_REQUEST_BYTES (21 MB), which gives the exact refusal.
+    client_max_body_size 22m;
+
+    # The nginx image ships with gzip off. The console's script compresses to about a third, and
+    # API JSON compresses well too; gzip skips responses the API already compressed.
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 6;
+    gzip_min_length 1024;
+    gzip_types text/css application/javascript application/json image/svg+xml text/plain text/csv;
+
+    location /v1/ {
+        proxy_pass ${REACHLOOP_API_URL};
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+    }
+
+    location = /healthz {
+        proxy_pass ${REACHLOOP_API_URL};
+    }
+
+    # Built files carry a content hash in their names, so they can be cached for good.
+    location /assets/ {
+        root /usr/share/nginx/html;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
+    # The console's routes are client-side: every other path gets the app.
+    location / {
+        root /usr/share/nginx/html;
+        try_files $uri /index.html;
+        add_header Cache-Control "no-cache";
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+}

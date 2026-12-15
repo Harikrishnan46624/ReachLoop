@@ -39,17 +39,23 @@ class FieldType(StrEnum):
     DATE = "date"
     INTEGER = "integer"
     LANGUAGE = "language"
+    BOOLEAN = "boolean"
 
 
-# Fields every campaign has. The importer and the dialler rely on these keys.
+# Fields with a fixed meaning: the importer and the dialler read them by key.
 CORE_FIELDS: dict[str, FieldType] = {
     "phone": FieldType.PHONE,
     "contact_name": FieldType.STRING,
     "enquiry_date": FieldType.DATE,
     "enquiry_source": FieldType.STRING,
     "preferred_language": FieldType.LANGUAGE,
+    # Yes in this column is recorded as WhatsApp opt-in, with the import row as proof.
+    "whatsapp_opt_in": FieldType.BOOLEAN,
 }
-MANDATORY_FIELDS = ("phone", "contact_name", "enquiry_date")
+# Only the number is needed for every row. A contact without a name gets the opening line
+# written for that case; one without an enquiry date has no enquiry proof, so a promotional
+# campaign does not call it until consent is recorded (compliance.eligibility).
+MANDATORY_FIELDS = ("phone",)
 
 
 class ContactField(_Model):
@@ -68,6 +74,8 @@ class Audience(_Model):
     subject_minor_default: bool = False
     grade_field: Key | None = None
     dob_field: Key | None = None
+    # The field naming the person the call is about (the student), for the opening line.
+    subject_name_field: Key | None = None
 
 
 # --- 2. Goal and script ----------------------------------------------------------------------
@@ -104,6 +112,9 @@ class Disclosure(_Model):
     """The fixed, approved opening line per language. It is spoken verbatim, never generated."""
 
     opening: dict[Language, LongText]
+    # Spoken instead of `opening` when the contact's name is not known, so it cannot use
+    # {contact_name}. Needed for every language when the contact name is not a required field.
+    opening_without_contact_name: dict[Language, LongText] = {}
 
     @model_validator(mode="after")
     def _check(self) -> Disclosure:
@@ -111,7 +122,20 @@ class Disclosure(_Model):
             unknown = set(_PLACEHOLDER.findall(line)) - DISCLOSURE_PLACEHOLDERS
             if unknown:
                 raise ValueError(f"{language.value} opening uses unknown placeholders {sorted(unknown)}")
+        for language, line in self.opening_without_contact_name.items():
+            used = set(_PLACEHOLDER.findall(line))
+            unknown = used - DISCLOSURE_PLACEHOLDERS
+            if unknown:
+                raise ValueError(
+                    f"{language.value} opening without a contact name uses unknown placeholders "
+                    f"{sorted(unknown)}"
+                )
+            if "contact_name" in used:
+                raise ValueError(f"{language.value} opening without a contact name uses {{contact_name}}")
         return self
+
+    def uses_subject_name_without_contact(self) -> bool:
+        return any("{subject_name}" in line for line in self.opening_without_contact_name.values())
 
 
 class Script(_Model):
@@ -135,6 +159,7 @@ class ToolName(StrEnum):
     SWITCH_LANGUAGE = "switch_language"
     MARK_DO_NOT_CALL = "mark_do_not_call"
     END_CALL = "end_call"
+    RECORD_WHATSAPP_OPT_IN = "record_whatsapp_opt_in"
 
 
 # Opting out and ending the call must always be possible.
@@ -155,6 +180,28 @@ class OutcomeLabel(_Model):
 NO_SUB_LABEL = "none"
 
 
+class OutcomeRef(_Model):
+    """An outcome, optionally narrowed to one sub-label."""
+
+    outcome: Key
+    sub_label: Key | None = None
+
+
+# Evidence an outcome can require: a successful tool call, or a field the analyser filled in.
+Evidence = Annotated[str, Field(pattern=r"^(tool:[a-z_]+|field:[a-z][a-z0-9_]{0,39})$")]
+
+
+class OutcomeRule(_Model):
+    """The analyser's answer is rejected unless the call shows at least one piece of evidence.
+
+    Example: a hot lead needs a booked visit or an application request.
+    """
+
+    when: OutcomeRef
+    require_any: tuple[Evidence, ...] = Field(min_length=1)
+    description: ShortText
+
+
 class OutcomeSpec(_Model):
     labels: tuple[OutcomeLabel, ...] = Field(min_length=2)
     # JSON Schema of the "fields" object the analyser extracts from each call.
@@ -162,6 +209,7 @@ class OutcomeSpec(_Model):
     next_actions: tuple[Key, ...] = Field(min_length=1)
     confidence_threshold: float = Field(0.75, ge=0.5, le=0.99)
     summary_max_chars: int = Field(400, ge=100, le=1000)
+    rules: tuple[OutcomeRule, ...] = ()
 
     @model_validator(mode="after")
     def _check(self) -> OutcomeSpec:
@@ -171,7 +219,33 @@ class OutcomeSpec(_Model):
         if any(NO_SUB_LABEL in label.sub_labels for label in self.labels):
             raise ValueError(f"sub-label {NO_SUB_LABEL!r} is reserved for labels without sub-labels")
         _check_strict_object_schema(self.fields_schema, "fields_schema")
+        self._check_rules()
         return self
+
+    def _check_rules(self) -> None:
+        fields = set(self.fields_schema.get("properties", {}))
+        seen: set[tuple[str, str | None]] = set()
+        for rule in self.rules:
+            ref = (rule.when.outcome, rule.when.sub_label)
+            if ref in seen:
+                raise ValueError(f"two outcome rules for {ref}")
+            seen.add(ref)
+            label = self.label(rule.when.outcome)
+            if label is None:
+                raise ValueError(f"outcome rule for unknown outcome {rule.when.outcome!r}")
+            if rule.when.sub_label is not None and rule.when.sub_label not in label.sub_labels:
+                raise ValueError(f"outcome {label.key!r} has no sub-label {rule.when.sub_label!r}")
+            for evidence in rule.require_any:
+                kind, _, name = evidence.partition(":")
+                if kind == "field" and name not in fields:
+                    raise ValueError(f"outcome rule needs unknown field {name!r}")
+
+    def rules_for(self, outcome: str, sub_label: str) -> list[OutcomeRule]:
+        return [
+            rule
+            for rule in self.rules
+            if rule.when.outcome == outcome and rule.when.sub_label in (None, sub_label)
+        ]
 
     def sub_label_values(self) -> set[str]:
         values = {NO_SUB_LABEL}
@@ -222,12 +296,35 @@ class Anchor(StrEnum):
     VISIT_SLOT = "visit_slot"  # the booked visit time; negative offsets run before it
 
 
+class FieldCondition(_Model):
+    """A test on one field the analyser extracted from the call; set exactly one of the tests.
+
+    is_set: the field has a value (not null, empty or false), or with false, has none.
+    equals: the field holds this value; for "no value" use is_set: false.
+    includes: an array field holds this item, such as questions including fees.
+    """
+
+    field: Key
+    is_set: bool | None = None
+    equals: bool | int | str | None = None
+    includes: Key | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> FieldCondition:
+        given = [t for t in (self.is_set, self.equals, self.includes) if t is not None]
+        if len(given) != 1:
+            raise ValueError(f"a condition on {self.field!r} sets exactly one of is_set, equals, includes")
+        return self
+
+
 class PlaybookStep(_Model):
     action: PlaybookAction
     template: Key | None = None
     anchor: Anchor = Anchor.OUTCOME
     offset_minutes: int = Field(0, ge=-14 * 24 * 60, le=14 * 24 * 60)
     task_due_minutes: int | None = Field(None, ge=1, le=7 * 24 * 60)
+    # Every condition must hold on the call's fields for the step to run; otherwise it is skipped.
+    only_if: tuple[FieldCondition, ...] = Field((), max_length=5)
 
     @model_validator(mode="after")
     def _check(self) -> PlaybookStep:
@@ -240,9 +337,7 @@ class PlaybookStep(_Model):
         return self
 
 
-class PlaybookTrigger(_Model):
-    outcome: Key
-    sub_label: Key | None = None
+PlaybookTrigger = OutcomeRef
 
 
 class PlaybookRule(_Model):
@@ -294,7 +389,9 @@ class CampaignSpec(_Model):
     @model_validator(mode="after")
     def _check(self) -> CampaignSpec:
         self._check_contact_fields()
-        missing_openings = [lang.value for lang in self.persona.languages if lang not in self.disclosure.opening]
+        missing_openings = [
+            lang.value for lang in self.persona.languages if lang not in self.disclosure.opening
+        ]
         if missing_openings:
             raise ValueError(f"no disclosure opening for {', '.join(missing_openings)}")
         if len(set(self.tools)) != len(self.tools):
@@ -302,6 +399,11 @@ class CampaignSpec(_Model):
         missing_tools = REQUIRED_TOOLS - set(self.tools)
         if missing_tools:
             raise ValueError(f"tools {sorted(t.value for t in missing_tools)} are required")
+        for rule in self.outcome.rules:
+            for evidence in rule.require_any:
+                kind, _, name = evidence.partition(":")
+                if kind == "tool" and name not in {t.value for t in self.tools}:
+                    raise ValueError(f"outcome rule needs tool {name!r}, which the campaign does not offer")
         self._check_playbook()
         if len(set(self.caller_id_ids)) != len(self.caller_id_ids):
             raise ValueError("caller IDs repeat")
@@ -319,11 +421,37 @@ class CampaignSpec(_Model):
                 raise ValueError(f"contact field {key!r} must have type {CORE_FIELDS[key].value}")
             if key not in CORE_FIELDS and field.type is FieldType.PHONE:
                 raise ValueError("only the phone field may have type phone")
-        for ref in (self.audience.grade_field, self.audience.dob_field):
+        for ref in (self.audience.grade_field, self.audience.dob_field, self.audience.subject_name_field):
             if ref is not None and ref not in by_key:
                 raise ValueError(f"audience refers to unknown contact field {ref!r}")
         if self.audience.dob_field and by_key[self.audience.dob_field].type is not FieldType.DATE:
             raise ValueError("the audience dob_field must have type date")
+        self._check_openings_without_contact_name(by_key)
+
+    def _check_openings_without_contact_name(self, by_key: dict[str, ContactField]) -> None:
+        """A contact may arrive without a name, so every language needs a line that does not use one."""
+        name = by_key.get("contact_name")
+        if name is not None and name.required:
+            return
+        missing = [
+            lang.value
+            for lang in self.persona.languages
+            if lang not in self.disclosure.opening_without_contact_name
+        ]
+        if missing:
+            raise ValueError(
+                "the contact name is optional, so each language needs an opening without it; "
+                f"missing for {', '.join(missing)}"
+            )
+        # Without a contact name, {subject_name} has nothing to fall back on.
+        subject = self.audience.subject_name_field
+        if self.disclosure.uses_subject_name_without_contact() and (
+            subject is None or not by_key[subject].required
+        ):
+            raise ValueError(
+                "an opening without a contact name may use {subject_name} only when the audience's "
+                "subject_name_field is a required field"
+            )
 
     def _check_playbook(self) -> None:
         declared = {t.name for t in self.whatsapp_templates}
@@ -339,11 +467,30 @@ class CampaignSpec(_Model):
             label = self.outcome.label(rule.when.outcome)
             if label is None and rule.when.outcome not in system:
                 raise ValueError(f"playbook rule for unknown outcome {rule.when.outcome!r}")
-            if rule.when.sub_label is not None and (label is None or rule.when.sub_label not in label.sub_labels):
+            if rule.when.sub_label is not None and (
+                label is None or rule.when.sub_label not in label.sub_labels
+            ):
                 raise ValueError(f"outcome {rule.when.outcome!r} has no sub-label {rule.when.sub_label!r}")
             for step in rule.steps:
                 if step.template is not None and step.template not in declared:
                     raise ValueError(f"playbook uses undeclared WhatsApp template {step.template!r}")
+                if step.only_if and label is None:
+                    raise ValueError(f"playbook rule for {rule.when.outcome!r} has no call fields to test")
+                for condition in step.only_if:
+                    self._check_condition(condition)
+
+    def _check_condition(self, condition: FieldCondition) -> None:
+        schema = self.outcome.fields_schema.get("properties", {}).get(condition.field)
+        if schema is None:
+            raise ValueError(f"playbook condition on unknown field {condition.field!r}")
+        if condition.includes is not None:
+            types = schema.get("type")
+            if "array" not in (types if isinstance(types, list) else [types]):
+                raise ValueError(f"playbook condition: {condition.field!r} is not a list")
+            allowed = schema.get("items", {}).get("enum")
+            if allowed is not None and condition.includes not in allowed:
+                field, item = condition.field, condition.includes
+                raise ValueError(f"playbook condition: {field!r} never holds {item!r}")
 
     def field(self, key: str) -> ContactField | None:
         return next((f for f in self.contact_fields if f.key == key), None)

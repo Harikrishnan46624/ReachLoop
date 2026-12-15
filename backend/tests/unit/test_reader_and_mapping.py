@@ -47,7 +47,9 @@ def test_cp1252_csv_from_excel_on_windows():
 
 
 def test_xlsx_with_duplicate_and_missing_headers():
-    data = xlsx([["Name", "Phone", None, "phone"], ["Ramesh", 9876543210, "x", "y"], [None, None, None, None]])
+    data = xlsx(
+        [["Name", "Phone", None, "phone"], ["Ramesh", 9876543210, "x", "y"], [None, None, None, None]]
+    )
     sheet = read_sheet(data, "list.xlsx", max_rows=10)
     assert sheet.headers == ["Name", "Phone", "Column 3", "phone (2)"]
     assert sheet.rows == [{"Name": "Ramesh", "Phone": 9876543210, "Column 3": "x", "phone (2)": "y"}]
@@ -88,6 +90,7 @@ def test_product_doc_headers_map_to_every_field():
         "area": "Area",
         "notes": "Notes",
         "student_dob": None,
+        "whatsapp_opt_in": None,
     }
 
 
@@ -104,18 +107,27 @@ def test_messy_headers_map_by_synonym_and_specific_names_win():
     assert mapping["notes"] == "Remarks"
 
 
+def test_a_lone_name_column_is_the_students():
+    fields = admissions_spec().contact_fields
+    mapping = suggest_mapping(["Name", "Mobile"], fields)
+    assert mapping["student_name"] == "Name"
+    assert mapping["phone"] == "Mobile"
+    assert mapping["contact_name"] is None
+    # Only the student's name and the number are needed.
+    assert validate_mapping(mapping, ["Name", "Mobile"], fields) == []
+
+
 def test_mapping_validation_reports_every_problem():
     fields = admissions_spec().contact_fields
     problems = validate_mapping(
-        {"phone": "Mobile", "contact_name": "Mobile", "bogus": "Name", "student_name": "Missing"},
+        {"phone": "Mobile", "contact_name": "Mobile", "bogus": "Name"},
         ["Mobile", "Name"],
         fields,
     )
     text = " ".join(problems)
     assert "Unknown field 'bogus'" in text
     assert "mapped to both" in text
-    assert "not a column" in text
-    assert "Enquiry date" in text  # required and unmapped
-    assert validate_mapping(
-        suggest_mapping(PRODUCT_DOC_HEADERS, fields), PRODUCT_DOC_HEADERS, fields
-    ) == []
+    assert "Student name" in text  # required and unmapped
+    assert "Enquiry date" not in text  # optional
+    assert "not a column" in " ".join(validate_mapping({"student_name": "Missing"}, ["Mobile"], fields))
+    assert validate_mapping(suggest_mapping(PRODUCT_DOC_HEADERS, fields), PRODUCT_DOC_HEADERS, fields) == []

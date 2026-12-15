@@ -18,6 +18,7 @@ from reachloop.domain.imports.values import (
     MAX_TEXT,
     blank,
     infer_subject_minor,
+    parse_boolean,
     parse_datetime,
     parse_integer,
     parse_text,
@@ -41,12 +42,16 @@ class RowIssue:
 class CleanContact:
     row: int
     phone: NormalizedPhone
-    contact_name: str
-    enquiry_at: datetime
+    contact_name: str | None
+    # None: no enquiry date in the row and none stated for the file, so no enquiry proof.
+    enquiry_at: datetime | None
     enquiry_source: str | None
     language: Language | None
     subject_is_minor: bool
     fields: dict[str, Any]  # template-specific fields, JSON-ready
+    whatsapp_opt_in: bool = False  # the file says the person agreed to WhatsApp messages
+    # The enquiry date is the one the uploader stated for rows without their own.
+    enquiry_date_stated: bool = False
 
 
 @dataclass(slots=True)
@@ -67,6 +72,8 @@ def _parse(field_type: FieldType, raw: Any, default_region: str) -> Any:
             return parse_integer(raw)
         case FieldType.LANGUAGE:
             return parse_language(raw)
+        case FieldType.BOOLEAN:
+            return parse_boolean(raw)
         case FieldType.STRING:
             return parse_text(raw)
 
@@ -89,9 +96,12 @@ def clean_rows(
     now: datetime,
     default_region: str = "IN",
     keep_unmapped: bool = False,
+    stated_enquiry_at: datetime | None = None,
 ) -> CleanResult:
+    """`stated_enquiry_at` is the enquiry date the uploader gave for rows without their own."""
     result = CleanResult()
     mapped_headers = {h for h in mapping.values() if h}
+    date_column = bool(mapping.get("enquiry_date"))
     first_row_for_phone: dict[str, int] = {}
 
     for row, number in zip(sheet.rows, sheet.row_numbers, strict=True):
@@ -105,7 +115,9 @@ def clean_rows(
             values[spec_field.key] = None
             if blank(raw):
                 if spec_field.required:
-                    errors.append(RowIssue(number, spec_field.key, "required", f"{spec_field.label} is empty."))
+                    errors.append(
+                        RowIssue(number, spec_field.key, "required", f"{spec_field.label} is empty.")
+                    )
                 continue
             try:
                 values[spec_field.key] = _parse(spec_field.type, raw, default_region)
@@ -119,10 +131,28 @@ def clean_rows(
                 )
 
         enquiry_at: datetime | None = values.get("enquiry_date")
-        if enquiry_at is not None:
+        enquiry_date_stated = False
+        # The stated date fills only an empty cell: a date that could not be read is not replaced.
+        unreadable = any(i.field == "enquiry_date" for i in (*errors, *warnings))
+        if enquiry_at is None and stated_enquiry_at is not None and not unreadable:
+            enquiry_at, enquiry_date_stated = stated_enquiry_at, True
+        if enquiry_at is None:
+            # A file without the column is one fact, counted in the report, not a warning per row.
+            if spec.campaign_type is CampaignType.PROMOTIONAL and date_column:
+                warnings.append(
+                    RowIssue(
+                        number,
+                        "enquiry_date",
+                        "no_enquiry_date",
+                        "No enquiry date: the contact is added but not called until consent is recorded.",
+                    )
+                )
+        else:
             if enquiry_at > now + FUTURE_TOLERANCE:
                 errors.append(RowIssue(number, "enquiry_date", "in_future", "Enquiry date is in the future."))
-            elif spec.campaign_type is CampaignType.PROMOTIONAL and now - enquiry_at >= ENQUIRY_CONTACT_PERIOD:
+            elif (
+                spec.campaign_type is CampaignType.PROMOTIONAL and now - enquiry_at >= ENQUIRY_CONTACT_PERIOD
+            ):
                 warnings.append(
                     RowIssue(
                         number,
@@ -137,7 +167,9 @@ def clean_rows(
         if dob_field and values.get(dob_field) is not None:
             dob = values[dob_field].date()
             if dob > now.date():
-                warnings.append(RowIssue(number, dob_field, "invalid", "Date of birth is in the future; ignored."))
+                warnings.append(
+                    RowIssue(number, dob_field, "invalid", "Date of birth is in the future; ignored.")
+                )
                 values[dob_field] = None
                 dob = None
 
@@ -168,12 +200,11 @@ def clean_rows(
             if extra:
                 extra_fields["unmapped"] = extra
 
-        assert enquiry_at is not None  # enquiry_date is a mandatory field
         result.contacts.append(
             CleanContact(
                 row=number,
                 phone=phone,
-                contact_name=values["contact_name"],
+                contact_name=values.get("contact_name"),
                 enquiry_at=enquiry_at,
                 enquiry_source=values.get("enquiry_source"),
                 language=values.get("preferred_language"),
@@ -181,6 +212,8 @@ def clean_rows(
                     dob=dob, grade=grade, default=spec.audience.subject_minor_default, today=now.date()
                 ),
                 fields=extra_fields,
+                whatsapp_opt_in=values.get("whatsapp_opt_in") is True,
+                enquiry_date_stated=enquiry_date_stated,
             )
         )
         result.warnings.extend(warnings)

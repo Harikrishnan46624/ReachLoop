@@ -1,0 +1,270 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1590" viewBox="0 0 2400 1590" role="img" aria-label="ReachLoop complete system architecture">
+<title>ReachLoop complete system architecture</title>
+<defs><marker id="ah5F6B6E" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5F6B6E"/></marker><marker id="ah5F6B6Es" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" fill="#5F6B6E"/></marker><marker id="ahF2A33A" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#F2A33A"/></marker><marker id="ahF2A33As" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" fill="#F2A33A"/></marker></defs>
+<rect width="2400" height="1590" fill="#FFFFFF"/>
+<text x="40.0" y="62.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="34" fill="#0E3B43" font-weight="700">ReachLoop: complete system architecture</text>
+<text x="40.0" y="94.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#5F6B6E">As built on the dev branch, 9 December 2026. One Python image runs three stateless processes; all state is in PostgreSQL; every vendor sits behind an adapter. Dashed borders are planned, not built.</text>
+<rect x="1830.0" y="130.0" width="540.0" height="205.0" rx="12" fill="#EEF4F3"/>
+<text x="1852.0" y="162.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#0E3B43" font-weight="700">Legend</text>
+<rect x="1852.0" y="178.0" width="46.0" height="26.0" rx="6" fill="#0E3B43"/>
+<text x="1910.0" y="197.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="15" fill="#1B2B30">ReachLoop process</text>
+<rect x="2090.0" y="178.0" width="46.0" height="26.0" rx="6" fill="#1F7A6D"/>
+<text x="2148.0" y="197.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="15" fill="#1B2B30">Data store</text>
+<rect x="1852.0" y="216.0" width="46.0" height="26.0" rx="6" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.5"/>
+<text x="1910.0" y="235.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="15" fill="#1B2B30">External service</text>
+<rect x="2090.0" y="216.0" width="46.0" height="26.0" rx="6" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="2148.0" y="235.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="15" fill="#1B2B30">Planned</text>
+<path d="M1852.0,268.0 L1898.0,268.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<text x="1910.0" y="274.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="15" fill="#1B2B30">Call or data flow</text>
+<path d="M2090.0,268.0 L2136.0,268.0" fill="none" stroke="#F2A33A" stroke-width="2.6" stroke-linejoin="round" marker-end="url(#ahF2A33A)" marker-start="url(#ahF2A33As)"/>
+<text x="2148.0" y="274.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="15" fill="#1B2B30">Contact interaction</text>
+<text x="1852.0" y="314.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#5F6B6E" font-style="italic">← into the vendor   → from the vendor (in vendor boxes)</text>
+<rect x="40.0" y="130.0" width="400.0" height="110.0" rx="12" fill="#DCEBE8"/>
+<text x="60.0" y="162.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="19" fill="#0E3B43" font-weight="700">Platform operator</text>
+<text x="60.0" y="186.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">Operator CLI: workspaces, credit after payment,</text>
+<text x="60.0" y="205.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">WhatsApp template submission, cost analysis</text>
+<rect x="470.0" y="130.0" width="560.0" height="110.0" rx="12" fill="#DCEBE8"/>
+<text x="490.0" y="162.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="19" fill="#0E3B43" font-weight="700">Workspace staff</text>
+<text x="490.0" y="186.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">Owner, admin, campaign manager, counsellor, reviewer, viewer. Web console</text>
+<text x="490.0" y="205.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">(React 19, Vite) or the REST API with a workspace API key</text>
+<rect x="150.0" y="275.0" width="420.0" height="72.0" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="170.0" y="304.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#0E3B43" font-weight="700">CDN</text>
+<text x="170.0" y="330.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">static web console build</text>
+<rect x="600.0" y="275.0" width="1120.0" height="72.0" rx="10" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="620.0" y="304.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#0E3B43" font-weight="700">Load balancer + WAF</text>
+<text x="620.0" y="330.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">TLS · staff traffic and vendor callbacks · rate limits on the public callback routes</text>
+<path d="M560.0,240.0 L560.0,275.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M800.0,240.0 L800.0,275.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<rect x="120.0" y="380.0" width="1600.0" height="1125.0" rx="16" fill="#FFFFFF" stroke="#1F7A6D" stroke-width="2" stroke-dasharray="10 6"/>
+<text x="140.0" y="410.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#1F7A6D" font-weight="700">ReachLoop platform  ·  Mumbai region  ·  private subnets</text>
+<rect x="140.0" y="455.0" width="520.0" height="290.0" rx="12" fill="#0E3B43"/>
+<text x="162.0" y="493.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="22" fill="#FFFFFF" font-weight="700">API</text>
+<text x="162.0" y="516.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#9CC9BF" font-style="italic">FastAPI on Uvicorn · stateless replicas</text>
+<text x="162.0" y="544.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#F2A33A" font-weight="700">v1 REST</text>
+<text x="274.0" y="544.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">campaigns, contact imports, knowledge, visit slots,</text>
+<text x="274.0" y="563.1" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">calls and transcripts, review queue, tasks, conversations,</text>
+<text x="274.0" y="582.3" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">analytics, workspace and numbers</text>
+<text x="162.0" y="608.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#F2A33A" font-weight="700">Agent API</text>
+<text x="274.0" y="608.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">/v1/agent/attempts/{id}/ context, tools/{name}, result;</text>
+<text x="274.0" y="627.8" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">per-attempt token</text>
+<text x="162.0" y="654.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#F2A33A" font-weight="700">Webhooks</text>
+<text x="274.0" y="654.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">WhatsApp, signature-checked; Sarvam call results,</text>
+<text x="274.0" y="673.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">attempt token</text>
+<rect x="680.0" y="455.0" width="510.0" height="290.0" rx="12" fill="#0E3B43"/>
+<text x="702.0" y="493.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="22" fill="#FFFFFF" font-weight="700">Dialler</text>
+<text x="702.0" y="516.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#9CC9BF" font-style="italic">python -m reachloop.dialler · 2-second tick</text>
+<text x="702.0" y="544.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#F2A33A" font-weight="700">Plan</text>
+<text x="772.0" y="544.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">running campaigns; credit and opt-out spike checks; free</text>
+<text x="772.0" y="563.1" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">slots under campaign and platform (300) caps</text>
+<text x="702.0" y="589.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#F2A33A" font-weight="700">Check</text>
+<text x="772.0" y="589.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">09:00–21:00 IST, campaign window, retry band, 7-day</text>
+<text x="772.0" y="608.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">enquiry clock, DND, opt-out, caller series</text>
+<text x="702.0" y="635.1" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#F2A33A" font-weight="700">Dial</text>
+<text x="772.0" y="635.1" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">open attempt, sign token, build and audit context, Sarvam</text>
+<text x="772.0" y="654.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">Instant Outbound</text>
+<text x="702.0" y="680.6" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#F2A33A" font-weight="700">Sweep</text>
+<text x="772.0" y="680.6" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">attempts with no result after 10 min</text>
+<rect x="1210.0" y="455.0" width="490.0" height="290.0" rx="12" fill="#0E3B43"/>
+<text x="1232.0" y="493.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="22" fill="#FFFFFF" font-weight="700">Journey worker</text>
+<text x="1232.0" y="516.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#9CC9BF" font-style="italic">python -m reachloop.worker · leases jobs with SKIP LOCKED</text>
+<text x="1232.0" y="544.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#F2A33A" font-weight="700">analyse_call</text>
+<text x="1364.0" y="544.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">analyser, schema, evidence rules, one repair;</text>
+<text x="1364.0" y="563.1" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">outcome or review</text>
+<text x="1232.0" y="589.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#F2A33A" font-weight="700">playbook_step</text>
+<text x="1364.0" y="589.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">WhatsApp template, counsellor task, recall,</text>
+<text x="1364.0" y="608.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">stop calling</text>
+<text x="1232.0" y="635.1" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#F2A33A" font-weight="700">whatsapp_reply</text>
+<text x="1364.0" y="635.1" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">rule answers inside the 24-hour window</text>
+<text x="1232.0" y="661.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#F2A33A" font-weight="700">assistant_turn</text>
+<text x="1364.0" y="661.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">grounded reply, one action, memory</text>
+<text x="1232.0" y="687.9" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">Backoff on failure; dead letter after 8 attempts</text>
+<path d="M645.0,455.0 L645.0,432.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M1150.0,455.0 L1150.0,432.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M1660.0,455.0 L1660.0,432.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M645.0,432.0 L1772.0,432.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round"/>
+<text x="1240.0" y="424.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#5F6B6E" font-style="italic">outbound HTTPS via NAT, fixed IPs</text>
+<path d="M612.0,347.0 L612.0,455.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<rect x="140.0" y="785.0" width="1560.0" height="250.0" rx="14" fill="#EEF4F3"/>
+<text x="160.0" y="815.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="17" fill="#0E3B43" font-weight="700">reachloop package: the code every process imports</text>
+<text x="160.0" y="850.0" font-family="Consolas, Cascadia Mono, monospace" font-size="16" fill="#1F7A6D" font-weight="700">services/</text>
+<text x="160.0" y="870.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13" fill="#5F6B6E" font-style="italic">use cases and transactions</text>
+<rect x="390.0" y="830.0" width="71.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="402.0" y="850.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">imports</text>
+<rect x="467.0" y="830.0" width="89.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="479.0" y="850.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">campaigns</text>
+<rect x="562.0" y="830.0" width="60.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="574.0" y="850.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">dialler</text>
+<rect x="628.0" y="830.0" width="88.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="640.0" y="850.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">agent calls</text>
+<rect x="722.0" y="830.0" width="49.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="734.0" y="850.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">calls</text>
+<rect x="777.0" y="830.0" width="76.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="789.0" y="850.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">journeys</text>
+<rect x="859.0" y="830.0" width="69.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="871.0" y="850.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">reviews</text>
+<rect x="934.0" y="830.0" width="108.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="946.0" y="850.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">conversations</text>
+<rect x="1048.0" y="830.0" width="77.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="1060.0" y="850.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">assistant</text>
+<rect x="1131.0" y="830.0" width="124.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="1143.0" y="850.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">contact memory</text>
+<rect x="1261.0" y="830.0" width="75.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="1273.0" y="850.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">inbound</text>
+<rect x="1342.0" y="830.0" width="237.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="1354.0" y="850.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">WhatsApp numbers and templates</text>
+<rect x="1585.0" y="830.0" width="90.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="1597.0" y="850.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">knowledge</text>
+<rect x="390.0" y="866.0" width="60.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="402.0" y="886.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">billing</text>
+<rect x="456.0" y="866.0" width="76.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="468.0" y="886.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">analytics</text>
+<rect x="538.0" y="866.0" width="122.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="550.0" y="886.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">usage and costs</text>
+<rect x="666.0" y="866.0" width="78.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="678.0" y="886.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">opt-outs</text>
+<rect x="750.0" y="866.0" width="94.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="762.0" y="886.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">workspaces</text>
+<text x="160.0" y="928.0" font-family="Consolas, Cascadia Mono, monospace" font-size="16" fill="#1F7A6D" font-weight="700">domain/</text>
+<text x="160.0" y="948.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13" fill="#5F6B6E" font-style="italic">pure rules, no I/O</text>
+<rect x="390.0" y="908.0" width="233.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="402.0" y="928.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">compliance windows and eligibility</text>
+<rect x="629.0" y="908.0" width="233.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="641.0" y="928.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">campaign spec and publish checks</text>
+<rect x="868.0" y="908.0" width="133.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="880.0" y="928.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">call evidence rules</text>
+<rect x="1007.0" y="908.0" width="98.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="1019.0" y="928.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">import rows</text>
+<rect x="1111.0" y="908.0" width="139.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="1123.0" y="928.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">follow-up planning</text>
+<rect x="1256.0" y="908.0" width="88.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="1268.0" y="928.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">grounding</text>
+<rect x="1350.0" y="908.0" width="87.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="1362.0" y="928.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">reply rules</text>
+<rect x="1443.0" y="908.0" width="121.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="1455.0" y="928.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">assistant checks</text>
+<rect x="1570.0" y="908.0" width="75.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="1582.0" y="928.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">memory</text>
+<text x="160.0" y="970.0" font-family="Consolas, Cascadia Mono, monospace" font-size="16" fill="#1F7A6D" font-weight="700">adapters</text>
+<text x="160.0" y="990.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13" fill="#5F6B6E" font-style="italic">injected into services</text>
+<rect x="390.0" y="950.0" width="401.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="402.0" y="970.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">channels: Sarvam voice, WhatsApp Cloud, recording stand-ins</text>
+<rect x="797.0" y="950.0" width="211.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="809.0" y="970.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">llm: registry, gateway, fallbacks</text>
+<rect x="1014.0" y="950.0" width="312.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="1026.0" y="970.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">knowledge: parse, chunk, embed, hybrid search</text>
+<rect x="1332.0" y="950.0" width="272.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="1344.0" y="970.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">security: data keys, hashes, agent tokens</text>
+<rect x="1610.0" y="950.0" width="70.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="1622.0" y="970.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">storage</text>
+<rect x="390.0" y="986.0" width="151.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="402.0" y="1006.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">analysis: call analyser</text>
+<rect x="547.0" y="986.0" width="188.0" height="30.0" rx="8" fill="#FFFFFF"/>
+<text x="559.0" y="1006.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">agent: tool contract, voices</text>
+<path d="M400.0,745.0 L400.0,785.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M935.0,745.0 L935.0,785.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M1455.0,745.0 L1455.0,785.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<rect x="140.0" y="1080.0" width="1010.0" height="285.0" rx="14" fill="#1F7A6D"/>
+<text x="162.0" y="1114.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="21" fill="#FFFFFF" font-weight="700">PostgreSQL 16 + pgvector</text>
+<text x="450.0" y="1114.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="15" fill="#DCEBE8">system of record · 34 tables · migrations 0001–0010</text>
+<rect x="162.0" y="1132.0" width="172.0" height="32.0" rx="8" fill="#FFFFFF"/>
+<text x="174.0" y="1153.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#0E3B43">Tenancy and access · 4</text>
+<rect x="341.0" y="1132.0" width="184.0" height="32.0" rx="8" fill="#FFFFFF"/>
+<text x="353.0" y="1153.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#0E3B43">Contacts and consent · 5</text>
+<rect x="532.0" y="1132.0" width="117.0" height="32.0" rx="8" fill="#FFFFFF"/>
+<text x="544.0" y="1153.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#0E3B43">Campaigns · 4</text>
+<rect x="656.0" y="1132.0" width="103.0" height="32.0" rx="8" fill="#FFFFFF"/>
+<text x="668.0" y="1153.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#0E3B43">Numbers · 4</text>
+<rect x="766.0" y="1132.0" width="89.0" height="32.0" rx="8" fill="#FFFFFF"/>
+<text x="778.0" y="1153.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#0E3B43">Calling · 3</text>
+<rect x="862.0" y="1132.0" width="198.0" height="32.0" rx="8" fill="#FFFFFF"/>
+<text x="874.0" y="1153.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#0E3B43">Knowledge and vectors · 3</text>
+<rect x="162.0" y="1171.0" width="142.0" height="32.0" rx="8" fill="#FFFFFF"/>
+<text x="174.0" y="1192.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#0E3B43">Visits and tasks · 3</text>
+<rect x="311.0" y="1171.0" width="202.0" height="32.0" rx="8" fill="#FFFFFF"/>
+<text x="323.0" y="1192.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#0E3B43">Messaging and memory · 4</text>
+<rect x="520.0" y="1171.0" width="72.0" height="32.0" rx="8" fill="#FFFFFF"/>
+<text x="532.0" y="1192.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#0E3B43">Jobs · 1</text>
+<rect x="599.0" y="1171.0" width="155.0" height="32.0" rx="8" fill="#FFFFFF"/>
+<text x="611.0" y="1192.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#0E3B43">Money and audit · 3</text>
+<text x="162.0" y="1242.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">Row-level security on every table, app.workspace_id set per transaction, application role without BYPASSRLS · composite (workspace_id, id) foreign</text>
+<text x="162.0" y="1261.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">keys · versions, audit events, tool logs and the credit ledger are append-only</text>
+<path d="M645.0,1035.0 L645.0,1080.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<text x="660.0" y="1063.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#5F6B6E" font-style="italic">SQL as reachloop_app</text>
+<rect x="1170.0" y="1080.0" width="255.0" height="285.0" rx="14" fill="#1F7A6D" stroke="#0E3B43" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="1190.0" y="1114.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="19" fill="#FFFFFF" font-weight="700">Object storage</text>
+<text x="1190.0" y="1142.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">Uploads, documents and exports,</text>
+<text x="1190.0" y="1161.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">encrypted per workspace. Local</text>
+<text x="1190.0" y="1180.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">folder today; Mumbai bucket</text>
+<text x="1190.0" y="1199.6" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">planned</text>
+<rect x="1445.0" y="1080.0" width="255.0" height="285.0" rx="14" fill="#1F7A6D"/>
+<text x="1465.0" y="1114.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="19" fill="#FFFFFF" font-weight="700">Keys</text>
+<text x="1465.0" y="1142.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">Per-workspace AES-256-GCM</text>
+<text x="1465.0" y="1161.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">data keys, wrapped by a master</text>
+<text x="1465.0" y="1180.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">key (dev) or KMS (planned).</text>
+<text x="1465.0" y="1199.6" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">Keyed phone hash. Agent token</text>
+<text x="1465.0" y="1218.8" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#FFFFFF">key</text>
+<rect x="140.0" y="1385.0" width="378.0" height="105.0" rx="12" fill="#DCEBE8"/>
+<text x="158.0" y="1412.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Versioned assets</text>
+<text x="158.0" y="1435.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">prompts/, campaign templates, WhatsApp library,</text>
+<text x="158.0" y="1454.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">models.yaml, rate_card.yaml</text>
+<rect x="534.0" y="1385.0" width="378.0" height="105.0" rx="12" fill="#DCEBE8"/>
+<text x="552.0" y="1412.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Audit</text>
+<text x="552.0" y="1435.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">approvals, runs, exports, transcript reads, reviews,</text>
+<text x="552.0" y="1454.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">opt-outs; append-only</text>
+<rect x="928.0" y="1385.0" width="378.0" height="105.0" rx="12" fill="#DCEBE8"/>
+<text x="946.0" y="1412.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Cost to serve</text>
+<text x="946.0" y="1435.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">a usage line for every vendor cost, per journey and</text>
+<text x="946.0" y="1454.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">step; operator-only reports</text>
+<rect x="1322.0" y="1385.0" width="378.0" height="105.0" rx="12" fill="#DCEBE8" stroke="#3F6E73" stroke-width="1.5" stroke-dasharray="7 5"/>
+<text x="1340.0" y="1412.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="16" fill="#0E3B43" font-weight="700">Observability</text>
+<text x="1340.0" y="1435.7" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">OpenTelemetry spans on model calls; collector, metrics,</text>
+<text x="1340.0" y="1454.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#1B2B30">alerts and LLM traces planned</text>
+<path d="M80.0,240.0 L80.0,1222.0 L140.0,1222.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<text x="68.0" y="760.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14" fill="#5F6B6E" font-style="italic" text-anchor="middle" transform="rotate(-90 68.0 760.0)">operator CLI · schema-owner role</text>
+<rect x="1830.0" y="395.0" width="385.0" height="250.0" rx="12" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.6"/>
+<text x="1848.0" y="427.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#0E3B43" font-weight="700">Sarvam Voice Agents</text>
+<text x="1848.0" y="451.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">Hosted voice agent and telephony. App prompt</text>
+<text x="1848.0" y="470.3" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">{{call_instructions}}; 8 tools from</text>
+<text x="1848.0" y="489.5" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">agent/sarvam_tools.py; Bulbul voices; calls from the</text>
+<text x="1848.0" y="508.6" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">Sarvam number</text>
+<text x="1848.0" y="534.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1F7A6D" font-weight="700">← place call (dialler)</text>
+<text x="1848.0" y="555.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1F7A6D" font-weight="700">→ tool calls to the agent API</text>
+<text x="1848.0" y="576.8" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1F7A6D" font-weight="700">→ call result webhook</text>
+<rect x="1830.0" y="665.0" width="385.0" height="220.0" rx="12" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.6"/>
+<text x="1848.0" y="697.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#0E3B43" font-weight="700">WhatsApp Cloud API (Meta)</text>
+<text x="1848.0" y="721.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">Platform number or a workspace's own. Templates,</text>
+<text x="1848.0" y="740.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">interactive replies, Flows</text>
+<text x="1848.0" y="765.8" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1F7A6D" font-weight="700">← templates and session replies (worker)</text>
+<text x="1848.0" y="787.1" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1F7A6D" font-weight="700">→ signed webhooks: statuses, replies</text>
+<rect x="1830.0" y="905.0" width="385.0" height="175.0" rx="12" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.6"/>
+<text x="1848.0" y="937.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#0E3B43" font-weight="700">Sarvam model API</text>
+<text x="1848.0" y="961.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">sarvam-105b for analysis, fact sheets and the</text>
+<text x="1848.0" y="980.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">assistant; OpenAI-compatible</text>
+<text x="1848.0" y="1005.8" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1F7A6D" font-weight="700">← model gateway (worker, API)</text>
+<rect x="1830.0" y="1100.0" width="385.0" height="165.0" rx="12" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.6" stroke-dasharray="7 5"/>
+<text x="1848.0" y="1132.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#0E3B43" font-weight="700">Embeddings server</text>
+<text x="1848.0" y="1156.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">BGE-M3, 1024 dimensions, on Text Embeddings</text>
+<text x="1848.0" y="1175.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">Inference; optional reranker</text>
+<text x="1848.0" y="1200.8" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1F7A6D" font-weight="700">← knowledge search (API, worker)</text>
+<rect x="1830.0" y="1285.0" width="385.0" height="130.0" rx="12" fill="#FFFFFF" stroke="#3F6E73" stroke-width="1.6" stroke-dasharray="7 5"/>
+<text x="1848.0" y="1317.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="18" fill="#0E3B43" font-weight="700">DND scrub</text>
+<text x="1848.0" y="1341.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">Operator scrub and daily re-scrub; a local table</text>
+<text x="1848.0" y="1360.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#1B2B30">stands in today</text>
+<path d="M1772.0,432.0 L1772.0,1350.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M1772.0,432.0 L1772.0,311.0 L1720.0,311.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<text x="1726.0" y="300.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13.5" fill="#5F6B6E" font-style="italic">vendor callbacks</text>
+<path d="M1772.0,520.0 L1830.0,520.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)" marker-start="url(#ah5F6B6Es)"/>
+<path d="M1772.0,775.0 L1830.0,775.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)" marker-start="url(#ah5F6B6Es)"/>
+<path d="M1772.0,992.5 L1830.0,992.5" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M1772.0,1182.5 L1830.0,1182.5" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<path d="M1772.0,1350.0 L1830.0,1350.0" fill="none" stroke="#5F6B6E" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ah5F6B6E)"/>
+<rect x="2255.0" y="395.0" width="115.0" height="490.0" rx="14" fill="#F2A33A"/>
+<text x="2312.0" y="585.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="19" fill="#0E3B43" font-weight="700" text-anchor="middle">Contact</text>
+<text x="2312.5" y="614.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#0E3B43" text-anchor="middle">parent or</text>
+<text x="2312.5" y="633.4" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#0E3B43" text-anchor="middle">student</text>
+<path d="M2215.0,500.0 L2255.0,500.0" fill="none" stroke="#F2A33A" stroke-width="3" stroke-linejoin="round" marker-end="url(#ahF2A33A)" marker-start="url(#ahF2A33As)"/>
+<text x="2235.0" y="488.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13" fill="#5F6B6E" font-style="italic" text-anchor="middle">call</text>
+<path d="M2215.0,775.0 L2255.0,775.0" fill="none" stroke="#F2A33A" stroke-width="3" stroke-linejoin="round" marker-end="url(#ahF2A33A)" marker-start="url(#ahF2A33As)"/>
+<text x="2235.0" y="763.0" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="13" fill="#5F6B6E" font-style="italic" text-anchor="middle">chat</text>
+<text x="40.0" y="1539.2" font-family="Segoe UI, Calibri, Arial, sans-serif" font-size="14.5" fill="#5F6B6E" font-style="italic">Production refuses to start (REACHLOOP_ENV=prod) until the KMS and object storage adapters exist. A campaign calls from the workspace's own declared caller IDs or, if it attaches none, the platform's number; it never falls back silently. Details: DOCS/architecture/01-system-architecture.md.</text>
+</svg>

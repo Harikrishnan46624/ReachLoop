@@ -1,0 +1,85 @@
+{
+  "version": "7.1",
+  "screens": [
+    {
+      "id": "BOOK_VISIT",
+      "title": "Book a campus visit",
+      "terminal": true,
+      "success": true,
+      "data": {
+        "institution_name": {
+          "type": "string",
+          "__example__": "Greenfield Academy"
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "string"},
+              "title": {"type": "string"},
+              "description": {"type": "string"}
+            }
+          },
+          "__example__": [
+            {
+              "id": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+              "title": "Sat 12 Dec, 10:00 AM",
+              "description": "Campus visit · 8 places left"
+            }
+          ]
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {"type": "TextSubheading", "text": "${data.institution_name}"},
+          {
+            "type": "TextBody",
+            "text": "Pick a time that suits you. A counsellor will meet you and show you around the campus."
+          },
+          {
+            "type": "RadioButtonsGroup",
+            "name": "slot_id",
+            "label": "Visit time",
+            "required": true,
+            "data-source": "${data.slots}"
+          },
+          {
+            "type": "Dropdown",
+            "name": "visitors",
+            "label": "How many people are coming?",
+            "required": true,
+            "data-source": [
+              {"id": "1", "title": "1"},
+              {"id": "2", "title": "2"},
+              {"id": "3", "title": "3"},
+              {"id": "4", "title": "4"},
+              {"id": "5", "title": "5"}
+            ]
+          },
+          {
+            "type": "TextInput",
+            "name": "student_name",
+            "label": "Student's name",
+            "input-type": "text",
+            "required": false
+          },
+          {
+            "type": "Footer",
+            "label": "Book visit",
+            "on-click-action": {
+              "name": "complete",
+              "payload": {
+                "flow": "visit_booking",
+                "slot_id": "${form.slot_id}",
+                "visitors": "${form.visitors}",
+                "student_name": "${form.student_name}"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

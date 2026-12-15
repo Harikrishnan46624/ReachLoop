@@ -1,0 +1,456 @@
+"""Admin commands. They connect as the schema owner (REACHLOOP_ADMIN_DATABASE_URL).
+
+python -m reachloop.cli create-workspace --name "Greenfield Academy"
+python -m reachloop.cli create-api-key --workspace <id> --role campaign_manager --name "ops laptop"
+python -m reachloop.cli set-dnd --phone 9876543210 --categories all
+python -m reachloop.cli top-up --workspace <id> --amount 5000 --ref "invoice 2026-041"
+python -m reachloop.cli costs summary --campaign <id>
+python -m reachloop.cli costs journey --campaign <id> --contact <id>
+python -m reachloop.cli costs export --level steps --out steps.csv [--workspace <id>] [--campaign <id>]
+python -m reachloop.cli whatsapp library
+python -m reachloop.cli whatsapp submit-templates [--only visit_reminder] [--dry-run]
+python -m reachloop.cli whatsapp publish-flows [--dry-run]
+python -m reachloop.cli test-call --workspace <id> --campaign <id> --to 98XXXXXXXX [--name "Your name"]
+python -m reachloop.cli import-transcripts [--dry-run]
+
+Credits are added here, by the platform operator after payment, and never through the API: a
+workspace's own key must not be able to grant itself credit. Cost to serve is read here too: vendor
+prices and margin are the platform's figures, not the workspace's. The WhatsApp message library
+is submitted here to the platform number's business account, where every workspace without a
+number of its own sends from.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import csv
+import json
+import sys
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from reachloop.channels.library import message_library
+from reachloop.config import get_settings
+from reachloop.db.models import ROLES, DndEntry
+from reachloop.db.session import Database
+from reachloop.domain.phone import normalize_phone
+from reachloop.runtime import build_whatsapp_cloud
+from reachloop.security.crypto import LocalKeyWrapper, keyed_hash
+from reachloop.services import cost_analysis
+from reachloop.services.billing import PAISA, balance, top_up
+from reachloop.services.common import Actor, ServiceError
+from reachloop.services.workspaces import create_workspace, issue_api_key
+
+
+async def _create_workspace(args: argparse.Namespace) -> None:
+    settings = get_settings()
+    db = Database(settings.admin_database_url, pool_size=1)
+    try:
+        async with db.unscoped() as session:
+            workspace = await create_workspace(
+                session,
+                LocalKeyWrapper(settings.master_key_bytes),
+                name=args.name,
+                regulated_entity=args.regulated,
+                a2p_declaration_ref=args.a2p_declaration,
+            )
+            key, _ = await issue_api_key(session, workspace.id, name="owner", role="owner")
+    finally:
+        await db.dispose()
+    print(f"workspace_id: {workspace.id}")
+    print(f"owner API key (shown once): {key}")
+
+
+async def _create_api_key(args: argparse.Namespace) -> None:
+    settings = get_settings()
+    db = Database(settings.admin_database_url, pool_size=1)
+    try:
+        async with db.unscoped() as session:
+            key, row = await issue_api_key(session, uuid.UUID(args.workspace), name=args.name, role=args.role)
+    finally:
+        await db.dispose()
+    print(f"api_key_id: {row.id}")
+    print(f"API key (shown once): {key}")
+
+
+async def _set_dnd(args: argparse.Namespace) -> None:
+    """Development helper: record a DND registry result for a number."""
+    settings = get_settings()
+    phone = normalize_phone(args.phone, settings.default_phone_region)
+    categories = [c.strip() for c in args.categories.split(",") if c.strip()]
+    db = Database(settings.admin_database_url, pool_size=1)
+    try:
+        async with db.unscoped() as session:
+            statement = insert(DndEntry).values(
+                phone_hash=keyed_hash(phone.e164, settings.phone_hash_key_bytes),
+                categories=categories,
+                source="manual",
+            )
+            await session.execute(
+                statement.on_conflict_do_update(
+                    index_elements=[DndEntry.phone_hash],
+                    set_={"categories": statement.excluded.categories, "source": "manual"},
+                )
+            )
+    finally:
+        await db.dispose()
+    print(f"DND for {phone.masked}: {categories or 'not registered'}")
+
+
+async def _top_up(args: argparse.Namespace) -> None:
+    try:
+        amount = Decimal(args.amount)
+    except InvalidOperation:
+        raise SystemExit("--amount must be a number of rupees") from None
+    settings = get_settings()
+    workspace_id = uuid.UUID(args.workspace)
+    db = Database(settings.admin_database_url, pool_size=1)
+    try:
+        async with db.tenant(workspace_id) as session:
+            await top_up(
+                session, Actor("system", "operator-cli", "owner"), workspace_id, amount=amount, ref=args.ref
+            )
+            total = await balance(session, workspace_id)
+    finally:
+        await db.dispose()
+    print(f"credited INR {amount}; balance INR {total.quantize(PAISA)}")
+
+
+async def _test_call(args: argparse.Namespace) -> None:
+    """Development only: ring one of the team's phones with a campaign's agent (services/test_calls)."""
+    from reachloop.channels.sarvam_voice import SarvamVoiceClient
+    from reachloop.dialler import build_call_services
+    from reachloop.domain.campaigns.templates import template_registry
+    from reachloop.services.campaigns import CampaignService
+    from reachloop.services.dial_facts import platform_number
+    from reachloop.services.dialler import DispatchError, SarvamDispatcher
+    from reachloop.services.test_calls import TestCallService
+
+    settings = get_settings()
+    if not settings.sarvam_calling_configured:
+        raise SystemExit("Sarvam calling is not configured: set the six REACHLOOP_SARVAM_* calling settings")
+    keyring, calls, agent_calls = build_call_services(settings)
+    db = Database(settings.database_url, pool_size=1)
+    dispatcher = SarvamDispatcher(SarvamVoiceClient.from_settings(settings))
+    try:
+        service = TestCallService(
+            settings,
+            db,
+            keyring,
+            calls,
+            agent_calls,
+            CampaignService(template_registry(), platform_number=platform_number(settings)),
+            dispatcher,
+        )
+        try:
+            call = await service.place(
+                uuid.UUID(args.workspace),
+                uuid.UUID(args.campaign),
+                phone=args.to,
+                name=args.name,
+                now=datetime.now(UTC),
+            )
+        except DispatchError as exc:
+            raise SystemExit(f"Sarvam did not place the call: {exc}") from None
+    finally:
+        await dispatcher.close()
+        await db.dispose()
+    print(f"Ringing {call.to_masked} from {settings.platform_caller_number}.")
+    print(f"call attempt: {call.attempt_id}")
+    print(f"test campaign: {call.test_campaign_id} (version {call.version})")
+
+
+async def _import_transcripts(args: argparse.Namespace) -> None:
+    """Copy transcripts written as files before the call_transcripts table into it."""
+    from reachloop.services.common import KeyRing
+    from reachloop.services.transcript_import import import_transcripts
+    from reachloop.storage.objects import LocalObjectStore
+
+    settings = get_settings()
+    if settings.env == "prod":
+        raise SystemExit("Transcript files exist only in development object storage.")
+    root = settings.object_dir
+    if not root.is_dir():
+        raise SystemExit(f"No object folder at {root.resolve()}; set REACHLOOP_OBJECT_DIR")
+    db = Database(settings.admin_database_url, pool_size=1)
+    try:
+        report = await import_transcripts(
+            db,
+            KeyRing(LocalKeyWrapper(settings.master_key_bytes)),
+            LocalObjectStore(root),
+            root,
+            dry_run=args.dry_run,
+        )
+    finally:
+        await db.dispose()
+    verb = "would import" if args.dry_run else "imported"
+    print(f"{verb}: {report.imported}")
+    print(f"already in the database: {report.already_in_database}")
+    print(f"call no longer exists: {report.call_not_found}")
+    for failure in report.failed:
+        print(f"failed: {failure}")
+    if report.failed:
+        raise SystemExit(1)
+
+
+# --- Cost to serve ----------------------------------------------------------------------------
+
+EXPORTS = {
+    "lines": cost_analysis.LINE_COLUMNS,
+    "steps": cost_analysis.STEP_COLUMNS,
+    "journeys": cost_analysis.JOURNEY_COLUMNS,
+    "campaigns": cost_analysis.CAMPAIGN_COLUMNS,
+}
+
+
+@asynccontextmanager
+async def _reader(workspace: str | None) -> AsyncIterator[AsyncSession]:
+    """Inside one workspace when one is named; otherwise across workspaces, as the schema owner."""
+    db = Database(get_settings().admin_database_url, pool_size=1)
+    try:
+        if workspace:
+            async with db.tenant(uuid.UUID(workspace)) as session:
+                yield session
+        else:
+            async with db.unscoped() as session:
+                yield session
+    finally:
+        await db.dispose()
+
+
+def _print_json(value: Any) -> None:
+    print(json.dumps(value, indent=2, default=str, ensure_ascii=False))
+
+
+def _scope(args: argparse.Namespace) -> cost_analysis.Scope:
+    def when(text: str | None) -> datetime | None:
+        if text is None:
+            return None
+        moment = datetime.fromisoformat(text)
+        if moment.tzinfo is None:
+            raise SystemExit(f"{text!r} needs a time zone, e.g. 2026-12-01T00:00+05:30")
+        return moment
+
+    return cost_analysis.Scope(
+        workspace_id=uuid.UUID(args.workspace) if args.workspace else None,
+        campaign_id=uuid.UUID(args.campaign) if args.campaign else None,
+        since=when(args.since),
+        until=when(args.until),
+    )
+
+
+async def _costs_summary(args: argparse.Namespace) -> None:
+    async with _reader(args.workspace) as session:
+        _print_json(await cost_analysis.campaign_summary(session, uuid.UUID(args.campaign)))
+
+
+async def _costs_journey(args: argparse.Namespace) -> None:
+    async with _reader(args.workspace) as session:
+        _print_json(
+            await cost_analysis.journey_detail(session, uuid.UUID(args.campaign), uuid.UUID(args.contact))
+        )
+
+
+async def _costs_export(args: argparse.Namespace) -> None:
+    scope = _scope(args)
+    columns = EXPORTS[args.level]
+    # A command-line tool writing its own output: a blocking file is fine while rows stream in.
+    out = open(args.out, "w", newline="", encoding="utf-8") if args.out else sys.stdout  # noqa: SIM115, ASYNC230
+    try:
+        writer = csv.DictWriter(out, fieldnames=columns, extrasaction="ignore")
+        writer.writeheader()
+        count = 0
+        async with _reader(args.workspace) as session:
+            if args.level == "lines":
+                async for row in cost_analysis.iter_lines(session, scope):
+                    writer.writerow(row)
+                    count += 1
+            else:
+                reader = {
+                    "steps": cost_analysis.steps,
+                    "journeys": cost_analysis.journeys,
+                    "campaigns": cost_analysis.campaigns,
+                }[args.level]
+                rows = await reader(session, scope)
+                writer.writerows(rows)
+                count = len(rows)
+    finally:
+        if out is not sys.stdout:
+            out.close()
+    if args.out:
+        print(f"wrote {count} {args.level} to {args.out}")
+
+
+def _add_costs(commands: Any) -> None:
+    costs = commands.add_parser("costs", help="Cost to serve per line, step, journey and campaign")
+    which = costs.add_subparsers(dest="costs_command", required=True)
+
+    summary = which.add_parser("summary", help="One campaign: totals, unit costs, cost by kind and step")
+    summary.add_argument("--campaign", required=True)
+    summary.add_argument("--workspace", help="Read inside this workspace only")
+    summary.set_defaults(run=_costs_summary)
+
+    journey = which.add_parser("journey", help="One contact's journey in a campaign, step by step")
+    journey.add_argument("--campaign", required=True)
+    journey.add_argument("--contact", required=True)
+    journey.add_argument("--workspace", help="Read inside this workspace only")
+    journey.set_defaults(run=_costs_journey)
+
+    export = which.add_parser("export", help="CSV for analysis; no names or phone numbers")
+    export.add_argument("--level", choices=list(EXPORTS), default="steps")
+    export.add_argument("--out", help="File to write; standard output when left out")
+    export.add_argument("--workspace")
+    export.add_argument("--campaign")
+    export.add_argument("--since", help="ISO time with zone; lines and steps recorded at or after it")
+    export.add_argument("--until", help="ISO time with zone; lines and steps recorded before it")
+    export.set_defaults(run=_costs_export)
+
+
+def _whatsapp_library(args: argparse.Namespace) -> None:
+    library = message_library()
+    for template in library.templates:
+        buttons = " | ".join(b.text for b in template.buttons)
+        print(f"{template.name} ({template.category.value}, {template.language.value}): {template.purpose}")
+        print(f"    {template.render(library.samples)!r}")
+        if buttons:
+            print(f"    buttons: {buttons}")
+    for flow in library.flows:
+        print(f"flow {flow.name} ({flow.category}): {flow.purpose}")
+
+
+def _platform_account() -> tuple[Any, str]:
+    settings = get_settings()
+    cloud = build_whatsapp_cloud(settings)
+    if cloud is None or not settings.whatsapp_business_account_id:
+        raise SystemExit(
+            "needs REACHLOOP_WHATSAPP_MODE=cloud_api, the platform number's access token and "
+            "REACHLOOP_WHATSAPP_BUSINESS_ACCOUNT_ID"
+        )
+    return cloud, settings.whatsapp_business_account_id
+
+
+async def _submit_templates(args: argparse.Namespace) -> None:
+    library = message_library()
+    chosen = [t for t in library.templates if not args.only or t.name in args.only]
+    if args.only and len(chosen) != len(set(args.only)):
+        raise SystemExit(f"unknown template in {args.only}; see `whatsapp library`")
+    if args.dry_run:
+        _print_json([t.creation_payload(library.samples) for t in chosen])
+        return
+    cloud, waba_id = _platform_account()
+    for template in chosen:
+        result = await cloud.create_template(waba_id, template.creation_payload(library.samples))
+        state = result.status or "submitted" if result.ok else "refused"
+        print(f"{template.name}: {state}" + (f" ({result.error})" if result.error else ""))
+
+
+async def _publish_flows(args: argparse.Namespace) -> None:
+    library = message_library()
+    if args.dry_run:
+        _print_json({f.name: f.definition for f in library.flows})
+        return
+    cloud, waba_id = _platform_account()
+    for flow in library.flows:
+        result = await cloud.create_flow(waba_id, flow.name, [flow.category], flow.definition)
+        state = f"published as {result.provider_id}" if result.ok else "refused"
+        print(f"{flow.name}: {state}" + (f" ({result.error})" if result.error else ""))
+    print("Set REACHLOOP_WHATSAPP_FLOWS=true once every Flow above is published.")
+
+
+def _add_whatsapp(commands: Any) -> None:
+    whatsapp = commands.add_parser("whatsapp", help="The platform's WhatsApp templates and Flows")
+    which = whatsapp.add_subparsers(dest="whatsapp_command", required=True)
+
+    library = which.add_parser("library", help="List the ready-made templates and Flows")
+    library.set_defaults(run=_whatsapp_library_async)
+
+    submit = which.add_parser(
+        "submit-templates", help="Submit the templates for approval on the platform number"
+    )
+    submit.add_argument("--only", nargs="+", help="Template names; all of them when left out")
+    submit.add_argument("--dry-run", action="store_true", help="Print the requests instead of sending them")
+    submit.set_defaults(run=_submit_templates)
+
+    flows = which.add_parser("publish-flows", help="Create and publish the Flows on the platform number")
+    flows.add_argument("--dry-run", action="store_true", help="Print the Flow JSON instead of sending it")
+    flows.set_defaults(run=_publish_flows)
+
+
+async def _whatsapp_library_async(args: argparse.Namespace) -> None:
+    _whatsapp_library(args)
+
+
+def main(argv: list[str] | None = None) -> None:
+    # Template bodies hold emoji, which a Windows console's code page cannot print.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+    parser = argparse.ArgumentParser(prog="reachloop")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    workspace = commands.add_parser("create-workspace", help="Create a workspace and its owner API key")
+    workspace.add_argument("--name", required=True)
+    workspace.add_argument(
+        "--regulated", action="store_true", help="RBI, SEBI, IRDAI or PFRDA regulated entity"
+    )
+    workspace.add_argument(
+        "--a2p-declaration", help="Reference of the A2P declaration filed with the operator"
+    )
+    workspace.set_defaults(run=_create_workspace)
+
+    api_key = commands.add_parser("create-api-key", help="Issue another API key for a workspace")
+    api_key.add_argument("--workspace", required=True)
+    api_key.add_argument("--role", required=True, choices=ROLES)
+    api_key.add_argument("--name", required=True)
+    api_key.set_defaults(run=_create_api_key)
+
+    dnd = commands.add_parser("set-dnd", help="Development only: record a number's DND categories")
+    dnd.add_argument("--phone", required=True)
+    dnd.add_argument("--categories", default="", help="Comma-separated, e.g. all or education,real_estate")
+    dnd.set_defaults(run=_set_dnd)
+
+    credit = commands.add_parser("top-up", help="Add prepaid credit to a workspace after payment")
+    credit.add_argument("--workspace", required=True)
+    credit.add_argument("--amount", required=True, help="Rupees, e.g. 5000")
+    credit.add_argument("--ref", required=True, help="Payment or invoice reference; each is credited once")
+    credit.set_defaults(run=_top_up)
+
+    test_call = commands.add_parser(
+        "test-call",
+        help="Development only: ring a phone in REACHLOOP_TEST_CALL_NUMBERS with a campaign's agent",
+    )
+    test_call.add_argument("--workspace", required=True)
+    test_call.add_argument("--campaign", required=True, help="The real campaign; its draft is tested")
+    test_call.add_argument("--to", required=True, help="A number listed in REACHLOOP_TEST_CALL_NUMBERS")
+    test_call.add_argument("--name", help="The name the agent greets you by")
+    test_call.set_defaults(run=_test_call)
+
+    transcripts = commands.add_parser(
+        "import-transcripts",
+        help="Copy call transcripts stored as files in REACHLOOP_OBJECT_DIR into the database",
+    )
+    transcripts.add_argument("--dry-run", action="store_true", help="Check and count; write nothing")
+    transcripts.set_defaults(run=_import_transcripts)
+
+    _add_costs(commands)
+    _add_whatsapp(commands)
+
+    args = parser.parse_args(argv)
+    try:
+        asyncio.run(args.run(args))
+    except ServiceError as exc:
+        raise SystemExit(str(exc)) from None
+    except ValueError as exc:  # a malformed id or time
+        raise SystemExit(f"invalid argument: {exc}") from None
+
+
+if __name__ == "__main__":
+    main()

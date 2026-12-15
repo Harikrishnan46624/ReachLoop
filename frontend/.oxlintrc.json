@@ -1,0 +1,44 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "react", "jsx-a11y", "vitest"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "options": {
+    "typeAware": true
+  },
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "react/react-in-jsx-scope": "off",
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        "allowForKnownSafeCalls": [
+          { "from": "package", "name": "invalidateQueries", "package": "@tanstack/query-core" }
+        ]
+      }
+    ],
+    "typescript/no-unsafe-type-assertion": "off",
+    // React effects return a cleanup only when they set something up; that is the idiom, not a slip.
+    "typescript/consistent-return": "off",
+    // Style only; small helpers inside a test or component read better next to their use.
+    "unicorn/consistent-function-scoping": "off",
+    "typescript/no-misused-promises": "error",
+    "jsx-a11y/alt-text": "error",
+    "jsx-a11y/anchor-is-valid": "error",
+    "jsx-a11y/aria-props": "error",
+    "jsx-a11y/aria-role": "error",
+    "jsx-a11y/label-has-associated-control": "error",
+    // Autofocus is used only on the first field of a dialog and on the sign-in key, where focus
+    // belongs there anyway.
+    "jsx-a11y/no-autofocus": "off",
+    // Charts draw bars with styled spans; role="img" with a label is the right ARIA for them, and
+    // an <img> tag cannot replace them.
+    "jsx-a11y/prefer-tag-over-role": "off",
+    "jsx-a11y/role-has-required-aria-props": "error",
+    "jsx-a11y/tabindex-no-positive": "error"
+  },
+  "ignorePatterns": ["dist/**", "node_modules/**"]
+}

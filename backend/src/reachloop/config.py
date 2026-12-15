@@ -1,15 +1,26 @@
-"""Runtime settings, read from REACHLOOP_* environment variables or backend/.env."""
+"""Runtime settings, read from REACHLOOP_* environment variables or a .env file (see ENV_FILES)."""
 
 from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
+import hmac
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Settings files, later ones overriding earlier ones: the repository root, backend/, then the
+# folder the process starts in. Files that do not exist are skipped.
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+ENV_FILES: tuple[Path, ...] = (_BACKEND_DIR.parent / ".env", _BACKEND_DIR / ".env", Path(".env"))
+
+# An id Sarvam gives an org, workspace, app or telephony connection. Ids go into request paths,
+# so nothing that could change the path (a slash, "..") is accepted.
+SARVAM_ID = r"^[A-Za-z0-9][A-Za-z0-9_\-:]{0,99}$"
 
 
 def _decode_key(value: str, *, exact: int | None = None, minimum: int = 32) -> bytes:
@@ -25,24 +36,137 @@ def _decode_key(value: str, *, exact: int | None = None, minimum: int = 32) -> b
 
 
 class Settings(BaseSettings):
+    # An empty value (NAME=) means "not set": an empty webhook secret must never count as a secret.
     model_config = SettingsConfigDict(
-        env_prefix="REACHLOOP_", env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_prefix="REACHLOOP_",
+        env_file=ENV_FILES,
+        env_file_encoding="utf-8",
+        env_ignore_empty=True,
+        extra="ignore",
     )
 
     env: Literal["dev", "test", "prod"] = "dev"
 
     # The API connects as reachloop_app, which row-level security confines to one workspace.
-    database_url: str = "postgresql+asyncpg://reachloop_app:reachloop_app@localhost:5433/reachloop"
+    database_url: str = "postgresql+asyncpg://reachloop_app:reachloop_app@localhost:5434/reachloop"
     # Migrations and admin commands (creating workspaces, issuing keys) use the schema owner.
-    admin_database_url: str = "postgresql+asyncpg://reachloop:reachloop@localhost:5433/reachloop"
+    admin_database_url: str = "postgresql+asyncpg://reachloop:reachloop@localhost:5434/reachloop"
 
     phone_hash_key: SecretStr
     master_key: SecretStr
 
     object_dir: Path = Path("var/objects")
     max_upload_bytes: int = 20 * 1024 * 1024
+    # Any request body, refused with 413 before it is read when Content-Length says so. Leaves room
+    # above max_upload_bytes for the multipart framing around an upload.
+    max_request_bytes: int = Field(default=21 * 1024 * 1024, gt=0)
+    # Requests per minute for each API key, agent token or, unauthenticated, client address, with
+    # bursts up to rate_limit_burst. Counted per API process: put the gateway's own limit in
+    # front in production. Webhooks and health checks are not limited. 0 turns it off.
+    rate_limit_per_minute: int = Field(default=600, ge=0)
+    rate_limit_burst: int = Field(default=60, gt=0)
     max_import_rows: int = 50_000
     default_phone_region: str = "IN"
+
+    # Language models. Without a key the analyser has no provider: each connected call is retried
+    # a few times, then waits in the human review queue.
+    sarvam_api_key: SecretStr | None = None
+    # 1.1.0 (same rules, clearer layout) is a candidate until it passes the live call-analysis gate.
+    analyser_prompt_version: str = "1.0.0"
+
+    fact_sheet_prompt_version: str = "1.0.0"
+    # 1.1.0 carries on from the person's earlier WhatsApp chats and calls; 1.2.0 talks like a
+    # person on the phone and answers plainly when asked whether it is an AI; 1.3.0 keeps calls
+    # brief, since every minute is billed. 1.4.0 (same rules, each stated once, ~13% fewer tokens)
+    # is a candidate until it passes the live conversation evaluation.
+    agent_prompt_version: str = "1.3.0"
+    # The agent that answers a call someone makes to an inbound line (services/inbound_calls.py).
+    # 1.2.0 is as brief as voice_agent 1.3.0; 1.3.0 is its candidate rewrite, as voice_agent 1.4.0.
+    agent_inbound_prompt_version: str = "1.2.0"
+    # 1.2.0 is 1.0.0 with shorter replies and a compact memory. 1.1.0 (more natural replies) scored
+    # lower than 1.0.0 on the live evaluation and is not used. 1.2.0 has not had a live run yet.
+    # 1.3.0 (1.2.0 in fewer words) is a candidate; run it live beside 1.2.0 and keep the better one.
+    assistant_prompt_version: str = "1.2.0"
+
+    # Embeddings for knowledge search. "hashing" is a development stand-in that the app refuses in
+    # production; "openai_compatible" calls {embedding_base_url}/embeddings, for example a BGE-M3
+    # server. An optional reranker with a /rerank endpoint orders the fused candidates.
+    embedding_provider: Literal["hashing", "openai_compatible"] = "hashing"
+    embedding_base_url: str | None = None
+    embedding_model: str = "bge-m3"
+    embedding_api_key: SecretStr | None = None
+    reranker_url: str | None = None
+
+    # The journey worker (python -m reachloop.worker).
+    worker_poll_seconds: float = 2.0
+    worker_batch_size: int = 20
+    worker_concurrency: int = 5
+
+    # The dialler (python -m reachloop.dialler). It places calls through Sarvam Voice Agents (the
+    # sarvam_* settings below); without them it records dispatches only.
+    dialler_poll_seconds: float = 2.0
+    dial_starts_per_tick: int = 5  # Sarvam dials about 2 calls a second by default: ramp up
+    platform_max_concurrent_calls: int = 300
+    # Where Sarvam reaches this API: the agent's tools, and the result of every call. Sarvam
+    # calls it from the internet, so in any real use this is a public HTTPS address. The secret
+    # signs the per-call tokens those requests carry.
+    public_api_url: str = "http://127.0.0.1:8000"
+    agent_token_key: SecretStr | None = None
+    min_credit_balance_inr: str = "50"
+    # The platform's own calling number. A campaign that attaches no caller ID of its own calls
+    # from it, over sarvam_connection_id; a workspace that registers caller IDs can attach those
+    # instead. Its series (140 or 1600) comes from the number itself, and calls from it pass the
+    # same dial checks as a workspace's: a number outside both series is blocked for every campaign.
+    platform_caller_number: str | None = Field(default=None, pattern=r"^\+\d{8,15}$")
+    platform_caller_declaration_ref: str | None = Field(default=None, max_length=200)
+    # Lets the platform's number call for every campaign type whatever its series, for example an
+    # ordinary landline. This is the operator's decision about their own number; the declaration
+    # check still applies, and a workspace's own caller IDs keep the 140/1600 rule.
+    platform_caller_any_series: bool = False
+    # Development only: the team's own phones, comma-separated, that `reachloop test-call` may ring
+    # from the platform's number while that number cannot pass the caller-ID dial checks yet (an
+    # ordinary landline, no declaration). Refused in production; campaigns never use it.
+    test_call_numbers: str | None = Field(default=None, max_length=500)
+
+    # Sarvam Voice Agents (apps.sarvam.ai): the voice agent runs on Sarvam, which places each call
+    # from the number on a telephony connection and posts the result to /v1/webhooks/sarvam/calls.
+    # The org, workspace, app and connection ids are in the Sarvam dashboard. The API key is the
+    # Voice Agents key (Settings > API Key there), not the speech API key above.
+    sarvam_agents_url: str = "https://apps.sarvam.ai"
+    sarvam_agents_api_key: SecretStr | None = None
+    sarvam_org_id: str | None = Field(default=None, pattern=SARVAM_ID)
+    sarvam_workspace_id: str | None = Field(default=None, pattern=SARVAM_ID)
+    sarvam_app_id: str | None = Field(default=None, pattern=SARVAM_ID)
+    sarvam_app_version: int | None = Field(default=None, ge=1)  # a committed version of the app
+    sarvam_connection_id: str | None = Field(default=None, pattern=SARVAM_ID)  # the platform's number
+    sarvam_call_timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    # Incoming calls. Sarvam's inbound deployment calls the on-start API
+    # (/v1/webhooks/sarvam/inbound/start) before the agent speaks, and it must send this key, in
+    # the X-ReachLoop-Key header or as ?key=. Unset: the on-start API refuses every call.
+    sarvam_inbound_key: SecretStr | None = None
+
+    # WhatsApp Cloud API, reached directly or through a Business Solution Provider that exposes it.
+    # This is the platform's number: every workspace sends from it and receives replies on it,
+    # unless the workspace connects a WhatsApp Business number of its own (PUT /v1/whatsapp-account).
+    # Use a system-user access token: the temporary token from the Meta app dashboard expires
+    # after a day.
+    whatsapp_mode: Literal["recording", "cloud_api"] = "recording"
+    whatsapp_graph_url: str = "https://graph.facebook.com"
+    whatsapp_graph_version: str = "v23.0"
+    whatsapp_phone_number_id: str | None = Field(default=None, pattern=r"^\d{5,40}$")
+    whatsapp_business_account_id: str | None = Field(default=None, pattern=r"^\d{5,40}$")  # template sync
+    whatsapp_access_token: SecretStr | None = None
+    whatsapp_display_number: str | None = Field(default=None, max_length=20)  # shown to workspaces
+    whatsapp_app_secret: SecretStr | None = None  # signs webhooks
+    whatsapp_verify_token: SecretStr | None = None  # answers the webhook subscription check
+    # Open the visit booking and course enquiry Flows in replies from the platform's number. Turn
+    # on only after `reachloop whatsapp publish-flows` has published them on its business account.
+    whatsapp_flows: bool = False
+    # The WhatsApp assistant answers typed messages with the model (services/assistant.py) and
+    # follows up after calls; taps, forms and STOP stay rule-based. Off: typed messages become
+    # counsellor tasks, as before. Messages that arrive within the debounce get one answer.
+    whatsapp_assistant: bool = True
+    assistant_debounce_seconds: float = Field(4.0, ge=0, le=60)
 
     @field_validator("phone_hash_key")
     @classmethod
@@ -56,6 +180,22 @@ class Settings(BaseSettings):
         _decode_key(value.get_secret_value(), exact=32)
         return value
 
+    @model_validator(mode="after")
+    def _check_whatsapp(self) -> Settings:
+        token = self.whatsapp_access_token.get_secret_value().strip() if self.whatsapp_access_token else ""
+        if self.whatsapp_mode == "cloud_api" and not (self.whatsapp_phone_number_id and token):
+            raise ValueError(
+                "REACHLOOP_WHATSAPP_MODE=cloud_api needs REACHLOOP_WHATSAPP_PHONE_NUMBER_ID and "
+                "REACHLOOP_WHATSAPP_ACCESS_TOKEN"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_test_calls(self) -> Settings:
+        if self.env == "prod" and self.test_call_numbers:
+            raise ValueError("REACHLOOP_TEST_CALL_NUMBERS is for development only; unset it in production")
+        return self
+
     @property
     def phone_hash_key_bytes(self) -> bytes:
         return _decode_key(self.phone_hash_key.get_secret_value())
@@ -63,6 +203,26 @@ class Settings(BaseSettings):
     @property
     def master_key_bytes(self) -> bytes:
         return _decode_key(self.master_key.get_secret_value(), exact=32)
+
+    @property
+    def agent_token_key_bytes(self) -> bytes:
+        """The agent-token signing key; derived from the master key when not set separately."""
+        if self.agent_token_key is not None:
+            return _decode_key(self.agent_token_key.get_secret_value())
+        return hmac.new(self.master_key_bytes, b"reachloop agent tokens v1", hashlib.sha256).digest()
+
+    @property
+    def sarvam_calling_configured(self) -> bool:
+        """True when the dialler can ask Sarvam to place calls: key, app and a connection."""
+        key = self.sarvam_agents_api_key.get_secret_value().strip() if self.sarvam_agents_api_key else ""
+        return bool(
+            key
+            and self.sarvam_org_id
+            and self.sarvam_workspace_id
+            and self.sarvam_app_id
+            and self.sarvam_app_version
+            and self.sarvam_connection_id
+        )
 
 
 @lru_cache

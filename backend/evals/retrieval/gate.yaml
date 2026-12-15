@@ -1,0 +1,11 @@
+# Retrieval evaluation gate: recall@3 is the share of questions whose answer appears in one of the
+# three passages the agent's lookup tool would get.
+#
+# "live" is the production setup (BGE-M3 embeddings, optional reranker): the technical design's
+# target. "offline" is full-text search with the development hashing embedder, run in CI on every
+# change to parsing, chunking or search; it guards against regressions, not the absolute target.
+live:
+  recall_at_3: 0.9
+  p95_latency_ms: 300
+offline:
+  recall_at_3: 0.8

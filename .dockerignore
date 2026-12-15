@@ -1,0 +1,8 @@
+# Build context for backend/Dockerfile (the repository root): only requirements.txt and backend/.
+**
+!requirements.txt
+!backend/pyproject.toml
+!backend/src/**
+!backend/alembic.ini
+!backend/migrations/**
+**/__pycache__
