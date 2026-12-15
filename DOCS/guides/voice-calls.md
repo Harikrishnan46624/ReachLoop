@@ -22,11 +22,22 @@ The voice agent is an app on Sarvam Voice Agents (apps.sarvam.ai). Set it up onc
    - Never leave Sarvam's default greeting ("Hi, I am … calling from Sarvam, how can I help you today?"). So far Sarvam has ignored the dialler's first-message override on every call and spoken the app's own greeting, so the opening has to come from this variable.
    - Set the prompt to `{{call_instructions}}` and nothing else. ReachLoop builds the instructions from the versioned prompt in `prompts/voice_agent/`, so prompt changes stay in the repository and go through the evaluations.
 4. **Tools.** Add each tool class in `backend/src/reachloop/agent/sarvam_tools.py`. Each one forwards its call to the agent API, which holds the rules.
-5. **Settings.** Take the starting language from the call (the dialler sets it). Allow the campaign's languages and choose a voice for each that matches `agent/voices.yaml`. Turn voicemail off. Keep the maximum call length within the campaign's hard stop (8 minutes by default).
+5. **Settings.** Take the starting language from the call (the dialler sets it). Allow the campaign's languages and choose a voice for each that matches `agent/voices.yaml`. Then set the cost limits below.
 6. **Commit a version.** Put its number in `REACHLOOP_SARVAM_APP_VERSION`. Put the org, workspace and app ids and the Voice Agents API key in the other `REACHLOOP_SARVAM_*` settings.
 7. **Make the API reachable.** Set `REACHLOOP_PUBLIC_API_URL` to a public HTTPS address of the API. Sarvam calls it for every tool call and posts every result to `/v1/webhooks/sarvam/calls`. A tunnel to a development machine works for testing.
 
 Until all six `REACHLOOP_SARVAM_*` calling settings are set, the dialler records its jobs and places no call.
+
+### Cost limits in the app
+
+Sarvam bills every connected minute, rounded up to the whole minute, and an answering machine counts as connected. These settings are in the app's conversation settings and cannot be sent with a call, so ReachLoop cannot enforce them itself:
+
+- **Max call length: 5 minutes.** This is the only setting that actually ends a long call. It must not be longer than any campaign's hard stop (`calling.hard_stop_seconds`, 8 minutes by default). The prompt asks the agent to start wrapping up at the soft wrap (3 minutes). A result more than 30 seconds past its campaign's hard stop is logged as a warning and flagged `over_max_length` in its `call.provider_result` audit event. That flag means this setting is missing or too long.
+- **Nudge quiet callers: on,** with two short nudges about 5 seconds apart, for example "Hello, can you hear me?" and then "I'll try you another time. Goodbye."
+- **Hang up after unanswered nudges: on.** On voicemail or dead air the call then ends after about 15 seconds instead of running on, so it costs one billed minute.
+- **Voicemail: off.** Turned on, it leaves a recorded message from the agent. Sarvam's result would not say the call reached a machine, and the analyser would read the agent talking to itself. The nudges end those calls instead.
+
+Confirm all three on a test call: ring a phone, let it go to voicemail, and check the result's duration.
 
 ### Making the agent sound natural
 
@@ -137,5 +148,5 @@ Sarvam's result carries the status (connected, no answer, busy or failed), the c
 ### Known limits of this path
 
 - **No figure check while speaking.** Sarvam runs the model, so a figure is not replaced before it is spoken. The prompt's rules guard the call, and the check at hang-up catches the rest. That check reads Sarvam's English transcript, so its false-alarm rate is unknown until the first live calls.
-- **No answering-machine detection.** Sarvam reports none for Instant Outbound calls. Keep the app's voicemail setting off so it never leaves a message. A call that a machine answered is recorded as connected and goes to the analyser.
+- **No answering-machine detection.** Sarvam reports none for Instant Outbound calls. Keep the app's voicemail setting off so it never leaves a message, and let the quiet-caller nudges end the call (see [Cost limits in the app](#cost-limits-in-the-app)). A call that a machine answered is recorded as connected, billed one minute and goes to the analyser.
 - **The transcript is Sarvam's English rendering** of each turn, not the words in the language spoken. ReachLoop no longer measures turn latency.

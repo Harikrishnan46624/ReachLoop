@@ -235,6 +235,13 @@ async def test_a_caller_reaches_the_campaigns_agent_and_the_call_is_recorded(
     # job in the database.
     jobs = await rows(admin_db, workspace_id, JourneyJob, JourneyJob.status == "scheduled")
     assert [j.kind for j in jobs] == ["analyse_call"]
+
+    # The second call ran ten minutes, past the campaign's 8-minute hard stop: only the Sarvam
+    # app's max call length can end a call, so the result is flagged for someone to check it.
+    long_call = await client.post(RESULT, json=result(second.json(), duration=600))
+    assert long_call.status_code == 200, long_call.text
+    reported = await rows(admin_db, workspace_id, AuditEvent, AuditEvent.action == "call.provider_result")
+    assert sorted(a.data["over_max_length"] for a in reported) == [False, True]
     async with admin_db.tenant(workspace_id) as session:
         await session.execute(
             update(JourneyJob).where(JourneyJob.workspace_id == workspace_id).values(status="skipped")

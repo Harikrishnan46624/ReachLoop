@@ -12,12 +12,13 @@ from datetime import datetime, timedelta
 import pytest
 from sqlalchemy import func, select
 
-from reachloop.channels.whatsapp import RecordingWhatsAppSender
+from reachloop.channels.whatsapp import ButtonsReply, RecordingWhatsAppSender
 from reachloop.db.models import (
     AuditEvent,
     CampaignContact,
     ConsentRecord,
     Contact,
+    ContactMemory,
     JourneyJob,
     KnowledgeSet,
     Message,
@@ -398,6 +399,51 @@ async def test_an_unreached_contact_is_retried_in_new_bands_then_messaged(
     assert await runner.run_until_idle() == 1
     [sent] = sender.sent
     assert sent.template == "call_me_back" and sent.to_e164 == "+919810000003"
+
+
+async def test_a_follow_up_inside_the_service_window_goes_out_free(
+    campaign, admin_db, app_container, make_runner
+):
+    workspace_id, _, campaign_id, contacts = campaign
+    suresh = contacts["Suresh Kumar"]
+    runner, sender, _ = make_runner(clock=(clock := Clock(NOW)))
+
+    attempts = [ist(2026, 12, 8, 11, 1), ist(2026, 12, 8, 13, 30), ist(2026, 12, 8, 16, 30)]
+    for at in attempts:
+        attempt_id = await dial(app_container, workspace_id, campaign_id, suresh, at)
+        await report(app_container, workspace_id, attempt_id, CallReport(SystemOutcome.NO_ANSWER, at), at)
+    # Suresh never picked up, but wrote to the platform's number on WhatsApp that afternoon.
+    async with admin_db.tenant(workspace_id) as session:
+        session.add(
+            ContactMemory(
+                workspace_id=workspace_id, contact_id=suresh, last_inbound_at=ist(2026, 12, 8, 15, 0)
+            )
+        )
+
+    clock.now = attempts[-1] + timedelta(minutes=30)
+    assert await runner.run_until_idle() == 1
+    # The same words and buttons, as a free session message instead of the paid template.
+    assert sender.sent == []
+    [reply] = sender.replies
+    assert reply.to_e164 == "+919810000003" and reply.credentials is None
+    assert isinstance(reply.content, ButtonsReply)
+    assert [(b.id, b.title) for b in reply.content.buttons] == [
+        ("call_me_back", "Call me back"),
+        ("book_visit", "Book a campus visit"),
+        ("not_interested", "Not interested"),
+    ]
+    assert "we tried to call you from Greenfield Academy" in reply.content.body
+    [message] = await rows(app_container, workspace_id, Message)
+    assert (message.kind, message.template_name, message.status, message.cost_inr) == (
+        "session",
+        "call_me_back",
+        "sent",
+        0,
+    )
+    [step] = await rows(app_container, workspace_id, JourneyJob, JourneyJob.kind == "playbook_step")
+    assert step.result == {"message_id": str(message.id), "sent_as": "session"}
+    # Nothing to pay, so no vendor line.
+    assert await rows(app_container, workspace_id, UsageRecord) == []
 
 
 async def test_do_not_call_blocks_every_channel(campaign, app_container, make_runner):

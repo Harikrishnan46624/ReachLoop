@@ -94,6 +94,8 @@ from reachloop.services.opt_outs import block_phone_hash
 from reachloop.services.usage import CostOwner, call_lines
 
 logger = logging.getLogger("reachloop.agent")
+# A call may run this much past its campaign's hard stop while the agent says goodbye.
+MAX_CALL_GRACE_SECONDS = 30
 
 AGENT = Actor("agent", "voice-agent", "campaign_manager")
 TOKEN_GRACE = timedelta(minutes=15)
@@ -687,6 +689,7 @@ class AgentCallService:
             raise not_found("Call attempt")
         outcome = system_outcome_for_status(payload.status, payload.failure_reason)
         answered_at = transcript = callback_at = None
+        spec_stop: int | None = None
         if outcome is SystemOutcome.CONNECTED:
             answered_at = now - timedelta(seconds=payload.duration or 0)
             tool_calls = await self._tool_calls(session, attempt.id)
@@ -696,6 +699,7 @@ class AgentCallService:
             ):
                 outcome, callback_at = SystemOutcome.CONNECTED, None
             _, spec = await load_spec(session, attempt.campaign_version_id)
+            spec_stop = spec.calling.hard_stop_seconds
             contact = await session.get(Contact, attempt.contact_id)
             language = opening_language(spec, contact.language if contact else None)
             recorder = TranscriptRecorder(attempt.id, answered_at, language.value)
@@ -708,6 +712,22 @@ class AgentCallService:
             recorder.tool_calls = tool_calls[:100]
             transcript = recorder.build(ended_at=now, end_reason=f"sarvam:{payload.status}"[:100])
 
+        # Only the Sarvam app's "Max call length" ends a call; the campaign's hard stop cannot be sent
+        # with it. A longer call means that dashboard setting is missing or too long, and every
+        # minute of it is billed.
+        over_limit = bool(
+            payload.duration
+            and spec_stop is not None
+            and payload.duration > spec_stop + MAX_CALL_GRACE_SECONDS
+        )
+        if over_limit:
+            logger.warning(
+                "call %s ran %.0f s, past its campaign's %d s hard stop; check the max call length "
+                "in the Sarvam app",
+                attempt.id,
+                payload.duration,
+                spec_stop,
+            )
         if awaiting_result(attempt):
             audit(
                 session,
@@ -723,6 +743,7 @@ class AgentCallService:
                     "status": payload.status,
                     "duration": payload.duration,
                     "failure_reason": (payload.failure_reason or "")[:200] or None,
+                    "over_max_length": over_limit,
                 },
             )
         result = CallResult(

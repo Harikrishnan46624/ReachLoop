@@ -631,9 +631,10 @@ class Outcome(Base):
 
 
 class Message(Base):
-    """An outbound message. `kind` is "template" for a follow-up the playbook started, or "session"
-    for a free reply inside the service window a person's own message opened; session replies do
-    not count towards the daily follow-up cap."""
+    """An outbound message. `kind` is "template" for a paid template, or "session" for a free
+    message inside the service window a person's own message opened. A session message is either a
+    reply (template_name "reply:<what it answered>"), which does not count towards the daily
+    follow-up cap, or a playbook step sent free while the window was open, which does."""
 
     __tablename__ = "messages"
     __table_args__ = (

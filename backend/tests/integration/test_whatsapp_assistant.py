@@ -365,10 +365,13 @@ async def test_after_a_call_whatsapp_sends_what_was_promised(chat, client):
     assert "Follow-up messages from the playbook: visit_confirmation (" in call_prompt
     assert "; visit_reminder (Reminder the day before the visit, planned)" in call_prompt
 
-    # Five minutes after the call the confirmation goes out.
+    # Five minutes after the call the confirmation goes out: free, as Ramesh's window is open.
     chat.clock.now += timedelta(minutes=5)
+    sent_before = len(chat.sender.replies)
     await chat.runner.run_until_idle()
-    assert [m.template for m in chat.sender.sent] == ["visit_confirmation"]
+    assert chat.sender.sent == []
+    [confirmation] = [r.content for r in chat.sender.replies[sent_before:]]
+    assert confirmation.header == "Campus visit confirmed"
 
     conversation = await chat.conversation(RAMESH)
     kinds = [(t["channel"], t["kind"]) for t in conversation["turns"]]
