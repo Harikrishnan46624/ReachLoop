@@ -23,7 +23,7 @@ The design for visit-to-admission tracking is in [the spec](../specs/visit-to-ad
 
 A booked visit can be marked **Came** or **No-show** once its slot has started; marking it earlier returns `409`. The front desk (any role that works tasks) can mark one family, or every booking in a slot at once ("All came"). A visit left unmarked 24 hours after its slot ended is listed under **Not marked yet**, and the Visits page shows how many there are.
 
-- **No-show:** the playbook's `visit_no_show` rule runs. In Admissions 1.6.0 that sends `visit_missed`, offering a new time, an hour after the mark, and calls again the next day unless the family has replied or rebooked.
+- **No-show:** the playbook's `visit_no_show` rule runs. In Admissions 1.7.0 that sends `visit_missed`, offering a new time, an hour after the mark, and calls again the next day unless the family has replied or rebooked.
 - **Came:** any no-show steps still waiting are skipped. Changing a mark back from no-show to came also skips them.
 - The mark records who made it, when, how many people came, and any feedback.
 
@@ -101,7 +101,7 @@ A campaign can open with an approved WhatsApp template before any call (`first_t
 - `call_if_no_reply`: people who reply or book on WhatsApp are not called. The rest are called after `wait_minutes` (15 minutes to 2 days). People without a WhatsApp opt-in are called as usual.
 - `call_only_if_asked`: only people who tap "call me" are called, and that tap is their consent. People without an opt-in are left out. This is for old lists whose 7-day enquiry period has passed.
 
-A playbook step can carry `skip_if_engaged`, so a family already talking on WhatsApp is not called again. Admissions 1.6.0 uses it on its recalls.
+A playbook step can carry `skip_if_engaged`, so a family already talking on WhatsApp is not called again. Admissions 1.7.0 uses it on its recalls.
 
 ## A/B tests
 

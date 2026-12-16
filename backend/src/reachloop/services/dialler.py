@@ -4,7 +4,8 @@ A run is started by a person: that is the approval step before any call is place
 then works through running campaigns in every workspace. Each tick it
 
 * marks attempts whose agent never reported as platform failures, so no contact stays stuck;
-* pauses a run when credits run low or when people ask not to be called more than usual;
+* pauses a run when credits run low, when people ask not to be called more than usual, or when
+  the calling provider refuses the platform's account;
 * picks contacts due now, newest enquiries and requested callbacks first, runs the full dial
   check on each, opens an attempt for the ones allowed, builds the agent's context for it, and
   asks Sarvam Voice Agents to place the call.
@@ -16,13 +17,14 @@ agent's tool calls and Sarvam's result always find it.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Protocol
+from typing import Any, Protocol
 
 from sqlalchemy import exists, func, select, text, true
 from sqlalchemy.dialects.postgresql import insert
@@ -50,6 +52,7 @@ from reachloop.domain.campaigns.spec import CampaignSpec, FirstTouchMode
 from reachloop.domain.compliance.eligibility import evaluate_dial
 from reachloop.domain.compliance.windows import band_at, next_band_start
 from reachloop.domain.experiments import variant_for
+from reachloop.observability.logs import log_context
 from reachloop.services.agent_calls import AgentCallService
 from reachloop.services.billing import balance
 from reachloop.services.calls import CallReport, CallService
@@ -278,7 +281,9 @@ class DialJob:
 
 
 class DispatchError(Exception):
-    pass
+    def __init__(self, message: str, *, account_refused: bool = False) -> None:
+        super().__init__(message)
+        self.account_refused = account_refused
 
 
 class Dispatcher(Protocol):
@@ -293,12 +298,17 @@ class RecordingDispatcher:
 
     jobs: list[DialJob] = field(default_factory=list)
     fail: bool = False
+    account_refused: bool = False
 
     async def dispatch(self, job: DialJob) -> None:
         if self.fail:
-            raise DispatchError("dispatch refused")
+            raise DispatchError("dispatch refused", account_refused=self.account_refused)
         self.jobs.append(job)
-        logger.info("recorded dial job for attempt %s (no agent started)", job.attempt_id)
+        logger.info(
+            "recorded dial job for attempt %s (no agent started)",
+            job.attempt_id,
+            extra={"event": "call.recorded_only"},
+        )
 
 
 class SarvamDispatcher:
@@ -316,7 +326,7 @@ class SarvamDispatcher:
         try:
             await self._client.place_call(job.context, job.token)
         except SarvamCallError as exc:
-            raise DispatchError(str(exc)) from exc
+            raise DispatchError(str(exc), account_refused=exc.account_refused) from exc
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -331,6 +341,8 @@ class RunRef:
     workspace_id: uuid.UUID
     campaign_id: uuid.UUID
     status: str
+    # The workspace is suspended or calls are paused platform-wide: sweep it, start nothing.
+    held: bool = False
 
 
 @dataclass
@@ -342,6 +354,10 @@ class TickReport:
     paused: list[str] = field(default_factory=list)
     completed: int = 0
     closed_contacts: int = 0
+
+
+def _run_context(run: RunRef) -> contextlib.AbstractContextManager[dict[str, Any]]:
+    return log_context(run_id=run.run_id, workspace_id=run.workspace_id, campaign_id=run.campaign_id)
 
 
 class Dialler:
@@ -367,7 +383,10 @@ class Dialler:
     async def _runs(self) -> list[RunRef]:
         async with self._db.unscoped() as session:
             rows = (await session.execute(text("SELECT * FROM dialler_runs()"))).all()
-        return [RunRef(r.run_id, r.run_workspace_id, r.run_campaign_id, r.run_status) for r in rows]
+        return [
+            RunRef(r.run_id, r.run_workspace_id, r.run_campaign_id, r.run_status, bool(r.run_held))
+            for r in rows
+        ]
 
     async def tick(self) -> TickReport:
         report = TickReport()
@@ -375,15 +394,18 @@ class Dialler:
         report.runs = len(runs)
         active_total = 0
         for run in runs:
-            try:
-                active_total += await self._sweep(run, report)
-            except Exception:  # noqa: BLE001  one broken campaign must not stop the others
-                logger.exception("sweeping run %s failed", run.run_id)
+            with _run_context(run):
+                try:
+                    active_total += await self._sweep(run, report)
+                except Exception:  # noqa: BLE001  one broken campaign must not stop the others
+                    logger.exception(
+                        "sweeping run %s failed", run.run_id, extra={"event": "dialler.sweep_error"}
+                    )
 
         budget = min(
             self._settings.dial_starts_per_tick, self._settings.platform_max_concurrent_calls - active_total
         )
-        running = [run for run in runs if run.status == "running"]
+        running = [run for run in runs if run.status == "running" and not run.held]
         if running:
             # Rotate the starting campaign so a large campaign cannot take every slot every tick.
             start = self._turn % len(running)
@@ -393,16 +415,21 @@ class Dialler:
             if budget <= 0:
                 break
             share = max(1, budget // (len(running) - index))
-            try:
-                jobs = await self._plan(run, share, report)
-            except Exception:  # noqa: BLE001
-                logger.exception("planning run %s failed", run.run_id)
-                continue
-            budget -= len(jobs)
-            for job in jobs:
-                await self._dispatch(job, report)
+            with _run_context(run):
+                try:
+                    jobs = await self._plan(run, share, report)
+                except Exception:  # noqa: BLE001
+                    logger.exception(
+                        "planning run %s failed", run.run_id, extra={"event": "dialler.plan_error"}
+                    )
+                    continue
+                budget -= len(jobs)
+                for position, job in enumerate(jobs):
+                    if await self._dispatch(job, report):
+                        await self._hold(run, jobs[position + 1 :], report)
+                        break
         if report.dispatched or report.stale or report.paused or report.completed:
-            logger.info("dialler tick: %s", report)
+            logger.info("dialler tick: %s", report, extra={"event": "dialler.tick", **asdict(report)})
         return report
 
     async def _sweep(self, run: RunRef, report: TickReport) -> int:
@@ -660,23 +687,60 @@ class Dialler:
         )
         report.completed += 1
 
-    async def _dispatch(self, job: DialJob, report: TickReport) -> None:
+    async def _hold(self, ref: RunRef, unsent: list[DialJob], report: TickReport) -> None:
+        """Pause a run the provider will not place calls for; a person resumes it once that is fixed."""
+        for job in unsent:
+            await self._not_placed(job)
+        now = self._clock()
+        async with self._db.tenant(ref.workspace_id) as session:
+            run = await session.scalar(
+                select(CampaignRun).where(CampaignRun.id == ref.run_id).with_for_update()
+            )
+            if run is None or run.status != "running":
+                return
+            # The workspace sees this reason: it names neither the provider nor its own credits.
+            await pause_run(session, DIALLER, run, reason="calling_service_unavailable", now=now)
+        report.paused.append("calling_service_unavailable")
+        logger.error(
+            "run %s paused: the calling provider refused the account",
+            ref.run_id,
+            extra={"event": "dialler.account_refused"},
+        )
+
+    async def _not_placed(self, job: DialJob) -> None:
+        """Close an attempt no call was placed for, without using one of the contact's attempts."""
+        now = self._clock()
+        async with self._db.tenant(job.workspace_id) as session:
+            await self._calls.record_result(
+                session,
+                DIALLER,
+                job.workspace_id,
+                job.attempt_id,
+                CallReport(system_outcome=SystemOutcome.PLATFORM_FAILURE, ended_at=now),
+                now=now,
+            )
+
+    async def _dispatch(self, job: DialJob, report: TickReport) -> bool:
+        """Place the call. True when the provider refused the account."""
+        with log_context(attempt_id=job.attempt_id, workspace_id=job.workspace_id):
+            return await self._dispatch_one(job, report)
+
+    async def _dispatch_one(self, job: DialJob, report: TickReport) -> bool:
         try:
             await self._dispatcher.dispatch(job)
             report.dispatched += 1
+            logger.info("call placed for attempt %s", job.attempt_id, extra={"event": "call.dispatched"})
         except DispatchError as exc:
             report.dispatch_failures += 1
-            logger.error("dispatch failed for attempt %s: %s", job.attempt_id, exc)
-            now = self._clock()
-            async with self._db.tenant(job.workspace_id) as session:
-                await self._calls.record_result(
-                    session,
-                    DIALLER,
-                    job.workspace_id,
-                    job.attempt_id,
-                    CallReport(system_outcome=SystemOutcome.PLATFORM_FAILURE, ended_at=now),
-                    now=now,
-                )
+            logger.error(
+                "dispatch failed for attempt %s: %s",
+                job.attempt_id,
+                exc,
+                extra={"event": "call.dispatch_failed", "reason": str(exc)},
+            )
+            await self._not_placed(job)
+            return exc.account_refused
+        return False
 
 
 # --- First touch -------------------------------------------------------------------------------

@@ -612,6 +612,13 @@ export interface WhatsAppProfile {
   website_url: string | null;
   brochure_url: string | null;
   campus: WhatsAppCampus;
+  /** More documents counsellors can send by hand from a person's journey. */
+  documents?: SharedDocument[];
+}
+
+export interface SharedDocument {
+  name: string;
+  url: string;
 }
 
 export interface OptOutIn {
@@ -735,12 +742,16 @@ export interface JourneyRow {
   open_tasks: number;
   stage: JourneyStage;
   last_activity_at: Timestamp;
+  /** Their own calls to the line or WhatsApp messages reached a heavy-use limit. */
+  heavy_use: boolean;
 }
 
 export interface JourneyPage {
   items: JourneyRow[];
   total: number;
   stage_counts: Record<JourneyStage, number>;
+  /** Rows marked heavy use, under the campaign and search filters only. */
+  heavy_use_count: number;
 }
 
 export interface ContactInfo {
@@ -787,6 +798,8 @@ export interface JourneyCall {
   answered_at: Timestamp | null;
   ended_at: Timestamp | null;
   duration_seconds: number | null;
+  /** What the workspace was charged: null until the call ends, unanswered calls are free. */
+  cost_inr: Money | null;
   has_transcript: boolean;
   turn_count: number | null;
   opening_language: string | null;
@@ -803,11 +816,25 @@ export interface JourneyMessage {
   language: string | null;
   status: MessageStatus;
   error: string | null;
+  /** What the workspace was charged; replies inside the service window are free. */
+  cost_inr: Money | null;
   created_at: Timestamp;
   sent_at: Timestamp | null;
   delivered_at: Timestamp | null;
   read_at: Timestamp | null;
   replied_at: Timestamp | null;
+}
+
+/** What the workspace was charged for one person, across all their campaigns. */
+export interface JourneyCosts {
+  total_inr: Money;
+  calls_inr: Money;
+  whatsapp_inr: Money;
+  calls: number;
+  calls_charged: number;
+  connected_seconds: number;
+  messages: number;
+  messages_charged: number;
 }
 
 export interface JourneyTask {
@@ -838,8 +865,28 @@ export interface JourneyVisit {
 }
 
 /** Everything that happened to one contact: facts only, no message text. */
+export type UsageMeasure = "calls_in" | "call_minutes" | "messages";
+
+/** What a person started in one window: calls to the line and WhatsApp messages they wrote. */
+export interface UsageWindow {
+  hours: number;
+  calls_in: number;
+  call_seconds: number;
+  messages: number;
+  over: UsageMeasure[];
+  limits: { calls_in: number; call_minutes: number; messages: number };
+}
+
+export interface HeavyUse {
+  heavy: boolean;
+  last_24h: UsageWindow;
+  last_7d: UsageWindow;
+}
+
 export interface ContactJourney {
   contact: ContactInfo;
+  costs: JourneyCosts;
+  usage: HeavyUse;
   journeys: JourneyRow[];
   calls: JourneyCall[];
   messages: JourneyMessage[];
@@ -868,6 +915,24 @@ export interface AssistantNotes {
   next_step: string;
 }
 
+/** A document the person was sent on WhatsApp. The assistant and the voice agent are told about it. */
+export interface SentDocument {
+  at: Timestamp;
+  name: string;
+  by: "assistant" | "counsellor";
+}
+
+/** A counsellor's own WhatsApp message: text, a document from the library, or both. */
+export interface CounsellorMessageIn {
+  text?: string | null;
+  /** "brochure", or "doc:<name>" for a document in the WhatsApp details. */
+  document?: string | null;
+  /** A new id per message written: sending the same one twice sends it once. */
+  client_ref: UUID;
+  /** Mark the person's open reply tasks done. */
+  done_tasks?: boolean;
+}
+
 export interface Conversation {
   contact_id: UUID;
   assistant_paused: boolean;
@@ -877,6 +942,7 @@ export interface Conversation {
   last_inbound_at: Timestamp | null;
   memory: AssistantNotes;
   memory_version: number;
+  documents_sent: SentDocument[];
   turns: ConversationTurn[];
 }
 
@@ -919,6 +985,7 @@ export interface ContactFilters {
   counsellor_id?: UUID;
   /** Where the family stopped in the campaign's funnel; needs campaign_id. */
   funnel_group?: FunnelGroup;
+  heavy_use?: boolean;
   q?: string;
   limit?: number;
   offset?: number;
@@ -957,6 +1024,8 @@ export type TaskStatus = "open" | "acknowledged" | "done" | "cancelled";
 export interface Task {
   id: UUID;
   contact_id: UUID;
+  contact_name: string | null;
+  contact_phone_masked: string | null;
   campaign_id: UUID | null;
   outcome_id: UUID | null;
   counsellor_id: UUID | null;
@@ -1101,4 +1170,102 @@ export interface Credits {
   balance_inr: Money;
   voice_rate_inr_per_minute: Money;
   recent: CreditEntry[];
+}
+
+// --- Data sharing (data keys and webhooks) ----------------------------------------------------
+
+export interface ScopeInfo {
+  scope: string;
+  description: string;
+  sensitive: boolean;
+  /** The base scope a sensitive scope needs alongside it. */
+  needs: string | null;
+}
+
+export interface EventTypeInfo {
+  type: string;
+  scope: string;
+  description: string;
+}
+
+export interface DataAccessCatalogue {
+  scopes: ScopeInfo[];
+  event_types: EventTypeInfo[];
+  max_key_days: number;
+  data_api_url: string;
+}
+
+export interface DataKey {
+  id: UUID;
+  name: string;
+  purpose: string;
+  prefix: string;
+  scopes: string[];
+  sensitive: boolean;
+  allowed_cidrs: string[];
+  status: "active" | "expired" | "revoked";
+  expires_at: Timestamp;
+  last_used_at: Timestamp | null;
+  created_by: string | null;
+  created_at: Timestamp;
+  revoked_at: Timestamp | null;
+}
+
+/** Returned once, at creation: the only time the full key is shown. */
+export interface DataKeyCreated extends DataKey {
+  key: string;
+}
+
+export interface DataKeyIn {
+  name: string;
+  purpose: string;
+  scopes: string[];
+  expires_in_days: number;
+  allowed_cidrs: string[];
+}
+
+export interface WebhookEndpoint {
+  id: UUID;
+  url: string;
+  description: string | null;
+  event_types: string[];
+  status: "active" | "disabled";
+  disabled_reason: string | null;
+  consecutive_failures: number;
+  last_success_at: Timestamp | null;
+  last_failure_at: Timestamp | null;
+  secret_rotating_until: Timestamp | null;
+  created_by: string;
+  created_at: Timestamp;
+}
+
+/** Returned at creation and on rotation: the only times the signing secret is shown. */
+export interface WebhookEndpointWithSecret extends WebhookEndpoint {
+  secret: string;
+}
+
+export interface WebhookEndpointIn {
+  url: string;
+  description?: string | null;
+  event_types: string[];
+}
+
+export interface WebhookDelivery {
+  id: UUID;
+  event_id: string;
+  event_type: string;
+  status: "pending" | "delivering" | "delivered" | "failed" | "cancelled";
+  attempts: number;
+  last_status_code: number | null;
+  last_error: string | null;
+  next_attempt_at: Timestamp | null;
+  delivered_at: Timestamp | null;
+  created_at: Timestamp;
+}
+
+export interface WebhookTestResult {
+  ok: boolean;
+  status_code: number | null;
+  error: string | null;
+  duration_ms: number;
 }

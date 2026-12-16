@@ -2,6 +2,8 @@
 
 python -m reachloop.cli create-workspace --name "Greenfield Academy"
 python -m reachloop.cli create-api-key --workspace <id> --role campaign_manager --name "ops laptop"
+python -m reachloop.cli create-platform-admin --name "Asha (ops)" [--email a@x.in] [--allow 203.0.113.0/24]
+python -m reachloop.cli revoke-platform-admin --id <admin id>
 python -m reachloop.cli set-dnd --phone 9876543210 --categories all
 python -m reachloop.cli top-up --workspace <id> --amount 5000 --ref "invoice 2026-041"
 python -m reachloop.cli costs summary --campaign <id>
@@ -10,11 +12,17 @@ python -m reachloop.cli costs export --level steps --out steps.csv [--workspace 
 python -m reachloop.cli whatsapp library
 python -m reachloop.cli whatsapp submit-templates [--only visit_reminder] [--dry-run]
 python -m reachloop.cli whatsapp publish-flows [--dry-run]
+python -m reachloop.cli whatsapp check [--json]
+python -m reachloop.cli language-review export --out review.xlsx [--voices samples/]
+python -m reachloop.cli language-review check --file review.xlsx
 python -m reachloop.cli test-call --workspace <id> --campaign <id> --to 98XXXXXXXX [--name "Your name"]
 python -m reachloop.cli import-transcripts [--dry-run]
 python -m reachloop.cli cache ping
 python -m reachloop.cli cache stats [--days 7] [--workspace <id>]
 python -m reachloop.cli cache purge --workspace <id>
+python -m reachloop.cli logs search [--since 24h] [--level warning] [--event "llm.*"] [--contact <id>]
+python -m reachloop.cli logs trace <request, call attempt, contact, job or any other id> [--since 30d]
+python -m reachloop.cli logs summary [--since 24h] [--workspace <id>]
 
 Credits are added here, by the platform operator after payment, and never through the API: a
 workspace's own key must not be able to grant itself credit. Cost to serve is read here too: vendor
@@ -27,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import collections
 import csv
 import json
 import sys
@@ -35,6 +44,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy.dialects.postgresql import insert
@@ -42,12 +52,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.channels.library import message_library
 from reachloop.config import get_settings
-from reachloop.db.models import ROLES, DndEntry
+from reachloop.db.models import ROLES, DndEntry, PlatformAdmin, PlatformAuditEvent
 from reachloop.db.session import Database
 from reachloop.domain.phone import normalize_phone
+from reachloop.observability import log_query
+from reachloop.observability.db_logs import asyncpg_dsn
 from reachloop.runtime import build_whatsapp_cloud
 from reachloop.security.crypto import LocalKeyWrapper, keyed_hash
-from reachloop.services import cost_analysis
+from reachloop.services import cost_analysis, language_review, platform, whatsapp_readiness
 from reachloop.services.billing import PAISA, balance, top_up
 from reachloop.services.common import Actor, ServiceError
 from reachloop.services.workspaces import create_workspace, issue_api_key
@@ -82,6 +94,71 @@ async def _create_api_key(args: argparse.Namespace) -> None:
         await db.dispose()
     print(f"api_key_id: {row.id}")
     print(f"API key (shown once): {key}")
+
+
+async def _data_api_spec(args: argparse.Namespace) -> None:
+    from reachloop.api.data_spec import render  # noqa: PLC0415  only this command needs FastAPI's routes
+
+    document = render()
+    if args.out is None:
+        print(document, end="")
+        return
+    args.out.write_text(document, encoding="utf-8", newline="\n")
+    print(f"wrote {args.out}")
+
+
+async def _create_platform_admin(args: argparse.Namespace) -> None:
+    """The first platform admin is made here; later ones can be added in the console."""
+    settings = get_settings()
+    db = Database(settings.admin_database_url, pool_size=1)
+    try:
+        async with db.platform() as session:
+            key, admin = await platform.issue_admin(
+                session,
+                name=args.name,
+                email=args.email,
+                allowed_cidrs=args.allow or [],
+                created_by="operator-cli",
+            )
+            session.add(
+                PlatformAuditEvent(
+                    admin_id=None,
+                    actor="system:operator-cli",
+                    action="admin_added",
+                    target_type="platform_admin",
+                    target_id=str(admin.id),
+                    data={"name": args.name},
+                )
+            )
+    finally:
+        await db.dispose()
+    print(f"platform_admin_id: {admin.id}")
+    print(f"platform key (shown once; sign in to the console with it): {key}")
+
+
+async def _revoke_platform_admin(args: argparse.Namespace) -> None:
+    """Recovery: revoke a platform key from the command line, e.g. after a laptop is lost."""
+    settings = get_settings()
+    db = Database(settings.admin_database_url, pool_size=1)
+    try:
+        async with db.platform() as session:
+            admin = await session.get(PlatformAdmin, uuid.UUID(args.id), with_for_update=True)
+            if admin is None:
+                raise SystemExit("no platform admin with that id")
+            if admin.revoked_at is None:
+                admin.revoked_at = datetime.now(UTC)
+                admin.revoked_by = "system:operator-cli"
+                session.add(
+                    PlatformAuditEvent(
+                        actor="system:operator-cli",
+                        action="admin_revoked",
+                        target_type="platform_admin",
+                        target_id=str(admin.id),
+                    )
+                )
+    finally:
+        await db.dispose()
+    print(f"revoked platform admin {args.id}")
 
 
 async def _set_dnd(args: argparse.Namespace) -> None:
@@ -355,6 +432,29 @@ async def _submit_templates(args: argparse.Namespace) -> None:
         print(f"{template.name}: {state}" + (f" ({result.error})" if result.error else ""))
 
 
+async def _check_whatsapp(args: argparse.Namespace) -> None:
+    settings = get_settings()
+    cloud, waba_id = _platform_account()
+    facts = await whatsapp_readiness.gather(cloud, waba_id)
+    checks = whatsapp_readiness.readiness(
+        facts,
+        message_library(),
+        waba_id=waba_id,
+        display_number=settings.whatsapp_display_number,
+        app_secret=bool(settings.whatsapp_app_secret and settings.whatsapp_app_secret.get_secret_value()),
+        verify_token=bool(
+            settings.whatsapp_verify_token and settings.whatsapp_verify_token.get_secret_value()
+        ),
+        flows_enabled=settings.whatsapp_flows,
+    )
+    if args.json:
+        _print_json([{**c.__dict__, "level": c.level.value} for c in checks])
+    else:
+        print(whatsapp_readiness.report(checks))
+    if not whatsapp_readiness.ready(checks):
+        raise SystemExit(1)
+
+
 async def _publish_flows(args: argparse.Namespace) -> None:
     library = message_library()
     if args.dry_run:
@@ -385,6 +485,60 @@ def _add_whatsapp(commands: Any) -> None:
     flows = which.add_parser("publish-flows", help="Create and publish the Flows on the platform number")
     flows.add_argument("--dry-run", action="store_true", help="Print the Flow JSON instead of sending it")
     flows.set_defaults(run=_publish_flows)
+
+    check = which.add_parser(
+        "check",
+        help="Is the platform number ready: system-user token, number, webhook, templates, Flows",
+    )
+    check.add_argument("--json", action="store_true", help="One object per check")
+    check.set_defaults(run=_check_whatsapp)
+
+
+async def _language_review_export(args: argparse.Namespace) -> None:
+    items, voices = language_review.collect_items(), language_review.collect_voices()
+    files: dict[str, list[str]] = {}
+    if args.voices:
+        settings = get_settings()
+        key = settings.sarvam_api_key.get_secret_value().strip() if settings.sarvam_api_key else ""
+        if not key:
+            raise SystemExit("voice samples need REACHLOOP_SARVAM_API_KEY")
+        samples = await language_review.write_voice_samples(voices, items, Path(args.voices), key)
+        files = samples.files
+        for problem in samples.problems:
+            print(f"sample skipped: {problem}", file=sys.stderr)
+        print(f"{sum(len(f) for f in files.values())} voice samples in {args.voices}")
+    language_review.write_workbook(items, voices, Path(args.out), files)
+    for language in language_review.REVIEWED:
+        count = sum(1 for i in items if i.language is language)
+        heard = sum(1 for v in voices if v.language is language)
+        print(f"{language_review.SHEET[language]}: {count} texts, {heard} voice(s)")
+    print(f"Wrote {args.out}")
+
+
+async def _language_review_check(args: argparse.Namespace) -> None:
+    answers, voice_answers, signed = language_review.read_workbook(Path(args.file))
+    findings = language_review.check_answers(
+        language_review.collect_items(), language_review.collect_voices(), answers, voice_answers, signed
+    )
+    print(language_review.report(findings))
+    if not all(f.done for f in findings):
+        raise SystemExit(1)
+
+
+def _add_language_review(commands: Any) -> None:
+    review = commands.add_parser(
+        "language-review", help="The native-speaker review of every Hindi and Malayalam text"
+    )
+    which = review.add_subparsers(dest="language_review_command", required=True)
+
+    export = which.add_parser("export", help="Write the review workbook, and voice samples with --voices")
+    export.add_argument("--out", required=True, help="The .xlsx file to write")
+    export.add_argument("--voices", help="A folder for 8 kHz voice samples; needs a Sarvam API key")
+    export.set_defaults(run=_language_review_export)
+
+    check = which.add_parser("check", help="Read a returned workbook against the code as it is now")
+    check.add_argument("--file", required=True, help="The returned .xlsx file")
+    check.set_defaults(run=_language_review_check)
 
 
 async def _whatsapp_library_async(args: argparse.Namespace) -> None:
@@ -517,6 +671,149 @@ def _add_cache(commands: Any) -> None:
     purge.set_defaults(run=_cache_purge)
 
 
+# --- Logs ----------------------------------------------------------------------------------------
+
+
+def _log_query(args: argparse.Namespace, *, default_since: str) -> tuple[str | Path, log_query.Query]:
+    """Where to read (the database's address, or a log folder) and what to match."""
+    equals = {}
+    for flag, key in _LOG_ID_FLAGS.items():
+        value = getattr(args, flag, None)
+        if value:
+            equals[key] = value
+    for pair in getattr(args, "field", None) or []:
+        key, sep, value = pair.partition("=")
+        if not sep:
+            raise ValueError(f"--field takes key=value, not {pair!r}")
+        equals[key] = value
+    since = args.since or default_since
+    query = log_query.Query(
+        since=None if since == "all" else log_query.parse_time(since),
+        until=log_query.parse_time(args.until) if getattr(args, "until", None) else None,
+        min_level=getattr(args, "level", None),
+        events=getattr(args, "event", None) or [],
+        equals=equals,
+        any_id=getattr(args, "id", None),
+        text=getattr(args, "text", None),
+        processes=args.process or [],
+    )
+    settings = get_settings()
+    source = args.source or ("files" if args.dir or not settings.log_to_db else "db")
+    if source == "db":
+        # The schema owner: the application role cannot read app_logs.
+        return asyncpg_dsn(settings.admin_database_url), query
+    log_dir = args.dir or settings.log_dir
+    if not log_dir.is_dir():
+        raise SystemExit(f"No logs in {log_dir}: start a process, or give --dir.")
+    return log_dir, query
+
+
+async def _matching(args: argparse.Namespace, default_since: str) -> tuple[Any, log_query.ReadStats | None]:
+    where, query = _log_query(args, default_since=default_since)
+    if isinstance(where, str):
+        return await log_query.search_db(where, query, latest=args.limit or None), None
+    stats = log_query.ReadStats()
+    return log_query.search(where, query, stats), stats
+
+
+def _print_entries(entries: Any, args: argparse.Namespace, stats: log_query.ReadStats | None) -> None:
+    kept: collections.deque[dict[str, Any]] = collections.deque(maxlen=args.limit or None)
+    total = 0
+    for entry in entries:
+        total += 1
+        kept.append(entry)
+    for entry in kept:
+        print(json.dumps(entry, ensure_ascii=False) if args.json else log_query.format_line(entry))
+    if not args.json:
+        shown = f"the latest {len(kept)} of {total}" if len(kept) < total else f"{total}"
+        if stats is None:
+            print(f"-- {shown} matching lines, from app_logs", file=sys.stderr)
+        else:
+            note = f"; {stats.unreadable} unreadable lines skipped" if stats.unreadable else ""
+            print(f"-- {shown} matching lines, from {stats.files} files{note}", file=sys.stderr)
+
+
+async def _logs_search(args: argparse.Namespace) -> None:
+    entries, stats = await _matching(args, "24h")
+    _print_entries(entries, args, stats)
+
+
+async def _logs_trace(args: argparse.Namespace) -> None:
+    entries, stats = await _matching(args, "30d")
+    _print_entries(entries, args, stats)
+
+
+async def _logs_summary(args: argparse.Namespace) -> None:
+    where, query = _log_query(args, default_since="24h")
+    if isinstance(where, str):
+        summary = await log_query.summarise_db(where, query)
+    else:
+        summary = log_query.summarise(log_query.search(where, query))
+    print(summary.render(top=args.top))
+
+
+_LOG_ID_FLAGS = {
+    "workspace": "workspace_id",
+    "campaign": "campaign_id",
+    "contact": "contact_id",
+    "attempt": "attempt_id",
+    "request": "request_id",
+    "job": "job_id",
+}
+
+
+def _add_logs(commands: Any) -> None:
+    logs = commands.add_parser(
+        "logs", help="Search, trace and summarise the JSON Lines logs (REACHLOOP_LOG_DIR)"
+    )
+    which = logs.add_subparsers(dest="logs_command", required=True)
+
+    def common(p: argparse.ArgumentParser, since_help: str) -> None:
+        p.add_argument("--since", help=f"30m, 2h, 7d, a date or a time (UTC), or all; default {since_help}")
+        p.add_argument("--until", help="Same forms as --since")
+        p.add_argument("--process", action="append", choices=("api", "worker", "dialler"))
+        p.add_argument(
+            "--source",
+            choices=("db", "files"),
+            help="The app_logs table (the default when REACHLOOP_LOG_TO_DB is on) or the log files",
+        )
+        p.add_argument("--dir", type=Path, help="A log folder, such as a copy of a server's; reads files")
+
+    def ids(p: argparse.ArgumentParser) -> None:
+        for flag in _LOG_ID_FLAGS:
+            p.add_argument(f"--{flag}", metavar="ID")
+        p.add_argument("--field", action="append", metavar="KEY=VALUE", help="Any other field; repeat")
+
+    def output(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--json", action="store_true", help="The lines as stored, one JSON object each")
+        p.add_argument("--limit", type=int, default=200, help="Show the latest N; 0 shows all (default 200)")
+
+    search = which.add_parser("search", help="Lines matching every filter given, oldest first")
+    common(search, "24h")
+    ids(search)
+    search.add_argument("--level", choices=tuple(log_query.LEVELS), help="This level and above")
+    search.add_argument("--event", action="append", help="An event name or pattern, e.g. llm.* ; repeat")
+    search.add_argument("--text", help="Words in the message or the error")
+    output(search)
+    search.set_defaults(run=_logs_search)
+
+    trace = which.add_parser(
+        "trace", help="Everything logged about one id: a request, call attempt, contact, job, run..."
+    )
+    trace.add_argument("id")
+    common(trace, "30d")
+    output(trace)
+    trace.set_defaults(run=_logs_trace)
+
+    summary = which.add_parser(
+        "summary", help="Errors grouped, slow routes, model cost and latency, jobs, calls, WhatsApp"
+    )
+    common(summary, "24h")
+    ids(summary)
+    summary.add_argument("--top", type=int, default=15, help="Rows per table (default 15)")
+    summary.set_defaults(run=_logs_summary)
+
+
 def main(argv: list[str] | None = None) -> None:
     # Template bodies hold emoji, which a Windows console's code page cannot print.
     for stream in (sys.stdout, sys.stderr):
@@ -540,6 +837,24 @@ def main(argv: list[str] | None = None) -> None:
     api_key.add_argument("--role", required=True, choices=ROLES)
     api_key.add_argument("--name", required=True)
     api_key.set_defaults(run=_create_api_key)
+
+    padmin = commands.add_parser(
+        "create-platform-admin", help="Create a platform admin and print their platform key (rlp_...)"
+    )
+    padmin.add_argument("--name", required=True)
+    padmin.add_argument("--email")
+    padmin.add_argument(
+        "--allow", action="append", metavar="CIDR", help="Only from this address range; repeat for more"
+    )
+    padmin.set_defaults(run=_create_platform_admin)
+
+    prevoke = commands.add_parser("revoke-platform-admin", help="Revoke a platform admin's key")
+    prevoke.add_argument("--id", required=True)
+    prevoke.set_defaults(run=_revoke_platform_admin)
+
+    spec = commands.add_parser("data-api-spec", help="Write the data API's OpenAPI document")
+    spec.add_argument("--out", type=Path, help="File to write; prints it when left out")
+    spec.set_defaults(run=_data_api_spec)
 
     dnd = commands.add_parser("set-dnd", help="Development only: record a number's DND categories")
     dnd.add_argument("--phone", required=True)
@@ -571,7 +886,9 @@ def main(argv: list[str] | None = None) -> None:
 
     _add_costs(commands)
     _add_whatsapp(commands)
+    _add_language_review(commands)
     _add_cache(commands)
+    _add_logs(commands)
 
     args = parser.parse_args(argv)
     try:

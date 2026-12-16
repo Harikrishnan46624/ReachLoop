@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 
@@ -145,11 +146,40 @@ class OpenAICompatibleProvider:
             output_tokens=int(usage.get("completion_tokens") or 0),
         )
         if finish_reason == "length":
-            # Truncated JSON cannot parse, and asking again with the same budget will not help.
-            raise ProviderError("truncated", "reply hit max_tokens", retryable=False)
+            return _cut_off(content, tokens, payload.get("id"))
         if not isinstance(content, str) or not content.strip():
-            raise ProviderError("empty_reply", retryable=True)
+            raise ProviderError("empty_reply", retryable=True, usage=tokens)
         return ProviderReply(content, finish_reason, tokens, payload.get("id"))
+
+
+def _cut_off(content: Any, tokens: TokenUsage, request_id: str | None) -> ProviderReply:
+    """A reply that hit max_tokens.
+
+    Under a strict JSON schema the model sometimes pads with whitespace until the limit, after a
+    complete object or in the middle of one (seen live on sarvam-105b, 16 December 2026). A complete
+    object followed by nothing but whitespace is the answer, and the caller checks it as usual. A
+    runaway of whitespace is chance, so asking again is worth it; a reply cut off in its words is
+    too long for the budget, and asking again will not help.
+    """
+    text = content if isinstance(content, str) else ""
+    stripped = text.lstrip()
+    try:
+        value, end = json.JSONDecoder().raw_decode(stripped)
+    except ValueError:
+        value, end = None, 0
+    if isinstance(value, dict) and not stripped[end:].strip():
+        return ProviderReply(stripped[:end], "length", tokens, request_id)
+    runaway = len(text) - len(text.rstrip()) >= WHITESPACE_RUNAWAY
+    raise ProviderError(
+        "truncated",
+        "reply hit max_tokens" + (" padding with whitespace" if runaway else ""),
+        retryable=runaway,
+        usage=tokens,
+    )
+
+
+# Trailing whitespace this long means the model was padding, not writing.
+WHITESPACE_RUNAWAY = 200
 
 
 Responder = Callable[[ModelSpec, Sequence[ChatMessage], JsonSchemaFormat], ProviderReply]

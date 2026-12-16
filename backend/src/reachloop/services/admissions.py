@@ -566,7 +566,7 @@ async def import_admissions(
             continue
         try:
             when = parse_datetime(row.get(columns["date"]), IST).date()
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             report.invalid += 1
             report.issue(number, "date_invalid", "The date is missing or not a date.")
             continue

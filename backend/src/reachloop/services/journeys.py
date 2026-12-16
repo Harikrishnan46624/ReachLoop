@@ -13,7 +13,9 @@ database and cannot share its transaction:
 
 A whatsapp_reply job sends the conversation's answer to a person's own message (services/
 conversations.py): one or more session messages, each at most once in the same way, and only
-while the 24-hour service window that message opened is still open.
+while the 24-hour service window that message opened is still open. Before its first message goes
+out it marks the person's newest WhatsApp message read, so they see blue ticks; an assistant turn
+does so as it starts, with "typing..." while the model writes (REACHLOOP_WHATSAPP_READ_RECEIPTS).
 
 An assistant_turn job runs the WhatsApp assistant (services/assistant.py) in three steps: prepare
 in one transaction, ask the model outside any transaction, apply in a second one. Its model usage is
@@ -27,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -46,6 +49,7 @@ from reachloop.channels.whatsapp import (
     ChannelError,
     ListReply,
     ListRow,
+    ReadReceipt,
     ReplyButton,
     SessionContent,
     SessionMessage,
@@ -62,6 +66,7 @@ from reachloop.db.models import (
     ConsentRecord,
     Contact,
     ContactMemory,
+    ConversationTurn,
     JourneyJob,
     Message,
     OptOut,
@@ -79,6 +84,8 @@ from reachloop.domain.compliance.windows import best_next_band
 from reachloop.domain.followups import SendFacts, next_send_time, send_blocks
 from reachloop.llm.registry import model_registry
 from reachloop.llm.types import Attribution, ModelCall
+from reachloop.observability import tracing
+from reachloop.observability.logs import log_context
 from reachloop.services.assistant import (
     MODEL_ATTEMPTS,
     MODEL_RETRY_DELAY,
@@ -94,6 +101,7 @@ from reachloop.services.common import SYSTEM, Actor, KeyRing, audit
 from reachloop.services.contact_memory import MemoryConflict, content_text, memory_row, record_turn
 from reachloop.services.engagement import engaged_since
 from reachloop.services.followup_plans import enqueue_playbook
+from reachloop.services.holds import RECHECK_AFTER, Holds, holds
 from reachloop.services.inbound import record_send
 from reachloop.services.lead_scores import rescore
 from reachloop.services.opt_outs import block_phone_hash
@@ -102,8 +110,14 @@ from reachloop.services.whatsapp_accounts import own_credentials
 
 logger = logging.getLogger("reachloop.journeys")
 
+
+def _since(started: float) -> int:
+    return round((time.perf_counter() - started) * 1000)
+
+
 # Free-form replies are allowed for 24 hours after the person's last message.
 SERVICE_WINDOW = timedelta(hours=24)
+INBOUND_REF = "wa-in:"  # a person's WhatsApp message on the timeline: "wa-in:<provider id>"
 # A playbook step goes out free only while the window has at least this long left, so a slow
 # send never lands just after it closed.
 FREE_SEND_MARGIN = timedelta(minutes=10)
@@ -131,6 +145,13 @@ class Defer(Exception):
         self.run_at = run_at
 
 
+def _sends_whatsapp(job: JourneyJob) -> bool:
+    if job.kind in ("whatsapp_reply", "assistant_turn"):
+        return True
+    action = (job.step or {}).get("action")
+    return job.kind == "playbook_step" and action == PlaybookAction.SEND_WHATSAPP.value
+
+
 def job_backoff(attempts: int) -> timedelta:
     return timedelta(seconds=min(30 * 2 ** max(attempts - 1, 0), 3600))
 
@@ -145,6 +166,8 @@ class RunnerDeps:
     clock: Callable[[], datetime]
     # None: typed messages are not answered by the model, and calls queue no follow-up turn.
     assistant: WhatsAppAssistant | None = None
+    # Tell WhatsApp we read a person's message when we answer it: blue ticks on their phone.
+    read_receipts: bool = True
 
 
 class JourneyRunner:
@@ -190,17 +213,65 @@ class JourneyRunner:
     async def _run(self, job_id: uuid.UUID, workspace_id: uuid.UUID) -> None:
         async with self._d.db.tenant(workspace_id) as session:
             job = await session.get(JourneyJob, job_id)
+            held = await holds(session, workspace_id)
         if job is None or job.status != "running":
+            return
+        with log_context(
+            job_id=job.id,
+            job_kind=job.kind,
+            job_attempt=job.attempts,
+            workspace_id=job.workspace_id,
+            campaign_id=job.campaign_id,
+            contact_id=job.contact_id,
+            attempt_id=job.call_attempt_id,
+        ):
+            await self._run_job(job, held)
+
+    async def _run_job(self, job: JourneyJob, held: Holds) -> None:
+        started = time.perf_counter()
+        # A platform admin's hold: a suspended workspace does nothing, and while WhatsApp is paused
+        # platform-wide nothing is sent. The job waits without using an attempt.
+        if held.suspended or (held.whatsapp_paused and _sends_whatsapp(job)):
+            reason = "held: workspace suspended" if held.suspended else "held: WhatsApp paused"
+            await self._reschedule(job, self._d.clock() + RECHECK_AFTER, reason, use_attempt=False)
             return
         try:
             await self._handlers[job.kind](job)
         except Defer as deferral:
+            logger.info(
+                "journey job %s (%s) deferred to %s: %s",
+                job.id,
+                job.kind,
+                deferral.run_at.isoformat(),
+                deferral,
+                extra={"event": "job.deferred", "run_at": deferral.run_at, "reason": str(deferral)},
+            )
             await self._reschedule(job, deferral.run_at, str(deferral), use_attempt=False)
         except RetryLater as retry:
+            logger.warning(
+                "journey job %s (%s) will retry: %s",
+                job.id,
+                job.kind,
+                retry,
+                extra={"event": "job.retry", "reason": str(retry), "duration_ms": _since(started)},
+            )
             await self._retry_or_fail(job, str(retry), retry.delay)
         except Exception as exc:  # noqa: BLE001  any failure is retried, then dead-lettered
-            logger.exception("journey job %s (%s) failed", job.id, job.kind)
+            logger.exception(
+                "journey job %s (%s) failed",
+                job.id,
+                job.kind,
+                extra={"event": "job.error", "duration_ms": _since(started)},
+            )
             await self._retry_or_fail(job, f"{type(exc).__name__}: {exc}"[:500], None)
+        else:
+            logger.info(
+                "journey job %s (%s) ran in %d ms",
+                job.id,
+                job.kind,
+                _since(started),
+                extra={"event": "job.ran", "duration_ms": _since(started)},
+            )
 
     async def _reschedule(self, job: JourneyJob, run_at: datetime, reason: str, *, use_attempt: bool) -> None:
         async with self._d.db.tenant(job.workspace_id) as session:
@@ -224,6 +295,14 @@ class JourneyRunner:
             if row is None or row.status != "running":
                 return
             self._finish(row, "failed", {"error": reason[:500]})
+            logger.error(
+                "journey job %s (%s) gave up after %d attempts: %s",
+                job.id,
+                job.kind,
+                job.attempts,
+                reason,
+                extra={"event": "job.dead", "reason": reason[:500], "attempts": job.attempts},
+            )
             audit(
                 session,
                 job.workspace_id,
@@ -262,9 +341,15 @@ class JourneyRunner:
             transcript = await self._d.calls.load_transcript(session, attempt)
             contact_values = {"contact_name": contact.name, **contact.fields}
 
-        analysis = await self._d.analyser.analyse(
-            spec, transcript, contact_values, Attribution(job.workspace_id, "call_attempt", attempt.id)
-        )
+        with tracing.trace_attributes(
+            user_id=job.contact_id,
+            session_id=job.contact_id,
+            tags=["call-analysis"],
+            metadata=_trace_metadata(job, call_attempt_id=attempt.id),
+        ):
+            analysis = await self._d.analyser.analyse(
+                spec, transcript, contact_values, Attribution(job.workspace_id, "call_attempt", attempt.id)
+            )
         if analysis.status == "failed" and analysis.retryable and job.attempts < ANALYSIS_ATTEMPTS:
             async with self._d.db.tenant(job.workspace_id) as session:
                 _record_model_usage(session, job, attempt.id, analysis.calls)
@@ -361,16 +446,46 @@ class JourneyRunner:
     # --- Assistant turns ----------------------------------------------------------------------
 
     async def _assistant_turn(self, job: JourneyJob) -> None:
+        trigger = (job.step or {}).get("trigger")
+        with (
+            tracing.trace_attributes(
+                user_id=job.contact_id,
+                session_id=job.contact_id,
+                tags=["whatsapp-assistant", f"trigger:{trigger or 'unknown'}"],
+                metadata=_trace_metadata(job, call_attempt_id=job.call_attempt_id),
+            ),
+            tracing.observe("handle-assistant-turn", as_type="agent", metadata={"trigger": trigger}) as turn,
+        ):
+            result, reply = await self._run_assistant_turn(job, turn)
+            turn.update(
+                output={
+                    **{k: v for k, v in (result or {}).items() if k in _TURN_OUTPUT_KEYS},
+                    "reply": tracing.content(reply),
+                }
+            )
+
+    async def _run_assistant_turn(
+        self, job: JourneyJob, turn: tracing.Observation
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """The turn's result, and the reply it sent (None when it sent none)."""
         assistant = self._d.assistant
         async with self._d.db.tenant(job.workspace_id) as session:
             row = await self._job(session, job)
             if assistant is None:
                 self._finish(row, "skipped", {"skipped": "assistant_off"})
-                return
+                return row.result, None
             prepared = await assistant.prepare(session, job, self._d.clock())
             if isinstance(prepared, Settled):
                 self._finish(row, prepared.status, prepared.result)
-                return
+                return row.result, None
+        if prepared.trigger == "message":
+            # Blue ticks and "typing..." while the model writes the answer.
+            await self._mark_read(job.workspace_id, job.contact_id, prepared.talk.own_number, typing=True)
+        # What the person said, or how the call went: the input a reviewer reads first.
+        turn.update(
+            input=tracing.content(prepared.event),
+            metadata={"trigger": prepared.trigger, "pending_messages": len(prepared.pending)},
+        )
 
         asked = await assistant.ask(
             prepared, Attribution(job.workspace_id, "journey_job", job.id), self._d.clock()
@@ -385,6 +500,7 @@ class JourneyRunner:
                 row = await self._job(session, job)
                 result = await assistant.apply(session, job, prepared, asked, self._d.clock())
                 self._finish(row, "done", result)
+                return result, asked.reply if result.get("sent") else None
         except MemoryConflict as exc:
             # Another turn for this person saved its notes first: start again from them.
             raise RetryLater("memory_changed", timedelta(seconds=2)) from exc
@@ -657,6 +773,39 @@ class JourneyRunner:
             )
             self._finish(await self._job(session, job), "done", {"message_id": str(message_id)})
 
+    # --- Read receipts ------------------------------------------------------------------------
+
+    async def _mark_read(
+        self, workspace_id: uuid.UUID, contact_id: uuid.UUID, own_number: str | None, *, typing: bool
+    ) -> None:
+        """Blue ticks on the person's newest WhatsApp message, and so on every earlier one, from the
+        number they wrote to. Best effort: nothing here stops the reply."""
+        if not self._d.read_receipts:
+            return
+        async with self._d.db.tenant(workspace_id) as session:
+            ref = await session.scalar(
+                select(ConversationTurn.source_ref)
+                .where(
+                    ConversationTurn.contact_id == contact_id,
+                    ConversationTurn.channel == "whatsapp",
+                    ConversationTurn.speaker == "person",
+                    ConversationTurn.source_ref.startswith(INBOUND_REF),
+                )
+                .order_by(ConversationTurn.at.desc(), ConversationTurn.created_at.desc())
+                .limit(1)
+            )
+            if ref is None:
+                return
+            credentials = None
+            if own_number is not None:
+                own = await own_credentials(session, self._d.keyring, workspace_id)
+                if own is None or own[0].phone_number_id != own_number:
+                    return  # the number they wrote to is no longer connected
+                credentials = own[1]
+        await self._d.whatsapp.mark_read(
+            ReadReceipt(ref.removeprefix(INBOUND_REF), typing=typing, credentials=credentials)
+        )
+
     # --- Conversation replies -----------------------------------------------------------------
 
     async def _whatsapp_reply(self, job: JourneyJob) -> None:
@@ -666,6 +815,7 @@ class JourneyRunner:
         window_ends = datetime.fromisoformat(step["received_at"]) + SERVICE_WINDOW
         own_number: str | None = step.get("own_number")
         sent = 0
+        marked = False  # read receipt sent for this run
         for index, content in enumerate(contents):
             key = f"{job.idempotency_key}:{index}"
             now = self._d.clock()
@@ -723,6 +873,9 @@ class JourneyRunner:
             outbound = SessionMessage(
                 to_e164=phone, content=content, idempotency_key=key, credentials=credentials
             )
+            if not marked:
+                marked = True
+                await self._mark_read(job.workspace_id, job.contact_id, own_number, typing=False)
             try:
                 receipt = await self._d.whatsapp.send_session(outbound)
             except ChannelError as exc:
@@ -815,6 +968,24 @@ async def _booking_still_holds(session: AsyncSession, step: dict[str, Any]) -> b
 
 async def _outcome_exists(session: AsyncSession, attempt_id: uuid.UUID) -> bool:
     return bool(await session.scalar(select(exists().where(Outcome.call_attempt_id == attempt_id))))
+
+
+# What a finished assistant turn shows in its trace: codes and counts, never message text.
+_TURN_OUTPUT_KEYS = frozenset(
+    {"answer", "sent", "messages", "replaced_sentences", "skipped", "fallback", "task", "acknowledged"}
+)
+
+
+def _trace_metadata(job: JourneyJob, **extra: uuid.UUID | None) -> dict[str, Any]:
+    """The ids a trace is filtered by. Every value is an id, so nothing personal leaves."""
+    return {
+        "workspace_id": job.workspace_id,
+        "campaign_id": job.campaign_id,
+        "contact_id": job.contact_id,
+        "job_id": job.id,
+        "job_kind": job.kind,
+        **extra,
+    }
 
 
 def _outcome_values(analysis: Analysis) -> dict[str, Any]:

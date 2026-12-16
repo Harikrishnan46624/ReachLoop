@@ -12,7 +12,7 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from reachloop.channels.whatsapp import ChannelError, TemplateMessage, WhatsAppCredentials
+from reachloop.channels.whatsapp import ChannelError, ReadReceipt, TemplateMessage, WhatsAppCredentials
 from reachloop.channels.whatsapp_cloud import (
     CloudApiWhatsAppSender,
     InboundMessage,
@@ -120,6 +120,51 @@ async def test_connection_refused_is_retryable_but_a_timeout_is_not():
     with pytest.raises(ChannelError) as caught:
         await _sender(time_out).send_template(_message())
     assert (caught.value.code, caught.value.retryable) == ("delivery_unknown", False)
+
+
+async def test_a_read_receipt_turns_the_persons_message_blue_with_typing_when_asked():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), request.headers["authorization"], json.loads(request.content)))
+        return httpx.Response(200, json={"success": True})
+
+    sender = _sender(handler)
+    assert await sender.mark_read(ReadReceipt("wamid.IN"))
+    own = WhatsAppCredentials("2065550002", "EAAG-own-token")
+    assert await sender.mark_read(ReadReceipt("wamid.IN2", typing=True, credentials=own))
+    assert seen == [
+        (
+            "https://graph.facebook.com/v23.0/1065550001/messages",
+            "Bearer EAAG-test-token",
+            {"messaging_product": "whatsapp", "status": "read", "message_id": "wamid.IN"},
+        ),
+        (
+            "https://graph.facebook.com/v23.0/2065550002/messages",
+            "Bearer EAAG-own-token",
+            {
+                "messaging_product": "whatsapp",
+                "status": "read",
+                "message_id": "wamid.IN2",
+                "typing_indicator": {"type": "text"},
+            },
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        lambda request: httpx.Response(400, json={"error": {"code": 100}}),
+        lambda request: httpx.Response(503, text="busy"),
+        lambda request: (_ for _ in ()).throw(httpx.ConnectError("refused", request=request)),
+        lambda request: (_ for _ in ()).throw(httpx.ReadTimeout("slow", request=request)),
+    ],
+)
+async def test_a_read_receipt_that_fails_never_raises(handler):
+    assert await _sender(handler).mark_read(ReadReceipt("wamid.IN")) is False
+    nowhere = CloudApiWhatsAppSender(None, client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    assert await nowhere.mark_read(ReadReceipt("wamid.IN")) is False
 
 
 async def test_template_sync_follows_pages_and_reads_named_variables():

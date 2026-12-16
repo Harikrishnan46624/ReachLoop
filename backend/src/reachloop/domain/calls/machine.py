@@ -6,7 +6,7 @@ Those calls are recorded as voicemail instead: they are retried in another band 
 unanswered call, they are not analysed, and the workspace is not charged for them.
 
 Two signals, either enough: the agent ended the call with the reason "voicemail" (its campaign
-asks it to, from admissions 1.6.0), or the far side said one of the phrases below and nothing that
+asks it to, from admissions 1.7.0), or the far side said one of the phrases below and nothing that
 reads like a person taking part. Sarvam's transcript is in English whatever the language spoken, so
 the phrases are English. A person saying "I am not available" does not match: only the wording of
 recorded messages does.

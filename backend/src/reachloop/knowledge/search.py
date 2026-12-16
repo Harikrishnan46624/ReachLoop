@@ -135,7 +135,11 @@ async def hybrid_search_run(
             async with asyncio.timeout(embed_timeout):
                 [vector] = await embedder.embed([query])
         except (TimeoutError, EmbeddingError, httpx.HTTPError) as exc:
-            logger.warning("query embedding failed, using full-text search only: %s", type(exc).__name__)
+            logger.warning(
+                "query embedding failed, using full-text search only: %s",
+                type(exc).__name__,
+                extra={"event": "knowledge.embedding_failed", "reason": type(exc).__name__},
+            )
             complete = False
     elif knowledge.embedding_model is not None:
         logger.warning(
@@ -190,7 +194,11 @@ async def hybrid_search_run(
                 for s, p in sorted(zip(scores, passages, strict=True), key=lambda pair: -pair[0])
             ]
         except (TimeoutError, httpx.HTTPError, KeyError, ValueError) as exc:
-            logger.warning("reranker failed, keeping fused order: %s", exc)
+            logger.warning(
+                "reranker failed, keeping fused order: %s",
+                exc,
+                extra={"event": "knowledge.rerank_failed", "reason": type(exc).__name__},
+            )
             complete = False
 
     logger.info(
@@ -198,5 +206,13 @@ async def hybrid_search_run(
         min(limit, len(passages)),
         len(passages),
         (time.perf_counter() - started) * 1000,
+        extra={
+            "event": "knowledge.search",
+            "knowledge_set_id": knowledge_set_id,
+            "returned": min(limit, len(passages)),
+            "candidates": len(passages),
+            "complete": complete,
+            "latency_ms": round((time.perf_counter() - started) * 1000),
+        },
     )
     return SearchRun(passages[:limit], complete)

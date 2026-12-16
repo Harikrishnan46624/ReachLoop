@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from datetime import datetime, timedelta
 
@@ -44,6 +45,7 @@ from reachloop.domain.memory import (
     Channel,
     Memory,
     OnRecord,
+    SentDocument,
     Speaker,
     TimelineEntry,
     call_memory,
@@ -55,6 +57,8 @@ logger = logging.getLogger("reachloop.memory")
 SERVICE_WINDOW = timedelta(hours=24)
 TIMELINE_LIMIT = 40  # entries read back for one turn; older ones live on in the notes
 CALL_TIMELINE_CHARS = 2500  # what a call's context gets of the timeline
+DOCUMENTS_ON_RECORD = 10  # the most recent documents sent, named on record
+_DOCUMENT_LINE = re.compile(r"^\[document: (?P<name>[^\]]{1,240})\]", re.MULTILINE)
 
 
 def _turn_context(source_ref: str) -> str:
@@ -149,7 +153,7 @@ def read_memory(row: ContactMemory | None, cipher: FieldCipher) -> Memory:
     try:
         data = json.loads(cipher.decrypt_text(row.memory_ciphertext, _memory_context(row.contact_id)))
         return Memory.model_validate(data)
-    except (ValueError, ValidationError):
+    except ValueError, ValidationError:
         logger.warning("memory of contact %s does not validate; starting from empty notes", row.contact_id)
         return Memory()
 
@@ -215,13 +219,47 @@ async def save_memory(
     return read_version + 1
 
 
+async def documents_sent(
+    session: AsyncSession, cipher: FieldCipher, contact_id: uuid.UUID, *, limit: int = DOCUMENTS_ON_RECORD
+) -> tuple[SentDocument, ...]:
+    """The documents most recently sent to the person on WhatsApp, oldest first: brochures the
+    assistant sent and anything a counsellor sent from the console."""
+    rows = (
+        await session.scalars(
+            select(ConversationTurn)
+            .where(
+                ConversationTurn.contact_id == contact_id,
+                ConversationTurn.channel == "whatsapp",
+                ConversationTurn.speaker.in_(("assistant", "counsellor")),
+                ConversationTurn.kind == "document",
+            )
+            .order_by(ConversationTurn.at.desc())
+            .limit(limit)
+        )
+    ).all()
+    found: list[SentDocument] = []
+    for row in reversed(rows):
+        try:
+            text = cipher.decrypt_text(row.content_ciphertext, _turn_context(row.source_ref))
+        except Exception:  # noqa: BLE001  one unreadable entry must not hide the rest
+            logger.warning("timeline entry %s could not be decrypted; skipped", row.id)
+            continue
+        by = "counsellor" if row.speaker == "counsellor" else "assistant"
+        found += [
+            SentDocument(at=row.at, name=m["name"].strip(), by=by) for m in _DOCUMENT_LINE.finditer(text)
+        ]
+    return tuple(found[-limit:])
+
+
 async def on_record(
     session: AsyncSession,
     contact_id: uuid.UUID,
     campaign_id: uuid.UUID | None,
     row: ContactMemory | None,
     now: datetime,
+    cipher: FieldCipher | None = None,
 ) -> OnRecord:
+    """What the database says about the person. With `cipher`, also the documents they were sent."""
     visit = (
         await session.execute(
             select(VisitBooking.visitors, VisitSlot.starts_at)
@@ -256,6 +294,7 @@ async def on_record(
         call_at=call_at,
         calls_stopped=link is not None and link.status in ("stopped",),
         whatsapp_window_open=window_open(row, now),
+        documents_sent=await documents_sent(session, cipher, contact_id) if cipher is not None else (),
     )
 
 
@@ -275,7 +314,7 @@ async def call_memory_text(
     Empty for a person we have never talked to."""
     row = await memory_row(session, contact_id)
     entries = await timeline(session, cipher, contact_id, limit=20)
-    record = await on_record(session, contact_id, campaign_id, row, now)
+    record = await on_record(session, contact_id, campaign_id, row, now, cipher)
     return call_memory(read_memory(row, cipher), entries, record, max_chars=CALL_TIMELINE_CHARS)
 
 
@@ -304,3 +343,8 @@ def content_text(content: SessionContent) -> str:
 
 def contents_text(contents: list[SessionContent]) -> str:
     return "\n".join(content_text(c) for c in contents)
+
+
+def contents_kind(contents: list[SessionContent]) -> str:
+    """The timeline kind of a reply: "document" when it carries one, so it stays on record."""
+    return "document" if any(isinstance(c, DocumentReply) for c in contents) else "reply"

@@ -29,7 +29,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from opentelemetry import trace
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,6 +85,7 @@ from reachloop.llm.types import (
     ModelCall,
     ModelError,
 )
+from reachloop.observability import tracing
 from reachloop.prompts import Prompt
 from reachloop.security.crypto import FieldCipher
 from reachloop.services.calls import MAX_CALLBACK_AHEAD, masked_from_last4
@@ -113,7 +113,6 @@ from reachloop.services.knowledge import KnowledgeService, knowledge_pack
 from reachloop.services.usage import CostOwner, model_call_lines
 
 logger = logging.getLogger("reachloop.assistant")
-tracer = trace.get_tracer("reachloop.assistant")
 
 PURPOSE = "whatsapp_assistant"
 SCHEMA_NAME = "whatsapp_answer"
@@ -297,7 +296,7 @@ class WhatsAppAssistant:
             )
             for p in pending
         ]
-        record = await on_record(session, contact.id, talk.campaign_id, row, now)
+        record = await on_record(session, contact.id, talk.campaign_id, row, now, cipher)
         memory = read_memory(row, cipher)
         pack = await _pack(session, talk.spec)
         query = " ".join(e.text for e in pending_entries)[-600:]
@@ -345,21 +344,39 @@ class WhatsAppAssistant:
         if knowledge is None or knowledge.status != "approved":
             return []
         cached = False
-        try:
-            async with session.begin_nested():
-                found = await self._knowledge.search_cached(
-                    session,
-                    job.workspace_id,
-                    set_id,
-                    query,
-                    purpose="whatsapp",
-                    limit=PASSAGE_LIMIT,
-                    embed_timeout=EMBED_TIMEOUT_SECONDS,
-                )
-                passages, cached = found.passages, found.cached
-        except Exception:  # noqa: BLE001  the pack still answers most questions
-            logger.warning("knowledge search failed for an assistant turn", exc_info=True)
-            passages = []
+        with tracing.observe(
+            "retrieve-knowledge",
+            as_type="retriever",
+            input=tracing.content({"query": query}),
+            metadata={"knowledge_set_id": str(set_id), "limit": PASSAGE_LIMIT},
+        ) as retrieval:
+            try:
+                async with session.begin_nested():
+                    found = await self._knowledge.search_cached(
+                        session,
+                        job.workspace_id,
+                        set_id,
+                        query,
+                        purpose="whatsapp",
+                        limit=PASSAGE_LIMIT,
+                        embed_timeout=EMBED_TIMEOUT_SECONDS,
+                    )
+                    passages, cached = found.passages, found.cached
+            except Exception as exc:  # noqa: BLE001  the pack still answers most questions
+                logger.warning("knowledge search failed for an assistant turn", exc_info=True)
+                passages = []
+                retrieval.update(level="WARNING", status_message=f"search failed: {type(exc).__name__}")
+            retrieval.update(
+                output=tracing.content(
+                    [{"document": p.document, "section": p.section, "content": p.content} for p in passages]
+                ),
+                metadata={
+                    "cached": cached,
+                    "passages": len(passages),
+                    "chunk_ids": [str(p.chunk_id) for p in passages],
+                    "scores": [round(p.score, 4) for p in passages],
+                },
+            )
         if not cached:
             await self._knowledge.record_query_embedding(
                 session,
@@ -452,15 +469,26 @@ class WhatsAppAssistant:
         errors: tuple[str, ...] = ()
         answer: Answer | None = None
         round_number = 0
-        with tracer.start_as_current_span("assistant turn") as span:
-            span.set_attribute("reachloop.trigger", prepared.trigger)
-            span.set_attribute("reachloop.prompt", self.prompt.ref)
+        with tracing.observe(
+            "ask-assistant",
+            as_type="chain",
+            version=self.prompt.ref,
+            metadata={
+                "trigger": prepared.trigger,
+                "prompt": self.prompt.ref,
+                "prompt_sha256": self.prompt.sha256,
+            },
+        ) as step:
             for round_number in range(1, MAX_ROUNDS + 1):
                 try:
                     result = await self._gateway.structured(PURPOSE, messages, response_format, attribution)
                 except ModelError as exc:
                     calls.extend(exc.calls)
-                    span.set_attribute("error.type", type(exc).__name__)
+                    step.update(
+                        level="ERROR",
+                        status_message=f"{type(exc).__name__}: {exc}",
+                        metadata={"rounds": round_number},
+                    )
                     return Asked(
                         None,
                         errors=errors,
@@ -472,7 +500,13 @@ class WhatsAppAssistant:
                     )
                 calls.extend(result.calls)
                 payload, model = result.data, result.model
-                checked = check_answer(payload, languages, trigger=prepared.trigger, now=now)
+                checked = check_answer(
+                    payload,
+                    languages,
+                    trigger=prepared.trigger,
+                    now=now,
+                    written=" ".join(entry.text for entry in prepared.pending),
+                )
                 answer, errors = checked.answer, checked.errors
                 if not errors:
                     break
@@ -482,9 +516,13 @@ class WhatsAppAssistant:
                         ChatMessage("assistant", json.dumps(payload, ensure_ascii=False)),
                         self.prompt.render_repair(list(errors)),
                     ]
-            span.set_attribute("reachloop.rounds", round_number)
             if errors or answer is None:
-                span.set_attribute("reachloop.invalid", True)
+                step.update(
+                    level="WARNING",
+                    status_message="invalid_answer",
+                    output=tracing.content(payload),
+                    metadata={"rounds": round_number, "errors": len(errors), "model": model},
+                )
                 return Asked(
                     None,
                     errors=errors,
@@ -494,8 +532,15 @@ class WhatsAppAssistant:
                     failure="invalid_answer",
                 )
             grounded = grounded_reply(answer, prepared.sources)
-            span.set_attribute("reachloop.action", answer.action.value)
-            span.set_attribute("reachloop.replaced_sentences", len(grounded.replaced))
+            step.update(
+                output=tracing.content({"reply": grounded.text, "answer": payload}),
+                metadata={
+                    "rounds": round_number,
+                    "model": model,
+                    "action": answer.action.value,
+                    "replaced_sentences": len(grounded.replaced),
+                },
+            )
         return Asked(
             answer,
             reply=grounded.text,
@@ -610,6 +655,15 @@ class WhatsAppAssistant:
             sent,
             asked.rounds,
             len(asked.replaced),
+            extra={
+                "event": "assistant.turn",
+                "trigger": prepared.trigger,
+                "action": action.value,
+                "sent": sent,
+                "rounds": asked.rounds,
+                "replaced_sentences": len(asked.replaced),
+                "confidence": answer.confidence,
+            },
         )
         return {
             "answer": action.value,
@@ -672,7 +726,12 @@ class WhatsAppAssistant:
                 RuleAnswer("assistant:fallback", [acknowledgement(talk.institution)], {}),
                 key=f"wa-assist:{job.id}",
             )
-        logger.warning("assistant turn job=%s fell back to the rule-based answer: %s", job.id, reason)
+        logger.warning(
+            "assistant turn job=%s fell back to the rule-based answer: %s",
+            job.id,
+            reason,
+            extra={"event": "assistant.fallback", "reason": reason},
+        )
         return {"answer": "fallback", "fallback": reason, "task": True, "acknowledged": not acked}
 
     async def _schedule_call(

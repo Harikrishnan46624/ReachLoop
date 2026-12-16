@@ -32,15 +32,16 @@ def test_a_hot_lead_with_a_visit_gets_a_confirmation_after_the_call_a_task_and_a
         (PlaybookAction.SEND_WHATSAPP, "visit_reminder", None),
         (PlaybookAction.SEND_WHATSAPP, "visit_today", None),
     ]
-    assert steps[0].run_at == NOW + timedelta(minutes=5)
+    assert steps[0].run_at == NOW + timedelta(minutes=10)
     assert steps[2].task_due_at == NOW + timedelta(minutes=15)
     assert steps[3].run_at == datetime.fromisoformat(VISIT) - timedelta(days=1)
     # On the morning of the visit, a check that they are still coming, with a button to move it.
     assert steps[4].run_at == datetime.fromisoformat(VISIT) - timedelta(hours=3)
 
 
-def test_a_hot_lead_who_asked_for_the_application_without_a_visit_gets_the_brochure():
-    steps = plan_steps(SPEC, "lead", "hot", {"visit_slot": None, "application_requested": True}, NOW)
+@pytest.mark.parametrize("asked", [True, False])
+def test_a_hot_lead_without_a_visit_gets_the_brochure(asked):
+    steps = plan_steps(SPEC, "lead", "hot", {"visit_slot": None, "application_requested": asked}, NOW)
     assert [(s.template, s.skip_reason) for s in steps] == [
         ("visit_confirmation", "condition_not_met"),
         ("brochure_and_fees", None),
@@ -48,7 +49,7 @@ def test_a_hot_lead_who_asked_for_the_application_without_a_visit_gets_the_broch
         ("visit_reminder", "no_visit_slot"),
         ("visit_today", "no_visit_slot"),
     ]
-    assert steps[1].run_at == NOW + timedelta(minutes=5)
+    assert steps[1].run_at == NOW + timedelta(minutes=10)
 
 
 def test_a_missed_visit_gets_a_new_time_offered_then_a_call_unless_the_family_answers():
@@ -71,12 +72,12 @@ def test_a_reminder_without_a_future_visit_is_skipped():
 
 def test_messages_wait_after_the_call_and_a_warm_lead_is_recalled_in_three_days():
     warm = plan_steps(SPEC, "lead", "warm", {}, NOW)
-    assert warm[0].template == "brochure_and_fees" and warm[0].run_at == NOW + timedelta(minutes=30)
+    assert warm[0].template == "brochure_and_fees" and warm[0].run_at == NOW + timedelta(minutes=10)
     assert warm[1].action is PlaybookAction.RECALL and warm[1].run_at == NOW + timedelta(days=3)
     declined = plan_steps(SPEC, "not_interested", "none", {}, NOW)
-    assert declined[0].template == "thank_you" and declined[0].run_at == NOW + timedelta(hours=2)
+    assert declined[0].template == "thank_you" and declined[0].run_at == NOW + timedelta(minutes=10)
     unreached = plan_steps(SPEC, "unreached", None, {}, NOW)
-    assert unreached[0].template == "call_me_back" and unreached[0].run_at == NOW + timedelta(minutes=30)
+    assert unreached[0].template == "call_me_back" and unreached[0].run_at == NOW + timedelta(minutes=10)
 
 
 @pytest.mark.parametrize(

@@ -127,13 +127,14 @@ async def get_tasks(
                     "no_counsellor", "No counsellor is linked to this key; ask an admin to link it."
                 )
             counsellor_id = me.id
-        return await reviews.list_tasks(
+        tasks = await reviews.list_tasks(
             session,
             status=status,
             limit=limit,
             counsellor_id=counsellor_id,
             unassigned=assigned == "unassigned",
         )
+        return await reviews.task_views(session, tasks)
 
 
 @router.post("/tasks/{task_id}/{action}", response_model=TaskOut, tags=["tasks"])
@@ -142,4 +143,5 @@ async def act_on_task(task_id: UUID, action: Literal["acknowledge", "complete"],
         task = await reviews.update_task(
             session, ctx.actor, ctx.workspace_id, task_id, action=action, now=ctx.now()
         )
-    return task
+        [view] = await reviews.task_views(session, [task])
+    return view

@@ -132,7 +132,10 @@ class WhatsAppInbox:
                 owners[event.phone_number_id] = await self._owner(event.phone_number_id)
             if not shared and owners[event.phone_number_id] is None:
                 counts.unknown_number += 1
-                logger.warning("webhook for a WhatsApp number no workspace uses; event dropped")
+                logger.warning(
+                    "webhook for a WhatsApp number no workspace uses; event dropped",
+                    extra={"event": "whatsapp.inbound_dropped", "reason": "unknown_number"},
+                )
                 continue
             sender, reply = None, None
             if isinstance(event, InboundMessage):
@@ -152,7 +155,10 @@ class WhatsAppInbox:
                 workspace_ids = [owner] if owner is not None else []
             if not workspace_ids:
                 counts.unrouted += 1
-                logger.info("WhatsApp event matches no workspace's message; event dropped")
+                logger.info(
+                    "WhatsApp event matches no workspace's message; event dropped",
+                    extra={"event": "whatsapp.inbound_dropped", "reason": "unrouted"},
+                )
                 continue
             for workspace_id in workspace_ids:
                 async with self._db.tenant(workspace_id) as session:
@@ -174,6 +180,21 @@ class WhatsAppInbox:
                         .where(InboundEvent.id == stored)
                         .values(processed_at=now, result=result)
                     )
+                # The action taken, never the text: what the person wrote stays in the database.
+                logger.info(
+                    "whatsapp %s handled: %s",
+                    "status" if isinstance(event, StatusEvent) else "message",
+                    result.get("action"),
+                    extra={
+                        "event": "whatsapp.inbound",
+                        "workspace_id": workspace_id,
+                        "inbound_event_id": stored,
+                        "kind": "status" if isinstance(event, StatusEvent) else "message",
+                        "action": result.get("action"),
+                        "reason": result.get("reason"),
+                        "status_to": result.get("to"),
+                    },
+                )
         return counts
 
     async def _owner(self, phone_number_id: str) -> uuid.UUID | None:

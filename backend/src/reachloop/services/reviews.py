@@ -16,9 +16,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.analysis.call_analyser import UNANALYSED
-from reachloop.db.models import CallAttempt, Outcome, Task
+from reachloop.db.models import CallAttempt, Contact, Outcome, Task
 from reachloop.domain.campaigns.outcome_schema import blank_fields, validate_outcome
-from reachloop.services.calls import campaign_link, load_spec
+from reachloop.services.calls import campaign_link, load_spec, masked_from_last4
 from reachloop.services.common import Actor, audit, conflict, invalid, not_found
 from reachloop.services.followup_plans import enqueue_playbook
 
@@ -140,6 +140,29 @@ async def list_tasks(
     elif unassigned:
         query = query.where(Task.counsellor_id.is_(None))
     return list(await session.scalars(query))
+
+
+async def task_views(session: AsyncSession, tasks: list[Task]) -> list[dict[str, Any]]:
+    """Tasks with the name and masked phone of the person each is about, so a counsellor sees
+    who to help rather than an ID. Every role that works tasks may already read names."""
+    ids = {task.contact_id for task in tasks}
+    people: dict[uuid.UUID, tuple[str | None, str]] = {}
+    if ids:
+        rows = await session.execute(
+            select(Contact.id, Contact.name, Contact.phone_last4).where(Contact.id.in_(ids))
+        )
+        people = {row.id: (row.name, masked_from_last4(row.phone_last4)) for row in rows}
+    views = []
+    for task in tasks:
+        name, phone = people.get(task.contact_id, (None, None))
+        views.append(
+            {
+                **{column.key: getattr(task, column.key) for column in Task.__table__.columns},
+                "contact_name": name,
+                "contact_phone_masked": phone,
+            }
+        )
+    return views
 
 
 async def update_task(

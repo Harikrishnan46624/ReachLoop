@@ -116,6 +116,8 @@ export function actorName(ref: string | null | undefined): string {
   const [type, id = ""] = ref.split(/:(.*)/s);
   if (type === "api_key") return `API key ${shortId(id)}`;
   if (type === "user") return `User ${shortId(id)}`;
+  // A platform admin acting inside the workspace: always shown, so a school sees every visit.
+  if (type === "platform") return `ReachLoop support (${shortId(id)})`;
   if (type === "system" || type === "agent") return SYSTEM_ACTORS[id] ?? humanize(id);
   return ref;
 }

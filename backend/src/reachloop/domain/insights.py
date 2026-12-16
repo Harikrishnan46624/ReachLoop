@@ -1,6 +1,6 @@
 """Why families say no: the reasons report's categories.
 
-From admissions template 1.6.0 the call analyser files each objection under a category itself
+From admissions template 1.7.0 the call analyser files each objection under a category itself
 (objection_category). Older calls only have the parent's objection in a few words, so those are
 sorted by the keywords below; a counsellor's "lost" reason on an admission record is used as given.
 """

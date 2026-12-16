@@ -90,8 +90,8 @@ async def test_every_step_of_a_journey_is_costed_and_rolled_up(
         await agent_report(app_container, workspace_id, missed, rang, clock.now)
 
     assert await runner.run_until_idle() == 2  # analysis, then the task
-    clock.now += timedelta(minutes=5)
-    assert await runner.run_until_idle() == 1  # the confirmation, five minutes after the call
+    clock.now += timedelta(minutes=10)
+    assert await runner.run_until_idle() == 1  # the confirmation, ten minutes after the call
 
     scope = Scope(workspace_id=workspace_id, campaign_id=uuid.UUID(campaign_id))
     async with admin_db.tenant(workspace_id) as session:

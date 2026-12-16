@@ -22,9 +22,6 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
-from opentelemetry import trace
-from opentelemetry.trace import Status, StatusCode
-
 from reachloop.domain.text import strip_nul
 from reachloop.llm.providers import ChatProvider
 from reachloop.llm.registry import ModelRegistry, Route
@@ -40,9 +37,9 @@ from reachloop.llm.types import (
     StructuredResult,
     TokenUsage,
 )
+from reachloop.observability import tracing
 
 logger = logging.getLogger("reachloop.llm")
-tracer = trace.get_tracer("reachloop.llm")
 
 BACKOFF_BASE_SECONDS = 1.0
 BACKOFF_CAP_SECONDS = 30.0
@@ -129,20 +126,38 @@ class ModelGateway:
             )
 
         calls: list[ModelCall] = []
-        with tracer.start_as_current_span(f"llm {purpose}") as span:
-            span.set_attribute("reachloop.purpose", purpose)
-            span.set_attribute("reachloop.source_type", attribution.source_type)
-            if attribution.workspace_id is not None:
-                span.set_attribute("reachloop.workspace_id", str(attribution.workspace_id))
-            if attribution.source_id is not None:
-                span.set_attribute("reachloop.source_id", str(attribution.source_id))
+        step = purpose.replace("_", "-")
+        with tracing.observe(
+            f"route-{step}",
+            as_type="chain",
+            metadata={
+                "purpose": purpose,
+                "source_type": attribution.source_type,
+                "source_id": str(attribution.source_id) if attribution.source_id else None,
+                "workspace_id": str(attribution.workspace_id) if attribution.workspace_id else None,
+                "models": list(route.models),
+                "registry": self.registry.version,
+                "estimated_input_tokens": estimated,
+            },
+        ) as chain:
             for model_key in route.models:
                 result = await self._try_model(purpose, model_key, route, messages, response_format, calls)
                 if result is not None:
-                    span.set_attribute("reachloop.model", model_key)
-                    span.set_attribute("reachloop.cost_inr", float(result.cost_inr))
+                    chain.update(
+                        output=tracing.content(result.data),
+                        metadata={
+                            "model": model_key,
+                            "fallback_used": result.fallback_used,
+                            "requests": len(calls),
+                            "cost_inr": str(result.cost_inr),
+                        },
+                    )
                     return result
-            span.set_status(Status(StatusCode.ERROR, "every model failed"))
+            chain.update(
+                level="ERROR",
+                status_message=_summarise(calls) or "no model on the route is available",
+                metadata={"requests": len(calls)},
+            )
         raise ModelUnavailable(
             purpose, _summarise(calls) or "no model on the route is available", tuple(calls)
         )
@@ -159,22 +174,42 @@ class ModelGateway:
         model = self.registry.models[model_key]
         provider = self._providers.get(model.provider)
         if provider is None:
-            logger.warning("model %s skipped: provider %s is not configured", model_key, model.provider)
+            logger.warning(
+                "model %s skipped: provider %s is not configured",
+                model_key,
+                model.provider,
+                extra={"event": "llm.model_skipped", "model": model_key, "reason": "provider_not_configured"},
+            )
+            tracing.event("skip-model", metadata={"model": model_key, "reason": "provider_not_configured"})
             return None
         if not self._breaker.allows(model_key):
-            logger.warning("model %s skipped: circuit breaker open", model_key)
+            logger.warning(
+                "model %s skipped: circuit breaker open",
+                model_key,
+                extra={"event": "llm.model_skipped", "model": model_key, "reason": "circuit_open"},
+            )
+            tracing.event(
+                "skip-model", metadata={"model": model_key, "reason": "circuit_open"}, level="WARNING"
+            )
             return None
 
         for attempt in range(1, route.retries + 2):
             started = self._clock()
             reply: ProviderReply | None = None
             error: ProviderError | None = None
-            with tracer.start_as_current_span(f"chat {model.name}") as span:
-                span.set_attribute("gen_ai.operation.name", "chat")
-                span.set_attribute("gen_ai.provider.name", model.provider)
-                span.set_attribute("gen_ai.request.model", model.name)
-                span.set_attribute("gen_ai.request.max_tokens", route.max_output_tokens)
-                span.set_attribute("reachloop.attempt", attempt)
+            with tracing.observe(
+                f"generate-{purpose.replace('_', '-')}",
+                as_type="generation",
+                input=tracing.messages_input(messages),
+                model=model.name,
+                model_parameters={
+                    "temperature": route.temperature,
+                    "max_tokens": route.max_output_tokens,
+                    "reasoning_effort": model.reasoning_effort,
+                    "response_format": response_format.name,
+                },
+                metadata={"model_key": model_key, "provider": model.provider, "attempt": attempt},
+            ) as generation:
                 try:
                     async with asyncio.timeout(route.timeout_seconds):
                         reply = await provider.complete(
@@ -191,28 +226,37 @@ class ModelGateway:
                     error = ProviderError("timeout", f"no reply in {route.timeout_seconds}s", retryable=True)
 
                 data: dict[str, Any] | None = None
-                usage = reply.usage if reply else TokenUsage()
+                # A reply that was cut off or empty is still billed.
+                billed = reply.usage if reply else error.usage if error else None
+                usage = billed or TokenUsage()
                 if reply is not None:
                     data = _parse_object(reply.content)
                     if data is None:
                         error = ProviderError("invalid_json", "reply is not one JSON object", retryable=True)
-                    span.set_attribute("gen_ai.usage.input_tokens", usage.input_tokens)
-                    span.set_attribute("gen_ai.usage.output_tokens", usage.output_tokens)
-                    if reply.finish_reason:
-                        span.set_attribute("gen_ai.response.finish_reasons", [reply.finish_reason])
-                if error is not None:
-                    span.set_attribute("error.type", error.code)
-                    span.set_status(Status(StatusCode.ERROR, error.code))
 
-            call = ModelCall(
-                model=model_key,
-                provider=model.provider,
-                attempt=attempt,
-                latency_ms=int((self._clock() - started) * 1000),
-                usage=usage,
-                cost_inr=self.registry.cost(model_key, usage) if reply else Decimal(0),
-                error=error.code if error else None,
-            )
+                call = ModelCall(
+                    model=model_key,
+                    provider=model.provider,
+                    attempt=attempt,
+                    latency_ms=int((self._clock() - started) * 1000),
+                    usage=usage,
+                    cost_inr=self.registry.cost(model_key, usage) if billed else Decimal(0),
+                    error=error.code if error else None,
+                )
+                generation.update(
+                    output=tracing.content(data if data is not None else reply.content if reply else None),
+                    usage_details=tracing.usage_details(usage) if billed else None,
+                    cost_details=tracing.cost_details(call.cost_inr),
+                    metadata={
+                        "cost_inr": str(call.cost_inr),
+                        "finish_reason": reply.finish_reason if reply else None,
+                        "provider_request_id": reply.request_id if reply else None,
+                        "retryable": error.retryable if error else None,
+                        "http_status": error.status if error else None,
+                    },
+                    level="ERROR" if error else None,
+                    status_message=str(error) if error else None,
+                )
             calls.append(call)
             _log(purpose, call)
 
@@ -245,16 +289,28 @@ def _summarise(calls: Sequence[ModelCall]) -> str:
 
 
 def _log(purpose: str, call: ModelCall) -> None:
-    logger.info(
-        "llm purpose=%s model=%s attempt=%d latency_ms=%d input_tokens=%d cached_tokens=%d "
-        "output_tokens=%d cost_inr=%s error=%s",
+    logger.log(
+        logging.WARNING if call.error else logging.INFO,
+        "llm %s on %s#%d: %d ms, %d in / %d out tokens, Rs %s%s",
         purpose,
         call.model,
         call.attempt,
         call.latency_ms,
         call.usage.input_tokens,
-        call.usage.cached_tokens,
         call.usage.output_tokens,
         call.cost_inr,
-        call.error or "-",
+        f", error: {call.error}" if call.error else "",
+        extra={
+            "event": "llm.call",
+            "purpose": purpose,
+            "model": call.model,
+            "model_attempt": call.attempt,
+            "latency_ms": call.latency_ms,
+            "input_tokens": call.usage.input_tokens,
+            "cached_tokens": call.usage.cached_tokens,
+            "output_tokens": call.usage.output_tokens,
+            "cost_inr": call.cost_inr,
+            "ok": not call.error,
+            "reason": call.error,
+        },
     )

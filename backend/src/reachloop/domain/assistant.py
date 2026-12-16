@@ -25,7 +25,7 @@ from enum import StrEnum
 from typing import Any, Literal
 
 from jsonschema import Draft202012Validator
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from reachloop.domain.compliance.rules import IST
 from reachloop.domain.grounding import GroundedText, allowed_figures, ground
@@ -33,6 +33,10 @@ from reachloop.domain.languages import Language
 from reachloop.domain.memory import Memory, memory_json_schema
 
 REPLY_MAX = 1000
+# Every prompt asks for at most 600 characters (1.2.0 on: 400). A longer reply is sent back once to
+# be shortened: in the live evaluation the model once put its own reasoning ("Scope check: ...") in
+# the reply, which the schema's limit alone would have let through to the person.
+REPLY_SOFT_MAX = 600
 CALL_AHEAD = timedelta(days=14)
 # Below this the reply is not sent: the person gets the rule-based answer and a counsellor a task.
 MIN_CONFIDENCE = 0.4
@@ -63,9 +67,21 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+CALL_AT_PATTERN = r"^\d{4}-\d{2}-\d{2} ([01]\d|2[0-3]):[0-5]\d$"
+
+
 class CallTime(_Strict):
     date: dt.date
     time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_text(cls, value: Any) -> Any:
+        # The model writes "YYYY-MM-DD HH:MM"; answers stored before that used {"date", "time"}.
+        if isinstance(value, str) and " " in value:
+            day, _, clock = value.partition(" ")
+            return {"date": day, "time": clock}
+        return value
 
     def moment(self) -> datetime:
         hour, minute = map(int, self.time.split(":"))
@@ -91,20 +107,10 @@ def answer_json_schema(languages: Sequence[str]) -> dict[str, Any]:
             "reply": {"type": "string", "maxLength": REPLY_MAX},
             "language": {"enum": list(languages)},
             "action": {"enum": [a.value for a in Action]},
-            "call_at": {
-                "anyOf": [
-                    {"type": "null"},
-                    {
-                        "type": "object",
-                        "additionalProperties": False,
-                        "required": ["date", "time"],
-                        "properties": {
-                            "date": {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"},
-                            "time": {"type": "string", "pattern": r"^([01]\d|2[0-3]):[0-5]\d$"},
-                        },
-                    },
-                ]
-            },
+            # A flat "YYYY-MM-DD HH:MM" string, not a nullable {date, time} object: under strict
+            # decoding Sarvam always wrote null for the object, even when the reply named the time
+            # (live evaluation and a direct check, 16 December 2026). The string is filled in.
+            "call_at": {"type": ["string", "null"], "pattern": CALL_AT_PATTERN},
             "handoff_reason": {"type": ["string", "null"], "maxLength": 200},
             "memory": memory_json_schema(),
             "confidence": {"type": "number", "minimum": 0, "maximum": 1},
@@ -120,9 +126,38 @@ class Checked:
     errors: tuple[str, ...]
 
 
+# Letters of a script name the language without doubt; English letters may be English, Hinglish or
+# Manglish, so they name none.
+_SCRIPTS = {"hi-IN": (0x0900, 0x097F), "ml-IN": (0x0D00, 0x0D7F)}
+
+
+def script_language(text: str) -> str | None:
+    """The language whose script most of the letters are in, or None for English letters."""
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return None
+    for code, (low, high) in _SCRIPTS.items():
+        if sum(low <= ord(c) <= high for c in letters) * 2 > len(letters):
+            return code
+    return None
+
+
+def uses_script(text: str, code: str) -> bool:
+    """The text has a few letters in the language's script. Replies mix in English words ("Grade 6
+    की tuition fee ..."), as people text, so only a reply with none is in the wrong script."""
+    low, high = _SCRIPTS[code]
+    return sum(low <= ord(c) <= high for c in text) >= 3
+
+
 def check_answer(
-    payload: Mapping[str, Any], languages: Sequence[str], *, trigger: Trigger, now: datetime
+    payload: Mapping[str, Any],
+    languages: Sequence[str],
+    *,
+    trigger: Trigger,
+    now: datetime,
+    written: str = "",
 ) -> Checked:
+    """`written` is what the person wrote in the messages being answered."""
     """Layers 1 and 2. Empty errors mean the answer may be used."""
     validator = Draft202012Validator(answer_json_schema(languages))
     schema_errors = [
@@ -142,6 +177,20 @@ def check_answer(
     errors: list[str] = []
     if trigger == "message" and not answer.reply.strip():
         errors.append("reply: empty, but the person wrote to us; answer them.")
+    # In the live evaluation the model often answered Hindi or Malayalam script in English.
+    asked_in = script_language(written) if trigger == "message" else None
+    if asked_in in languages and answer.reply.strip() and not uses_script(answer.reply, asked_in):
+        name = {"hi-IN": "Hindi", "ml-IN": "Malayalam"}[asked_in]
+        errors.append(
+            f"reply: the person wrote in {name}; reply in {name} script and set language to {asked_in}."
+        )
+    elif asked_in in languages and answer.language != asked_in:
+        errors.append(f"language: the reply is in {asked_in}; set language to {asked_in}.")
+    if len(answer.reply) > REPLY_SOFT_MAX:
+        errors.append(
+            f"reply: {len(answer.reply)} characters, over {REPLY_SOFT_MAX}; write only the message to the "
+            "person, in one or two sentences."
+        )
     if answer.call_at is not None and answer.action is not Action.SCHEDULE_CALL:
         errors.append("call_at: set, but the action is not schedule_call; use null.")
     if answer.call_at is not None:

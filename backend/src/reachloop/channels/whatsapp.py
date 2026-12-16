@@ -10,6 +10,10 @@ platform's number; a reply goes out from the number the person wrote to. CloudAp
 (channels/whatsapp_cloud.py) sends through the WhatsApp Cloud API, directly or through a Business
 Solution Provider that exposes it; development and tests use RecordingWhatsAppSender, which sends
 nothing.
+
+Read receipts: when we answer a person's message, we tell WhatsApp we have read it, so their
+message shows blue ticks on their phone; while the assistant writes, they also see "typing...".
+A receipt is a courtesy, never a reason to hold a reply back: mark_read does not raise.
 """
 
 from __future__ import annotations
@@ -214,10 +218,24 @@ class SessionMessage:
     credentials: WhatsAppCredentials | None = field(default=None, repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class ReadReceipt:
+    """Tell WhatsApp we have read a person's message: blue ticks on it and every earlier one."""
+
+    message_id: str  # the provider's id of the person's message
+    typing: bool = False  # also show "typing..." until we reply, for at most 25 seconds
+    # The workspace's own number when the person wrote to it; None: the platform's.
+    credentials: WhatsAppCredentials | None = field(default=None, repr=False)
+
+
 class WhatsAppSender(Protocol):
     async def send_template(self, message: TemplateMessage) -> SendReceipt: ...
 
     async def send_session(self, message: SessionMessage) -> SendReceipt: ...
+
+    async def mark_read(self, receipt: ReadReceipt) -> bool:
+        """True when the provider took the receipt. Never raises: a receipt is best effort."""
+        ...
 
 
 @dataclass
@@ -226,6 +244,7 @@ class RecordingWhatsAppSender:
 
     sent: list[TemplateMessage] = field(default_factory=list)
     replies: list[SessionMessage] = field(default_factory=list)
+    reads: list[ReadReceipt] = field(default_factory=list)
     fail_with: ChannelError | None = None
 
     async def send_template(self, message: TemplateMessage) -> SendReceipt:
@@ -237,6 +256,7 @@ class RecordingWhatsAppSender:
             mask_e164(message.to_e164),
             message.template,
             message.language,
+            extra={"event": "whatsapp.recorded", "template": message.template, "language": message.language},
         )
         return SendReceipt(f"dev-{uuid.uuid4()}", price_inr(message.category))
 
@@ -248,5 +268,15 @@ class RecordingWhatsAppSender:
             "whatsapp reply (not sent, development) to=%s type=%s",
             mask_e164(message.to_e164),
             message.content.type,
+            extra={"event": "whatsapp.recorded", "message_type": message.content.type},
         )
         return SendReceipt(f"dev-{uuid.uuid4()}", SESSION_PRICE_INR)
+
+    async def mark_read(self, receipt: ReadReceipt) -> bool:
+        self.reads.append(receipt)
+        logger.info(
+            "whatsapp read receipt (not sent, development) typing=%s",
+            receipt.typing,
+            extra={"event": "whatsapp.recorded", "message_type": "read_receipt"},
+        )
+        return True

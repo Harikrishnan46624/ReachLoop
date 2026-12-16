@@ -119,8 +119,16 @@ export const ROLE_NAMES: Record<string, string> = {
 };
 
 export const TASK_KINDS: Record<string, string> = {
-  follow_up: "Follow up",
-  review: "Review",
-  question: "Question",
-  reply: "WhatsApp reply",
+  follow_up: "Call back",
+  review: "Check a call",
+  question: "Unanswered question",
+  reply: "WhatsApp message",
+};
+
+/** What a counsellor should do for each kind of task, in one line. */
+export const TASK_KIND_HELP: Record<string, string> = {
+  follow_up: "This person is interested. Call them back.",
+  review: "The agent may have said something wrong. Open the call, check it and correct it if needed.",
+  question: "The agent could not answer this. Find the answer, then call or message them.",
+  reply: "They need a person to answer on WhatsApp. Open their conversation and reply.",
 };

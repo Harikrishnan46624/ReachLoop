@@ -4,6 +4,10 @@ import { request } from "./client";
 import type {
   CallerId,
   CallerIdIn,
+  DataAccessCatalogue,
+  DataKey,
+  DataKeyCreated,
+  DataKeyIn,
   Call,
   CallFilters,
   CallPage,
@@ -17,6 +21,7 @@ import type {
   ContactImport,
   ContactJourney,
   Conversation,
+  CounsellorMessageIn,
   JourneyPage,
   Credits,
   Eligibility,
@@ -50,6 +55,11 @@ import type {
   WhatsAppNumber,
   WhatsAppProfile,
   WhatsAppTemplateRecord,
+  WebhookDelivery,
+  WebhookEndpoint,
+  WebhookEndpointIn,
+  WebhookEndpointWithSecret,
+  WebhookTestResult,
   Workspace,
 } from "./types";
 
@@ -165,6 +175,8 @@ export const api = {
     request<Conversation>(`/v1/contacts/${id(contactId)}/conversation`, { query: { limit } }),
   setAssistant: (contactId: UUID, paused: boolean) =>
     request<Conversation>(`/v1/contacts/${id(contactId)}/assistant`, { method: "PUT", body: { paused } }),
+  sendWhatsapp: (contactId: UUID, body: CounsellorMessageIn) =>
+    request<Conversation>(`/v1/contacts/${id(contactId)}/whatsapp`, { method: "POST", body }),
 
   // Calls, review, tasks
   calls: (filters: CallFilters) => request<CallPage>("/v1/calls", { query: { ...filters } }),
@@ -218,4 +230,23 @@ export const api = {
     request<VisitSlot>(`/v1/visit-slots/${id(slotId)}`, { method: "PATCH", body }),
   visitBookings: (campaignId?: UUID, limit = 500) =>
     request<VisitBooking[]>("/v1/visit-bookings", { query: { campaign_id: campaignId, limit } }),
+
+  // Data sharing: data keys and webhooks (owners and admins)
+  dataAccessCatalogue: () => request<DataAccessCatalogue>("/v1/data-access/catalogue"),
+  dataKeys: () => request<DataKey[]>("/v1/data-keys"),
+  createDataKey: (body: DataKeyIn) => request<DataKeyCreated>("/v1/data-keys", { method: "POST", body }),
+  revokeDataKey: (keyId: UUID) => request<DataKey>(`/v1/data-keys/${id(keyId)}`, { method: "DELETE" }),
+  webhookEndpoints: () => request<WebhookEndpoint[]>("/v1/webhook-endpoints"),
+  createWebhookEndpoint: (body: WebhookEndpointIn) =>
+    request<WebhookEndpointWithSecret>("/v1/webhook-endpoints", { method: "POST", body }),
+  updateWebhookEndpoint: (endpointId: UUID, body: Partial<WebhookEndpointIn> & { enabled?: boolean }) =>
+    request<WebhookEndpoint>(`/v1/webhook-endpoints/${id(endpointId)}`, { method: "PATCH", body }),
+  rotateWebhookSecret: (endpointId: UUID) =>
+    request<WebhookEndpointWithSecret>(`/v1/webhook-endpoints/${id(endpointId)}/rotate-secret`, { method: "POST" }),
+  deleteWebhookEndpoint: (endpointId: UUID) =>
+    request<void>(`/v1/webhook-endpoints/${id(endpointId)}`, { method: "DELETE" }),
+  testWebhookEndpoint: (endpointId: UUID) =>
+    request<WebhookTestResult>(`/v1/webhook-endpoints/${id(endpointId)}/test`, { method: "POST" }),
+  webhookDeliveries: (endpointId: UUID) =>
+    request<WebhookDelivery[]>(`/v1/webhook-endpoints/${id(endpointId)}/deliveries`, { query: { limit: 50 } }),
 };

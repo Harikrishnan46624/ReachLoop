@@ -146,6 +146,24 @@ async def test_a_refused_call_names_the_fields_but_not_their_values():
     assert "HTTP 422" in str(refused.value) and "body.user_config.user_phone_number" in str(refused.value)
     assert "9810000001" not in str(refused.value)
 
+    def undeclared(request: httpx.Request) -> httpx.Response:
+        details = (
+            "Agent variables '{'opening_line'}' not found in app 'REACHLOOP-9810000001' for +91 98100 00001"
+        )
+        error = {"message": "(422) Invalid Parameter", "code": 422, "data": {"details": details}}
+        return httpx.Response(422, json={"error": error})
+
+    with pytest.raises(SarvamCallError) as refused:
+        await client(undeclared).place_call(context(), TOKEN)
+    reason = str(refused.value)
+    assert "Invalid Parameter" in reason and "'opening_line'" in reason and "not found" in reason
+    assert "9810000001" not in reason and "98100" not in reason and "<number>" in reason
+
+    for status, account in ((401, True), (402, True), (403, True), (422, False), (500, False)):
+        with pytest.raises(SarvamCallError) as refused:
+            await client(lambda _, code=status: httpx.Response(code, json={})).place_call(context(), TOKEN)
+        assert refused.value.account_refused is account
+
     with pytest.raises(SarvamCallError, match="no attempt_id"):
         await client(lambda _: httpx.Response(200, json={})).place_call(context(), TOKEN)
 

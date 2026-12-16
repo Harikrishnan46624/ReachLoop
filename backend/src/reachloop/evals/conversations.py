@@ -320,18 +320,28 @@ class LiveAgent:
             "max_tokens": self.route.max_output_tokens,
         }
         last: Exception | None = None
-        for attempt in range(self.route.retries + 1):
+        # A rate limit says nothing about the prompt, so it is waited out rather than scored as a
+        # failed scenario: back-to-back runs on 16 December 2026 lost most scenarios to HTTP 429.
+        for attempt in range(max(self.route.retries + 1, RATE_LIMIT_TRIES)):
             started = time.perf_counter()
             try:
                 response = await self._client.post(self._url, json=body, headers=self._headers)
             except httpx.TransportError as exc:
                 last = exc
+                if attempt >= self.route.retries:
+                    break
                 await asyncio.sleep(1 + attempt)
                 continue
             if response.status_code in (401, 403):
                 raise ProviderRejected(f"HTTP {response.status_code}: {_error_code(response)}")
-            if response.status_code == 429 or response.status_code >= 500:
+            if response.status_code == 429 and _error_code(response) != "insufficient_quota_error":
+                last = RuntimeError("HTTP 429")
+                await asyncio.sleep(_rate_limit_wait(response, attempt))
+                continue
+            if response.status_code >= 500 or response.status_code == 429:
                 last = RuntimeError(f"HTTP {response.status_code}")
+                if attempt >= self.route.retries:
+                    break
                 await asyncio.sleep(1 + attempt)
                 continue
             response.raise_for_status()
@@ -720,6 +730,17 @@ def summarise(
             f"stock phrase rate {report.stock_phrase_rate} is above {gate['stock_phrase_rate']}"
         )
     return report
+
+
+RATE_LIMIT_TRIES = 7
+
+
+def _rate_limit_wait(response: httpx.Response, attempt: int) -> float:
+    """Sarvam's retry-after when it gives one, else 2, 4, 8 ... seconds, at most 30."""
+    try:
+        return min(max(float(response.headers["retry-after"]), 1.0), 30.0)
+    except KeyError, ValueError:
+        return min(2.0 ** (attempt + 1), 30.0)
 
 
 async def run_eval(

@@ -1,7 +1,7 @@
 # Reactivation template: bring back families who enquired in an earlier season or went quiet.
 # Times are quoted: unquoted 10:00 is a base-60 integer in YAML 1.1.
 #
-# 1.0.0: built on admissions 1.6.0. People are added from the People page (POST
+# 1.0.0: built on admissions 1.7.0. People are added from the People page (POST
 # /v1/campaigns/{id}/people), not uploaded. Their enquiries are usually older than the 7-day
 # enquiry period, so they may not be called on the enquiry alone: the campaign writes first on
 # WhatsApp (first_touch, call_only_if_asked) and calls only those who tap "Talk to a counsellor" (a call-me-back), which

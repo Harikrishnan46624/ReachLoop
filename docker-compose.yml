@@ -71,6 +71,7 @@ services:
       - "8000:8000"
     volumes:
       - objects:/app/var/objects
+      - logs:/app/var/logs
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
       interval: 10s
@@ -88,6 +89,7 @@ services:
     environment: *backend-env
     volumes:
       - objects:/app/var/objects
+      - logs:/app/var/logs
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -98,6 +100,8 @@ services:
     command: ["reachloop-dialler"]
     env_file: [{path: .env, required: false}]
     environment: *backend-env
+    volumes:
+      - logs:/app/var/logs
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -116,3 +120,6 @@ services:
 volumes:
   pgdata:
   objects:
+  # Each process's JSON Lines logs (api.jsonl, worker.jsonl, dialler.jsonl), kept across redeploys.
+  # docker compose run --rm api reachloop logs summary
+  logs:

@@ -1,6 +1,6 @@
 # Spec: visit-to-admission tracking
 
-**Status:** Built 16 December 2026 on branch `feature/growth-savings` (rule v1 attribution, attendance, admission stages, the sheet import, funnel and costs). The data-API events and resource wait for the data-sharing API to merge. See [Growth and savings](../guides/growth-and-savings.md).
+**Status:** Built 16 December 2026 on branch `feature/growth-savings` (rule v1 attribution, attendance, admission stages, the sheet import, funnel and costs). The data-API events and resource are still to be added. See [Growth and savings](../guides/growth-and-savings.md).
 **Area:** Visits, People, Campaign results, Data API
 **Depends on:** The data-sharing API (migration 0014, not yet committed)
 

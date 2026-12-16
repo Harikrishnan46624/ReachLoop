@@ -276,10 +276,44 @@ async def test_provider_errors_say_whether_to_retry(status, body, code, retryabl
     ],
 )
 async def test_unusable_replies_are_errors(choice, code, retryable):
-    provider = http_provider(lambda _: httpx.Response(200, json={"choices": [choice], "usage": {}}))
+    usage = {"prompt_tokens": 120, "completion_tokens": 40}
+    provider = http_provider(lambda _: httpx.Response(200, json={"choices": [choice], "usage": usage}))
     with pytest.raises(ProviderError) as caught:
         await _complete(provider)
     assert (caught.value.code, caught.value.retryable) == (code, retryable)
+    # They are billed all the same, so the tokens travel with the error.
+    assert (caught.value.usage.input_tokens, caught.value.usage.output_tokens) == (120, 40)
+
+
+PADDING = "\n  " * 400
+
+
+@pytest.mark.parametrize(
+    ("content", "outcome"),
+    [
+        # A finished object, then whitespace to the limit: that object is the answer.
+        (
+            '{"label": "lead", "fields": {"visitors": 2}}' + PADDING,
+            {"label": "lead", "fields": {"visitors": 2}},
+        ),
+        # Whitespace in the middle of the object: chance, so it is asked again.
+        ('{"label": "lead", "fields": {"visitors": 2' + PADDING, ("truncated", True)),
+        # Cut off in its words: too long for the budget, asking again will not help.
+        ('{"label": "lead", "summary": "the parent said that', ("truncated", False)),
+    ],
+)
+async def test_a_reply_cut_off_at_the_limit_is_kept_retried_or_refused(content, outcome):
+    choice = {"message": {"content": content}, "finish_reason": "length"}
+    usage = {"prompt_tokens": 900, "completion_tokens": 2000}
+    provider = http_provider(lambda _: httpx.Response(200, json={"choices": [choice], "usage": usage}))
+    if isinstance(outcome, dict):
+        reply = await _complete(provider)
+        assert json.loads(reply.content) == outcome and reply.usage.output_tokens == 2000
+        return
+    with pytest.raises(ProviderError) as caught:
+        await _complete(provider)
+    assert (caught.value.code, caught.value.retryable) == outcome
+    assert caught.value.usage.output_tokens == 2000
 
 
 async def test_network_failures_are_retryable():

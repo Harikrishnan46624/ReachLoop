@@ -37,17 +37,17 @@ export function SignIn() {
           </p>
         </div>
         <form onSubmit={(event) => void submit(event)} className="rounded-card border border-rule bg-paper p-6 sm:p-8">
-          <h1 className="text-lg font-semibold text-ink">Sign in to your workspace</h1>
+          <h1 className="text-lg font-semibold text-ink">Sign in to ReachLoop</h1>
           {notice && (
             <Notice tone="amber" className="mt-4">
               {notice}
             </Notice>
           )}
           <Field
-            label="Workspace API key"
+            label="API key"
             htmlFor="api-key"
             className="mt-4"
-            hint="An admin creates keys with the create-api-key command. The key decides what you can see and do."
+            hint="Your workspace key (rl_…) from your admin decides what you can see and do. Platform admins sign in with their platform key (rlp_…)."
           >
             <Input
               id="api-key"

@@ -1,7 +1,7 @@
 // People: everyone in a campaign and the step each has reached, beside one person's whole journey.
 // The list's filters live in the address, so a view can be shared and Back returns to it.
 
-import { ChevronLeft, ChevronRight, Search, Users } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, TriangleAlert, Users } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { STAGE_LABELS, useCounsellors } from "../../api/growth";
@@ -72,6 +72,7 @@ function PersonRow({ row, selected, search }: { row: JourneyRow; selected: boole
             <span className="text-xs font-medium text-ink-2">{stage.label}</span>
           </span>
           <span className="flex items-center gap-1">
+            {row.heavy_use && <Badge tone="red">Heavy use</Badge>}
             {row.opted_out && <Badge tone="red">Opted out</Badge>}
             <AdmissionBadge stage={row.admission_stage} />
             <LeadBadge tier={row.lead_tier} score={row.lead_score} />
@@ -113,6 +114,7 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
   const funnelParam = params.get("funnel");
   const funnelGroup = campaignId && isFunnelGroup(funnelParam) ? funnelParam : undefined;
   const counsellors = useCounsellors();
+  const heavy = params.get("heavy") === "1";
   const offset = Math.max(0, Number(params.get("from") ?? 0) || 0);
   const q = params.get("q") ?? "";
   const [typed, setTyped] = useState(q);
@@ -144,6 +146,7 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
   const people = useContacts({
     campaign_id: campaignId,
     stage,
+    heavy_use: heavy || undefined,
     q: q || undefined,
     lead_tier: leadTier,
     admission_stage: admissionStage,
@@ -152,6 +155,7 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
     limit: PAGE,
     offset,
   });
+  const heavyCount = people.data?.heavy_use_count ?? 0;
   const data = people.data;
   const total = data ? Object.values(data.stage_counts).reduce((a, b) => a + b, 0) : 0;
 
@@ -265,6 +269,18 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
             />
           ))}
         </div>
+        {(heavyCount > 0 || heavy) && (
+          <div role="group" aria-label="Warnings">
+            <StageChip
+              label="Heavy use"
+              title="People whose own calls to your line or WhatsApp messages to the assistant reached a limit"
+              count={heavyCount}
+              active={heavy}
+              warn
+              onClick={() => set({ heavy: heavy ? undefined : "1", from: undefined })}
+            />
+          </div>
+        )}
       </div>
 
       <div className={cn("min-h-0 flex-1 overflow-y-auto", people.isPlaceholderData && "opacity-60")}>
@@ -290,9 +306,13 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
         ) : (
           <EmptyState
             icon={<Users />}
-            title={q || stage || leadTier || admissionStage || counsellorId ? "Nobody matches" : "No people yet"}
+            title={
+              q || stage || heavy || leadTier || admissionStage || counsellorId || funnelGroup
+                ? "Nobody matches"
+                : "No people yet"
+            }
           >
-            {q || stage || leadTier || admissionStage || counsellorId
+            {q || stage || heavy || leadTier || admissionStage || counsellorId || funnelGroup
               ? "Try another name, the last four digits of the number, or a different step."
               : "People appear here when a contact list is imported into a campaign."}
           </EmptyState>
@@ -355,14 +375,18 @@ function StageChip({
   title,
   count,
   active,
+  warn = false,
   onClick,
 }: {
   label: string;
   title?: string;
   count: number;
   active: boolean;
+  /** A warning rather than a step: tinted red while it has people in it. */
+  warn?: boolean;
   onClick: () => void;
 }) {
+  const alarm = warn && count > 0 && !active;
   return (
     <button
       type="button"
@@ -374,11 +398,16 @@ function StageChip({
         "ring-1 ring-inset transition-colors duration-(--dur-micro)",
         active
           ? "bg-accent text-accent-ink ring-accent"
-          : "bg-paper text-ink-2 ring-rule hover:bg-paper-2 hover:text-ink active:bg-paper-3",
+          : alarm
+            ? "bg-error-soft text-error ring-error/30 hover:ring-error/60"
+            : "bg-paper text-ink-2 ring-rule hover:bg-paper-2 hover:text-ink active:bg-paper-3",
       )}
     >
+      {warn && <TriangleAlert className="size-3" aria-hidden />}
       {label}
-      <span className={cn("tabular-nums", active ? "text-accent-ink/80" : "text-muted")}>{formatCount(count)}</span>
+      <span className={cn("tabular-nums", active ? "text-accent-ink/80" : alarm ? "text-error" : "text-muted")}>
+        {formatCount(count)}
+      </span>
     </button>
   );
 }

@@ -278,6 +278,30 @@ async def test_a_run_is_approved_then_the_agent_books_a_visit_and_the_call_is_bi
     assert stopped.json()["status"] == "stopped"
 
 
+async def test_the_dialler_pauses_the_run_when_the_provider_refuses_the_account(
+    campaign, client, admin_db, make_dialler
+):
+    workspace_id, key, campaign_id, _ = campaign
+    h = auth(key)
+    await credit(admin_db, workspace_id, "100", "invoice-4")
+    assert (await client.post(f"/v1/campaigns/{campaign_id}/runs", headers=h)).status_code == 201
+
+    dialler, dispatcher = make_dialler(fail=True)
+    dispatcher.account_refused = True
+    report = await dialler.tick()
+    assert "calling_service_unavailable" in report.paused
+
+    [run] = await rows(admin_db, workspace_id, CampaignRun)
+    assert (run.status, run.pause_reason) == ("paused", "calling_service_unavailable")
+    # Every attempt opened in that tick is closed as our failure, and no contact loses one.
+    attempts = await rows(admin_db, workspace_id, CallAttempt)
+    assert attempts and {a.system_outcome for a in attempts} == {"platform_failure"}
+    assert {link.attempts for link in await rows(admin_db, workspace_id, CampaignContact)} == {0}
+    # Nothing more is tried until a person resumes the run.
+    await dialler.tick()
+    assert len(await rows(admin_db, workspace_id, CallAttempt)) == len(attempts)
+
+
 async def test_the_dialler_recovers_lost_calls_and_pauses_when_credits_run_out(
     campaign, client, admin_db, app_container, make_dialler
 ):

@@ -49,9 +49,7 @@ async def test_the_prompt_gets_the_turn_as_production_builds_it():
 
 
 async def test_a_wrong_action_and_call_time_fail():
-    run = await run_case(
-        "call_with_time", action="schedule_call", call_at={"date": "2026-12-09", "time": "10:00"}
-    )
+    run = await run_case("call_with_time", action="schedule_call", call_at="2026-12-09 10:00")
     assert run.call_time_ok is False and not run.passed
     run = await run_case("brochure", action="none")
     assert not run.action_ok and any("expected send_brochure" in f for f in run.failures)

@@ -43,7 +43,14 @@ The scenarios cover a visit booking, a fee in the knowledge pack, a fee not in i
 
 ## Current state
 
-- Every suite passes in offline mode.
-- None has passed a live run.
-- No baselines exist yet: the analyser's `baseline.json` and the first live conversation and retrieval reports will come from the first live runs.
+The first full live runs were on 16 December 2026. Every suite passes in offline mode.
+
+| Suite | Live result | What it means |
+| --- | --- | --- |
+| Conversations | `voice_agent` 1.4.0 passed the gate in one of two runs, with 96% of scenarios passing in both. 1.3.0 passed no run: 2–7% of its replies used stock phrases. 1.4.0 is now the default | Both versions once repeated the caller's injected figure while refusing it ("I don't have a 40 percent discount"). The scorer counts that as an unsourced figure |
+| Analyser | Prompt 1.0.0 scored 89–94% label accuracy, at the 90% gate, with every answer valid. 1.1.0 was no better and matched fields worse | The repeated miss is the "unclear" calls (a dropped call, a child answering), labelled "not a lead". No baseline is written until a run passes |
+| WhatsApp assistant | Prompt 1.4.0, now the default, scored 100%, 89% and 89% at temperature 0.1 and passed the gate in two of three runs; the third missed only on action accuracy (89.5% against 90%). 1.2.0 scored 63–89% and 1.3.0 74–79% | 1.4.0 treats the call script as background, puts the language rule first and states the actions as an ordered decision. Its remaining misses are single actions, such as offering visit times when a hostel question needs none, and Hinglish replies labelled `en-IN` |
+| Retrieval | Not run | Needs the BGE-M3 embeddings server |
+
+- Run suites one after another: running them in parallel hits Sarvam's rate limit. The conversation suite now waits out an HTTP 429 instead of failing the scenario.
 - The Hindi and Malayalam cases need native-speaker review.

@@ -11,6 +11,7 @@ REWRITES = [
     ("voice_agent", "1.3.0", "1.4.0"),
     ("voice_agent_inbound", "1.2.0", "1.3.0"),
     ("whatsapp_assistant", "1.2.0", "1.3.0"),
+    ("whatsapp_assistant", "1.2.0", "1.4.0"),
     ("call_analyser", "1.0.0", "1.1.0"),
 ]
 

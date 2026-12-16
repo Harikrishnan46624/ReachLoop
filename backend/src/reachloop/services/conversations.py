@@ -28,9 +28,9 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import exists, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -67,7 +67,7 @@ from reachloop.security.crypto import FieldCipher
 from reachloop.services.agent_calls import SLOT_LEAD_TIME
 from reachloop.services.calls import load_spec
 from reachloop.services.common import Actor, audit
-from reachloop.services.contact_memory import contents_text, record_turn
+from reachloop.services.contact_memory import contents_kind, contents_text, record_turn
 from reachloop.services.lead_scores import rescore
 
 logger = logging.getLogger("reachloop.whatsapp")
@@ -101,12 +101,36 @@ class Campus(_Profile):
     longitude: float | None = Field(None, ge=-180, le=180)
 
 
+MAX_DOCUMENTS = 20
+
+
+class SharedDocument(_Profile):
+    """A document a counsellor can send from the console: a fee sheet, a hostel guide, a form."""
+
+    name: str = Field(min_length=1, max_length=60)
+    url: str = Field(pattern=HTTPS_URL)
+
+    @property
+    def filename(self) -> str:
+        name = fit(self.name, 236)
+        return name if name.lower().endswith(".pdf") else f"{name}.pdf"
+
+
 class WhatsAppProfile(_Profile):
     """What the conversation can share: kept in the workspace's settings."""
 
     website_url: str | None = Field(None, pattern=HTTPS_URL)
     brochure_url: str | None = Field(None, pattern=HTTPS_URL)
     campus: Campus = Campus()
+    # More documents for counsellors to send by hand; the brochure above is the one buttons send.
+    documents: tuple[SharedDocument, ...] = Field((), max_length=MAX_DOCUMENTS)
+
+    @model_validator(mode="after")
+    def _distinct_names(self) -> WhatsAppProfile:
+        names = [d.name.strip().lower() for d in self.documents]
+        if len(set(names)) != len(names):
+            raise ValueError("two documents have the same name")
+        return self
 
     @property
     def pin(self) -> tuple[float, float] | None:
@@ -141,6 +165,7 @@ async def save_profile(
             "website": profile.website_url is not None,
             "brochure": profile.brochure_url is not None,
             "pin": profile.pin is not None,
+            "documents": len(profile.documents),
         },
     )
     return profile
@@ -503,8 +528,17 @@ class Conversation:
     async def _queue(self, session: AsyncSession, talk: Talk, answer: _Answer) -> None:
         await self.queue(session, talk, answer, key=f"wa-reply:{talk.ref}")
 
-    async def queue(self, session: AsyncSession, talk: Talk, answer: Answer, *, key: str) -> None:
-        """Queue the answer as one whatsapp_reply job and write it to the contact's timeline."""
+    async def queue(
+        self,
+        session: AsyncSession,
+        talk: Talk,
+        answer: Answer,
+        *,
+        key: str,
+        speaker: Literal["assistant", "counsellor"] = "assistant",
+    ) -> None:
+        """Queue the answer as one whatsapp_reply job and write it to the contact's timeline, where
+        the assistant and the voice agent read it back. A counsellor's message is written as theirs."""
         key = key[:200]
         if talk.cipher is not None:
             await record_turn(
@@ -514,8 +548,8 @@ class Conversation:
                 contact_id=talk.contact.id,
                 campaign_id=talk.campaign_id,
                 channel="whatsapp",
-                speaker="assistant",
-                kind="reply",
+                speaker=speaker,
+                kind=contents_kind(answer.contents),
                 text=contents_text(answer.contents),
                 at=talk.now,
                 source_ref=key,

@@ -345,7 +345,11 @@ class AgentCallService:
                     passages, cached = found.passages, found.cached
                     await session.execute(text("SET LOCAL statement_timeout TO DEFAULT"))
             except DBAPIError as exc:
-                logger.warning("knowledge lookup failed: %s", type(exc.orig).__name__)
+                logger.warning(
+                    "knowledge lookup failed: %s",
+                    type(exc.orig).__name__,
+                    extra={"event": "agent.knowledge_lookup_failed", "reason": type(exc.orig).__name__},
+                )
                 passages = []
             # Outside the savepoint, so a cancelled search query does not undo the line.
             if not cached:
@@ -752,6 +756,12 @@ class AgentCallService:
                 attempt.id,
                 payload.duration,
                 spec_stop,
+                extra={
+                    "event": "call.over_limit",
+                    "attempt_id": attempt.id,
+                    "duration_s": payload.duration,
+                    "hard_stop_s": spec_stop,
+                },
             )
         if awaiting_result(attempt):
             audit(
@@ -851,7 +861,11 @@ class AgentCallService:
                 async with session.begin_nested():  # a fault here never loses the call's result
                     await self._check_figures(session, attempt, result.transcript, now=now)
             except Exception:
-                logger.exception("figure check failed for attempt %s", attempt.id)
+                logger.exception(
+                    "figure check failed for attempt %s",
+                    attempt.id,
+                    extra={"event": "call.figure_check_error", "attempt_id": attempt.id},
+                )
         return attempt
 
     async def _record_usage(self, session: AsyncSession, attempt: CallAttempt, usage: UsageReport) -> None:

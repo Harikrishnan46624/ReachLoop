@@ -8,6 +8,7 @@ import {
   CheckCheck,
   ChevronDown,
   Clock,
+  FileText,
   ListTodo,
   MessageCircle,
   Pause,
@@ -15,25 +16,42 @@ import {
   PhoneIncoming,
   Play,
   RefreshCw,
+  Send,
   TriangleAlert,
   UserPlus,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { api } from "../../api/endpoints";
-import { isForbidden, keys, useContactJourney, useConversation } from "../../api/queries";
+import { isForbidden, keys, useContactJourney, useConversation, useWhatsappProfile } from "../../api/queries";
 import type {
   ContactJourney,
   Conversation,
   ConversationTurn,
+  HeavyUse,
   JourneyCall,
+  JourneyCosts,
   JourneyMessage,
   MessageStatus,
+  UsageMeasure,
 } from "../../api/types";
 import { ErrorBox, useToast } from "../../components/feedback";
 import { AdmissionBadge, LeadBadge } from "../../components/growth";
 import { TranscriptLoader } from "../../components/Transcript";
-import { Badge, Button, Card, CardBody, CardHeader, Notice, Spinner, StatusBadge } from "../../components/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  Checkbox,
+  Field,
+  Notice,
+  Select,
+  Spinner,
+  StatusBadge,
+  Textarea,
+} from "../../components/ui";
 import { cn } from "../../lib/cn";
 import {
   actorName,
@@ -41,6 +59,7 @@ import {
   formatDateTime,
   formatDayMonth,
   formatDuration,
+  formatInr,
   formatRelative,
   formatTime,
   humanize,
@@ -182,6 +201,7 @@ function CallEntry({
             {formatDateTime(call.started_at)}
             {call.duration_seconds ? ` · ${formatDuration(call.duration_seconds)}` : ""}
             {call.band ? ` · ${humanize(call.band)}` : ""}
+            {Number(call.cost_inr) > 0 ? ` · ${formatInr(call.cost_inr)}` : ""}
           </span>
         </div>
         <div className="px-4 pt-2 pb-3">
@@ -335,7 +355,10 @@ function MessageEntry({ message, focused }: { message: JourneyMessage; focused: 
         <Badge tone={failed ? "red" : message.status === "read" || message.status === "replied" ? "blue" : "gray"}>
           {humanize(message.status)}
         </Badge>
-        <span className="text-xs text-muted">{formatDateTime(message.created_at)}</span>
+        <span className="text-xs text-muted">
+          {formatDateTime(message.created_at)}
+          {Number(message.cost_inr) > 0 ? ` · ${formatInr(message.cost_inr)}` : ""}
+        </span>
       </div>
       {message.error && <p className="mt-1 text-xs text-error">{humanize(message.error)}</p>}
     </Rail>
@@ -427,6 +450,53 @@ function Timeline({
 
 // --- Side panel ------------------------------------------------------------------------------
 
+function CostPanel({ costs }: { costs: JourneyCosts }) {
+  const lines = [
+    {
+      label: "Calls",
+      amount: costs.calls_inr,
+      detail:
+        costs.calls === 0
+          ? "No calls yet"
+          : `${costs.calls_charged} of ${costs.calls} ${costs.calls === 1 ? "call" : "calls"} charged` +
+            (costs.connected_seconds ? ` · ${formatDuration(costs.connected_seconds)}` : ""),
+    },
+    {
+      label: "WhatsApp",
+      amount: costs.whatsapp_inr,
+      detail:
+        costs.messages === 0
+          ? "No messages yet"
+          : `${costs.messages_charged} of ${costs.messages} ${costs.messages === 1 ? "message" : "messages"} charged`,
+    },
+  ];
+  return (
+    <Card>
+      <CardHeader title="Cost" />
+      <CardBody className="space-y-3 text-sm">
+        <dl className="space-y-3">
+          {lines.map((line) => (
+            <div key={line.label} className="flex items-baseline justify-between gap-3">
+              <dt className="text-ink-2">
+                {line.label}
+                <span className="block text-xs text-muted">{line.detail}</span>
+              </dt>
+              <dd className="font-medium text-ink tabular-nums">{formatInr(line.amount)}</dd>
+            </div>
+          ))}
+          <div className="flex items-baseline justify-between gap-3 border-t border-rule pt-3">
+            <dt className="font-medium text-ink">Total</dt>
+            <dd className="text-base font-semibold text-ink tabular-nums">{formatInr(costs.total_inr)}</dd>
+          </div>
+        </dl>
+        <p className="text-xs text-muted">
+          Charged to your credits. Unanswered calls, failed messages and replies inside the 24-hour window are free.
+        </p>
+      </CardBody>
+    </Card>
+  );
+}
+
 function About({ journey }: { journey: ContactJourney }) {
   const c = journey.contact;
   const fields = Object.entries(c.fields).filter(([, v]) => v !== null && v !== "");
@@ -477,10 +547,10 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function AssistantPanel({ contactId, conversation }: { contactId: string; conversation: Conversation }) {
+function useAssistantToggle(contactId: string) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const toggle = useMutation({
+  return useMutation({
     mutationFn: (paused: boolean) => api.setAssistant(contactId, paused),
     onSuccess: (updated) => {
       queryClient.setQueryData(keys.conversation(contactId), updated);
@@ -488,6 +558,94 @@ function AssistantPanel({ contactId, conversation }: { contactId: string; conver
     },
     onError: (error) => toast(isForbidden(error) ? "Your role cannot pause the assistant." : error.message, "error"),
   });
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Warns when the person's own calls to the line or messages to the assistant reach a limit. */
+function HeavyUseWarning({
+  usage,
+  contactId,
+  conversation,
+}: {
+  usage: HeavyUse;
+  contactId: string;
+  conversation: Conversation | undefined;
+}) {
+  const toggle = useAssistantToggle(contactId);
+  const windows = [
+    { label: "Last 24 hours", w: usage.last_24h },
+    { label: "Last 7 days", w: usage.last_7d },
+  ].filter(({ w }) => w.over.length > 0);
+  return (
+    <section
+      aria-label="Heavy use warning"
+      className="flex flex-wrap items-start justify-between gap-4 rounded-card bg-error-soft px-5 py-4"
+    >
+      <div className="min-w-0 space-y-2 text-sm">
+        <h3 className="flex items-center gap-2 font-semibold text-error">
+          <TriangleAlert className="size-4" aria-hidden /> Heavy use: check this person
+        </h3>
+        <ul className="space-y-1 text-ink">
+          {windows.map(({ label, w }) => {
+            const measures: { key: UsageMeasure; text: string; limit: string }[] = [
+              { key: "calls_in", text: `${plural(w.calls_in, "call")} to your line`, limit: `${w.limits.calls_in}` },
+              {
+                key: "call_minutes",
+                text: `${formatDuration(w.call_seconds)} on calls`,
+                limit: `${w.limits.call_minutes} min`,
+              },
+              {
+                key: "messages",
+                text: `${plural(w.messages, "WhatsApp message")} sent`,
+                limit: `${w.limits.messages}`,
+              },
+            ];
+            return (
+              <li key={label}>
+                <span className="font-medium">{label}: </span>
+                {measures.map((m, i) => (
+                  <span key={m.key}>
+                    {i > 0 && " · "}
+                    {w.over.includes(m.key) ? (
+                      <>
+                        <strong className="font-semibold text-error">{m.text}</strong>
+                        <span className="text-muted"> (limit {m.limit})</span>
+                      </>
+                    ) : (
+                      <span className="text-ink-2">{m.text}</span>
+                    )}
+                  </span>
+                ))}
+              </li>
+            );
+          })}
+        </ul>
+        <p className="max-w-[72ch] text-ink-2">
+          Calls they make are charged by the minute, and the assistant answers every message they send. If this is not a
+          real enquiry, pause the assistant: their messages then become tasks instead of replies. Calls to your line are
+          still answered.
+        </p>
+      </div>
+      {conversation &&
+        (conversation.assistant_paused ? (
+          <Badge tone="amber">Assistant paused</Badge>
+        ) : (
+          <Button
+            size="sm"
+            icon={<Pause className="size-3.5" />}
+            loading={toggle.isPending}
+            onClick={() => toggle.mutate(true)}
+          >
+            Pause the assistant
+          </Button>
+        ))}
+    </section>
+  );
+}
+
+function AssistantPanel({ contactId, conversation }: { contactId: string; conversation: Conversation }) {
+  const toggle = useAssistantToggle(contactId);
   const notes = conversation.memory;
   const empty = !notes.summary && !notes.facts.length && !notes.open_items.length && !notes.next_step;
   return (
@@ -518,6 +676,25 @@ function AssistantPanel({ contactId, conversation }: { contactId: string; conver
         </div>
         {conversation.last_inbound_at && (
           <p className="text-xs text-muted">Last wrote {formatRelative(conversation.last_inbound_at)}</p>
+        )}
+        {conversation.documents_sent.length > 0 && (
+          <div>
+            <h3 className="mb-1 text-xs font-medium text-muted">Sent to them</h3>
+            <ul className="space-y-1">
+              {conversation.documents_sent.map((d) => (
+                <li key={`${d.at}-${d.name}`} className="flex items-start gap-1.5 text-ink-2">
+                  <FileText className="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden />
+                  <span className="min-w-0 break-words">
+                    {d.name}{" "}
+                    <span className="text-xs text-muted">
+                      {formatDayMonth(d.at)} · {d.by === "counsellor" ? "counsellor" : "assistant"}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1 text-xs text-muted">The assistant and the call agent know these were sent.</p>
+          </div>
         )}
         {empty ? (
           <p className="text-muted">No notes yet. They are written after a call or a WhatsApp exchange.</p>
@@ -557,6 +734,155 @@ function AssistantPanel({ contactId, conversation }: { contactId: string; conver
         )}
       </CardBody>
     </Card>
+  );
+}
+
+// --- Replying as a counsellor ----------------------------------------------------------------
+
+const BROCHURE = "brochure";
+const TEXT_MAX = 4096;
+
+const newRef = () => crypto.randomUUID();
+
+/** Send the person a WhatsApp message by hand: what the assistant could not answer, or a document. */
+function ReplyBox({ journey, conversation }: { journey: ContactJourney; conversation: Conversation }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const profile = useWhatsappProfile();
+  const contactId = journey.contact.id;
+  const [text, setText] = useState("");
+  const [document, setDocument] = useState("");
+  const openReplies = journey.tasks.filter(
+    (t) => t.kind === "reply" && (t.status === "open" || t.status === "acknowledged"),
+  ).length;
+  const [doneTasks, setDoneTasks] = useState(true);
+  // One id per message written, so a second click or a retry after a lost answer sends it once.
+  const ref = useRef(newRef());
+
+  const library = useMemo(() => {
+    const p = profile.data;
+    const options: { key: string; label: string }[] = [];
+    if (p?.brochure_url) options.push({ key: BROCHURE, label: "Brochure" });
+    for (const d of p?.documents ?? []) options.push({ key: `doc:${d.name}`, label: d.name });
+    return options;
+  }, [profile.data]);
+  const sentNames = new Set(conversation.documents_sent.map((d) => d.name.toLowerCase()));
+  const wasSent = (label: string) =>
+    [...sentNames].some((n) => n === `${label.toLowerCase()}.pdf` || n.endsWith(`${label.toLowerCase()}.pdf`));
+
+  const send = useMutation({
+    mutationFn: () =>
+      api.sendWhatsapp(contactId, {
+        text: text.trim() || null,
+        document: document || null,
+        client_ref: ref.current,
+        done_tasks: openReplies > 0 && doneTasks,
+      }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(keys.conversation(contactId), updated);
+      void queryClient.invalidateQueries({ queryKey: keys.contact(contactId), exact: true });
+      setText("");
+      setDocument("");
+      ref.current = newRef();
+      toast("Sent. The assistant and the call agent will know about it.");
+      // The worker sends within seconds: refresh once to show the delivery ticks.
+      window.setTimeout(() => void queryClient.invalidateQueries({ queryKey: keys.conversation(contactId) }), 5000);
+    },
+    onError: (error) => toast(isForbidden(error) ? "Your role cannot send WhatsApp messages." : error.message, "error"),
+  });
+
+  if (journey.contact.opted_out_at) {
+    return (
+      <Notice tone="red" className="mt-6">
+        They opted out, so no WhatsApp messages can be sent.
+      </Notice>
+    );
+  }
+  if (!conversation.whatsapp_window_open) {
+    return (
+      <Notice tone="amber" className="mt-6">
+        <span className="font-medium">You can reply on WhatsApp once they write to you.</span> They have not written in
+        the last 24 hours, and until they do WhatsApp allows only approved templates. Call them instead, or wait for
+        their message.
+      </Notice>
+    );
+  }
+  const empty = !text.trim() && !document;
+  return (
+    <section aria-labelledby="reply-title" className="mt-6 rounded-card border border-rule bg-paper p-4">
+      <h3 id="reply-title" className="flex items-center gap-2 text-sm font-semibold text-ink">
+        <MessageCircle className="size-4 text-success" aria-hidden /> Reply on WhatsApp as a counsellor
+      </h3>
+      <p className="mt-1 text-xs text-muted">
+        For questions the assistant could not answer. It goes from the number they wrote to, and the assistant and the
+        call agent read it before their next reply or call.
+        {conversation.assistant_paused ? "" : " The assistant stays on: pause it if you want to take over."}
+      </p>
+      <form
+        className="mt-3 space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!empty) send.mutate();
+        }}
+      >
+        <Field label="Message" htmlFor="reply-text" hint={`${text.length} / ${TEXT_MAX}`}>
+          <Textarea
+            id="reply-text"
+            value={text}
+            maxLength={TEXT_MAX}
+            rows={3}
+            placeholder="Type your answer…"
+            onChange={(e) => setText(e.target.value)}
+          />
+        </Field>
+        <Field
+          label="Attach a document"
+          htmlFor="reply-document"
+          hint={
+            library.length === 0 ? (
+              <>
+                No documents yet. An admin can add the brochure and others in{" "}
+                <Link to="/settings" className="font-medium text-accent-strong hover:underline">
+                  Settings
+                </Link>
+                .
+              </>
+            ) : document && text.trim().length > 0 && text.trim().length <= 1024 ? (
+              "Your message goes as the document's caption."
+            ) : undefined
+          }
+        >
+          <Select
+            id="reply-document"
+            value={document}
+            disabled={library.length === 0}
+            onChange={(e) => setDocument(e.target.value)}
+          >
+            <option value="">No document</option>
+            {library.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
+                {wasSent(o.label) || (o.key === BROCHURE && [...sentNames].some((n) => n.endsWith("brochure.pdf")))
+                  ? " (sent before)"
+                  : ""}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {openReplies > 0 && (
+          <Checkbox
+            checked={doneTasks}
+            onChange={(e) => setDoneTasks(e.target.checked)}
+            label={`Mark their ${openReplies === 1 ? "open reply task" : `${openReplies} open reply tasks`} done`}
+          />
+        )}
+        <div className="flex justify-end">
+          <Button type="submit" variant="primary" icon={<Send />} loading={send.isPending} disabled={empty}>
+            Send
+          </Button>
+        </div>
+      </form>
+    </section>
   );
 }
 
@@ -670,6 +996,8 @@ export function JourneyView({ contactId }: { contactId: string }) {
         </Button>
       </header>
 
+      {data.usage.heavy && <HeavyUseWarning usage={data.usage} contactId={contactId} conversation={convo} />}
+
       <section aria-label="Journey steps">
         <Steps steps={steps} onPick={pick} />
         <p className="mt-2 text-xs text-muted">Select a step to jump to it below.</p>
@@ -722,12 +1050,14 @@ export function JourneyView({ contactId }: { contactId: string }) {
           ) : null}
 
           <Timeline events={events} openCalls={openCalls} toggleCall={toggleCall} focusedId={focusedId} />
+          {convo && <ReplyBox journey={data} conversation={convo} />}
           <p className="mt-6 text-xs text-muted">
             Opening a person, their messages or a transcript is recorded in the audit log.
           </p>
         </section>
 
         <aside className="space-y-6">
+          <CostPanel costs={data.costs} />
           {convo && <AssistantPanel contactId={contactId} conversation={convo} />}
           <LeadPanel journey={data} />
           <AdmissionPanel journey={data} />

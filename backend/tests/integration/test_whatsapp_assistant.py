@@ -26,6 +26,7 @@ from reachloop.db.models import (
     Task,
     UsageRecord,
 )
+from reachloop.services.assistant import _pending_messages
 from reachloop.services.contact_memory import call_memory_text
 from reachloop.worker import build_runner
 from tests.factories import NOW, answer, ist, outage, scripted_gateway
@@ -85,9 +86,9 @@ class Assisted(Chat):
     def prompt(self, index: int = -1) -> str:
         return "\n".join(m.content for m in self.provider.requests[index][1])
 
-    async def post(self, name: str, text: str, *, everywhere: bool = False) -> None:
+    async def post(self, name: str, text: str, *, everywhere: bool = False) -> str:
         """A typed message in, with no worker run: for bursts. STOP reaches `everywhere` the person
-        has had messages from, other tests' workspaces included."""
+        has had messages from, other tests' workspaces included. Returns the message's id."""
         body = {
             "id": f"wamid.in.{uuid.uuid4().hex}",
             "from": PHONES[name],
@@ -99,6 +100,7 @@ class Assisted(Chat):
         posted = await self.client.post("/v1/webhooks/whatsapp", content=raw, headers=headers)
         stored = posted.json()["stored"]
         assert stored >= 1 if everywhere else stored == 1, posted.text
+        return body["id"]
 
     async def conversation(self, name: str) -> dict:
         got = await self.client.get(
@@ -192,7 +194,7 @@ async def test_call_me_after_six_books_the_call_and_the_next_turn_remembers(chat
         said(
             "Sure, we will call you.",
             "schedule_call",
-            call_at={"date": "2026-12-08", "time": "18:00"},
+            call_at="2026-12-08 18:00",
         ),
     )
     await chat.writes(RAMESH, "What are the hostel fees?")
@@ -234,7 +236,7 @@ async def test_call_me_after_six_books_the_call_and_the_next_turn_remembers(chat
 
 
 async def test_a_time_outside_calling_hours_moves_to_the_first_allowed_one(chat):
-    chat.model(said("Of course.", "schedule_call", call_at={"date": "2026-12-08", "time": "20:30"}))
+    chat.model(said("Of course.", "schedule_call", call_at="2026-12-08 20:30"))
     [_, confirmation] = await chat.writes(RAMESH, "call me at 8:30 tonight")
     assert confirmation.body == (
         "Done! 📞 A counsellor from Greenfield Academy will call you on Wednesday 9 December, 10:00 AM."
@@ -256,6 +258,18 @@ async def test_a_burst_of_messages_gets_one_answer(chat):
     assert "Is there a school bus?" in chat.prompt() and "And hostel?" in chat.prompt()
     jobs = await rows(chat, JourneyJob, JourneyJob.kind == "assistant_turn")
     assert sorted(j.status for j in jobs) == ["done", "skipped"]
+
+
+async def test_the_person_sees_typing_then_blue_ticks_on_their_newest_message(chat):
+    chat.model(said("Yes, we have a hostel for girls."))
+    await chat.post(RAMESH, "Is there a hostel?")
+    newest = await chat.post(RAMESH, "For girls?")
+    await chat.runner.run_until_idle()
+
+    assert [r.content.body for r in chat.sender.replies] == ["Yes, we have a hostel for girls."]
+    # "typing..." as the turn starts, then read as the answer goes out: both on the newest message,
+    # which marks the earlier one read too. The superseded turn sends nothing.
+    assert [(r.message_id, r.typing) for r in chat.sender.reads] == [(newest, True), (newest, False)]
 
 
 # --- Rules around the model ------------------------------------------------------------------
@@ -296,8 +310,8 @@ async def test_a_model_outage_falls_back_to_a_counsellor(chat):
 
 async def test_an_answer_that_breaks_the_rules_is_sent_back_once(chat):
     provider = chat.model(
-        said("Sure.", "schedule_call", call_at={"date": "2026-12-07", "time": "18:00"}),
-        said("Sure.", "schedule_call", call_at={"date": "2026-12-09", "time": "18:00"}),
+        said("Sure.", "schedule_call", call_at="2026-12-07 18:00"),
+        said("Sure.", "schedule_call", call_at="2026-12-09 18:00"),
     )
     [_, confirmation] = await chat.writes(RAMESH, "call me tomorrow after 6")
     assert "Wednesday 9 December, 6:00 PM" in confirmation.body
@@ -366,7 +380,7 @@ async def test_after_a_call_whatsapp_sends_what_was_promised(chat, client):
     assert "; visit_reminder (Reminder the day before the visit, planned)" in call_prompt
 
     # Five minutes after the call the confirmation goes out: free, as Ramesh's window is open.
-    chat.clock.now += timedelta(minutes=5)
+    chat.clock.now += timedelta(minutes=10)
     sent_before = len(chat.sender.replies)
     await chat.runner.run_until_idle()
     assert chat.sender.sent == []
@@ -395,3 +409,140 @@ async def test_after_a_call_nothing_is_sent_outside_the_service_window(chat):
     assert row.version == 1 and row.last_inbound_at is None
     assert "leave reply empty" in chat.prompt()
     assert json.loads(json.dumps(job.result))["answer"] == "send_brochure"
+
+
+# --- A counsellor answers from the console ---------------------------------------------------
+
+FEE_SHEET = {"name": "Fee structure 2027", "url": "https://greenfield.example.edu/fees-2027.pdf"}
+
+
+async def test_a_counsellor_answers_what_the_assistant_could_not_and_both_agents_remember(chat, client):
+    profile = await client.put(
+        "/v1/whatsapp-profile",
+        json={"brochure_url": "https://greenfield.example.edu/brochure.pdf", "documents": [FEE_SHEET]},
+        headers=auth(chat.key),
+    )
+    assert profile.status_code == 200, profile.text
+    chat.model(
+        said("Let me ask a counsellor about that.", "handoff", handoff_reason="Sibling fee concession"),
+        said("You're welcome! Anything else I can help with?"),
+    )
+    await chat.writes(RAMESH, "Is there a sibling discount on fees?")
+    [task] = await rows(chat, Task)
+    assert task.status == "open"
+
+    ref = str(uuid.uuid4())
+    sent = await client.post(
+        f"/v1/contacts/{chat.contacts[RAMESH]}/whatsapp",
+        json={
+            "text": "Yes: 10% off tuition for the second child. Details are in the fee sheet.",
+            "document": f"doc:{FEE_SHEET['name']}",
+            "client_ref": ref,
+            "done_tasks": True,
+        },
+        headers=auth(chat.key),
+    )
+    assert sent.status_code == 200, sent.text
+    before = len(chat.sender.replies)
+    await chat.runner.run_until_idle()
+
+    # One document, the short text as its caption, from the number Ramesh wrote to.
+    [document] = [r.content for r in chat.sender.replies[before:]]
+    assert isinstance(document, DocumentReply)
+    assert (document.url, document.filename) == (FEE_SHEET["url"], "Fee structure 2027.pdf")
+    assert document.caption.startswith("Yes: 10% off tuition")
+    [task] = await rows(chat, Task)
+    assert task.status == "done" and task.completed_by is not None
+
+    conversation = await chat.conversation(RAMESH)
+    [mine] = [t for t in conversation["turns"] if t["speaker"] == "counsellor"]
+    assert (mine["kind"], mine["message_status"]) == ("document", "sent")
+    assert [(d["name"], d["by"]) for d in conversation["documents_sent"]] == [
+        ("Fee structure 2027.pdf", "counsellor")
+    ]
+
+    # Clicking Send twice sends it once.
+    again = await client.post(
+        f"/v1/contacts/{chat.contacts[RAMESH]}/whatsapp",
+        json={"text": "Yes: 10% off", "client_ref": ref},
+        headers=auth(chat.key),
+    )
+    assert again.status_code == 200
+    await chat.runner.run_until_idle()
+    assert len(chat.sender.replies) == before + 1
+
+    # The assistant's next turn sees what the counsellor said and sent.
+    await chat.writes(RAMESH, "Thank you!")
+    prompt = chat.prompt()
+    assert "WhatsApp, counsellor: [document: Fee structure 2027.pdf] Yes: 10% off tuition" in prompt
+    assert "Already sent to them on WhatsApp: Fee structure 2027.pdf (" in prompt
+    assert ", by a counsellor). Send one again only if they ask for it." in prompt
+
+    # And so does the voice agent's next call.
+    async with chat.admin_db.tenant(chat.workspace_id) as session:
+        cipher = await chat.container.keyring.cipher(session, chat.workspace_id)
+        block = await call_memory_text(
+            session, cipher, chat.contacts[RAMESH], uuid.UUID(chat.campaign_id), now=NOW + timedelta(hours=2)
+        )
+    assert "Already sent to them on WhatsApp: Fee structure 2027.pdf" in block
+
+
+async def test_a_counsellor_message_answers_pending_messages_so_the_assistant_does_not(chat, client):
+    provider = chat.model()
+    await client.put(
+        f"/v1/contacts/{chat.contacts[RAMESH]}/assistant", json={"paused": True}, headers=auth(chat.key)
+    )
+    await chat.writes(RAMESH, "Can I bring my son's report card to the visit?")
+    assert chat.sender.reads == []  # paused: grey until a counsellor answers
+    await client.put(
+        f"/v1/contacts/{chat.contacts[RAMESH]}/assistant", json={"paused": False}, headers=auth(chat.key)
+    )
+    sent = await client.post(
+        f"/v1/contacts/{chat.contacts[RAMESH]}/whatsapp",
+        json={"text": "Yes, please bring it along.", "client_ref": str(uuid.uuid4())},
+        headers=auth(chat.key),
+    )
+    assert sent.status_code == 200, sent.text
+    await chat.runner.run_until_idle()
+    assert [r.content.body for r in chat.sender.replies] == ["Yes, please bring it along."]
+    assert [(r.message_id, r.typing) for r in chat.sender.reads] == [(chat.last_in[RAMESH], False)]
+    assert provider.requests == []
+    async with chat.admin_db.tenant(chat.workspace_id) as session:
+        assert await _pending_messages(session, chat.contacts[RAMESH], NOW + timedelta(minutes=1)) == []
+
+
+async def test_a_counsellor_cannot_message_outside_the_window_or_send_an_unknown_document(
+    chat, client, monkeypatch
+):
+    chat.model(said("Hello!"))
+    await chat.writes(RAMESH, "Hi, is admission open?")
+    unknown = await client.post(
+        f"/v1/contacts/{chat.contacts[RAMESH]}/whatsapp",
+        json={"document": "doc:Hostel guide", "client_ref": str(uuid.uuid4())},
+        headers=auth(chat.key),
+    )
+    assert unknown.status_code == 422 and unknown.json()["error"]["code"] == "unknown_document", unknown.text
+    empty = await client.post(
+        f"/v1/contacts/{chat.contacts[RAMESH]}/whatsapp",
+        json={"text": "   ", "client_ref": str(uuid.uuid4())},
+        headers=auth(chat.key),
+    )
+    assert empty.status_code == 422
+
+    monkeypatch.setattr(chat.container, "clock", lambda: NOW + timedelta(hours=25))
+    closed = await client.post(
+        f"/v1/contacts/{chat.contacts[RAMESH]}/whatsapp",
+        json={"text": "Yes, it is.", "client_ref": str(uuid.uuid4())},
+        headers=auth(chat.key),
+    )
+    assert closed.status_code == 409 and closed.json()["error"]["code"] == "window_closed", closed.text
+
+
+async def test_only_staff_who_work_tasks_may_message(chat, client, new_workspace):
+    _, other_key = await new_workspace(name="Another school")
+    hidden = await client.post(
+        f"/v1/contacts/{chat.contacts[RAMESH]}/whatsapp",
+        json={"text": "Hello", "client_ref": str(uuid.uuid4())},
+        headers=auth(other_key),
+    )
+    assert hidden.status_code == 404

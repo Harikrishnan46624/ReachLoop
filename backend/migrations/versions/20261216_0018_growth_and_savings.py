@@ -24,10 +24,8 @@ Campaign contacts
     first_touch_at: when the campaign's WhatsApp first touch went out, before any call.
     variant: the A/B variant of the campaign's experiment the contact was given.
 
-Merge note: on dev this revision follows 0014 (data-sharing API); re-point down_revision there.
-
 Revision ID: 8f2d6b4c1e57
-Revises: 2b8e4d6f1a93
+Revises: 9b4e2f7a1c38
 Create Date: 2026-12-15
 """
 
@@ -38,7 +36,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "8f2d6b4c1e57"
-down_revision: str | None = "2b8e4d6f1a93"
+down_revision: str | None = "9b4e2f7a1c38"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

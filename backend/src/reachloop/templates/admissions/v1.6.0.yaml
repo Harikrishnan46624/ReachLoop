@@ -16,13 +16,8 @@
 # A booked visit is confirmed 5 minutes after the call; a hot lead who asked for the application
 # without booking gets the brochure instead (the counsellor task sends the link); a warm lead
 # hears from us after 30 minutes, a parent who declined after 2 hours, an unreached one after 30.
-# 1.6.0: growth and savings. The analyser also files the main objection under a category and names
-# a competing institution when the parent mentions one, for the reasons report. A booked visit gets a
-# check on the morning of the visit (visit_today); a missed visit gets a message offering a new time
-# an hour after it is marked, and a call the next day unless the family has replied or rebooked.
-# Recalls skip anyone already talking to us on WhatsApp. The agent hangs up on a voicemail or network
-# message at once (end_call reason "voicemail"), so those minutes are neither spent nor billed.
-# enquiry_thanks is declared so the campaign can open on WhatsApp before calling (first_touch).
+# 1.6.0: every WhatsApp message that follows a call goes 10 minutes after it. A hot lead with no
+# booked visit now gets the brochure whether or not they asked for the application.
 
 template:
   key: admissions
@@ -163,8 +158,6 @@ spec:
       - Never state a fee, date or figure that is not in the knowledge pack; say a counsellor will confirm it.
       - Offer a human counsellor whenever the person asks for one.
       - Keep the call under three minutes.
-      - If a recorded greeting, a voicemail or a network message answers instead of a person, say
-        nothing more and end the call at once with the reason voicemail.
 
   # 3. Knowledge and tools -------------------------------------------------------------------
   knowledge:
@@ -196,8 +189,7 @@ spec:
     fields_schema:
       type: object
       additionalProperties: false
-      required: [grade, visit_slot, visitors, questions, objection, application_requested,
-                 objection_category, competitor]
+      required: [grade, visit_slot, visitors, questions, objection, application_requested]
       properties:
         grade: {type: [string, "null"]}
         visit_slot: {type: [string, "null"], format: date-time}
@@ -207,19 +199,6 @@ spec:
           items: {enum: [fees, transport, curriculum, hostel, scholarship, other]}
         objection: {type: [string, "null"], maxLength: 200}
         application_requested: {type: boolean}
-        objection_category:
-          description: >-
-            The main reason the parent gave for not going ahead, or null if they gave none.
-            chose_other_institution: chose or prefers another school or college; fees: the cost;
-            distance: too far or transport; course_unavailable: the course or stream they want is
-            not offered; timing: the wrong time or intake; not_eligible: marks, age or eligibility.
-          type: [string, "null"]
-          enum: [chose_other_institution, fees, distance, course_unavailable, timing, not_eligible,
-                 other, null]
-        competitor:
-          description: The other school or college the parent named, as they said it, or null.
-          type: [string, "null"]
-          maxLength: 100
     next_actions: [send_visit_confirmation, send_brochure, retry_later, thank_and_close, mark_invalid,
                    human_review]
     confidence_threshold: 0.75
@@ -239,12 +218,6 @@ spec:
     - {name: thank_you, category: marketing, language: en-IN, purpose: "Thank-you after a parent declines"}
     - {name: call_me_back, category: marketing, language: en-IN,
        purpose: "Call-me-back quick reply after the last unanswered attempt"}
-    - {name: visit_today, category: utility, language: en-IN,
-       purpose: "Check on the morning of the visit, with a button to move it"}
-    - {name: visit_missed, category: utility, language: en-IN,
-       purpose: "Offer a new time after a missed visit"}
-    - {name: enquiry_thanks, category: utility, language: en-IN,
-       purpose: "First message to a new enquiry, before any call (first touch)"}
 
   # Each WhatsApp step waits offset_minutes after the call's outcome is recorded, then goes out in
   # message hours (09:00-21:00). only_if tests the fields the analyser took from the call, so the
@@ -253,38 +226,32 @@ spec:
   playbook:
     - when: {outcome: lead, sub_label: hot}
       steps:
-        - {action: send_whatsapp, template: visit_confirmation, offset_minutes: 5,
+        - {action: send_whatsapp, template: visit_confirmation, offset_minutes: 10,
            only_if: [{field: visit_slot, is_set: true}]}
-        - {action: send_whatsapp, template: brochure_and_fees, offset_minutes: 5,
-           only_if: [{field: visit_slot, is_set: false}, {field: application_requested, equals: true}]}
+        - {action: send_whatsapp, template: brochure_and_fees, offset_minutes: 10,
+           only_if: [{field: visit_slot, is_set: false}]}
         - {action: create_task, task_due_minutes: 15}
         - {action: send_whatsapp, template: visit_reminder, anchor: visit_slot, offset_minutes: -1440}
-        - {action: send_whatsapp, template: visit_today, anchor: visit_slot, offset_minutes: -180}
     - when: {outcome: lead, sub_label: warm}
       steps:
-        - {action: send_whatsapp, template: brochure_and_fees, offset_minutes: 30}
-        - {action: recall, offset_minutes: 4320, skip_if_engaged: true}
+        - {action: send_whatsapp, template: brochure_and_fees, offset_minutes: 10}
+        - {action: recall, offset_minutes: 4320}
     - when: {outcome: unclear}
       steps:
         - {action: retry_call}
     - when: {outcome: not_interested}
       steps:
-        - {action: send_whatsapp, template: thank_you, offset_minutes: 120}
+        - {action: send_whatsapp, template: thank_you, offset_minutes: 10}
         - {action: stop_calling}
     - when: {outcome: not_a_lead}
       steps:
         - {action: mark_invalid}
     - when: {outcome: unreached}
       steps:
-        - {action: send_whatsapp, template: call_me_back, offset_minutes: 30}
+        - {action: send_whatsapp, template: call_me_back, offset_minutes: 10}
     - when: {outcome: do_not_call}
       steps:
         - {action: block_contact}
-    # A family marked as not having come to their booked visit.
-    - when: {outcome: visit_no_show}
-      steps:
-        - {action: send_whatsapp, template: visit_missed, offset_minutes: 60}
-        - {action: recall, offset_minutes: 1440, skip_if_engaged: true}
 
   calling:
     window_start: "10:00"
