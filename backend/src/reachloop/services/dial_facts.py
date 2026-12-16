@@ -18,8 +18,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from reachloop.config import Settings
 from reachloop.db.models import CallAttempt, CallerId, CampaignContact, ConsentRecord, Contact, OptOut
@@ -28,6 +29,8 @@ from reachloop.domain.campaigns.spec import CampaignSpec
 from reachloop.domain.compliance.eligibility import DialFacts
 from reachloop.domain.compliance.rules import ConsentBasis
 from reachloop.services.workspaces import caller_series, chunked
+
+UnansweredAttempt = aliased(CallAttempt)
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +137,7 @@ async def load_dial_facts(
         )
         for contact_id, basis in records.all():
             consents[contact_id].add(ConsentBasis(basis))
+    elsewhere, streaks = await _call_history(session, rows)
     for batch in chunked([contact.phone_hash for _, contact in rows]):
         opted_out.update(
             await session.scalars(
@@ -157,6 +161,55 @@ async def load_dial_facts(
             attempts_made=link.attempts,
             tried_bands=frozenset(link.tried_bands),
             is_requested_callback=contact.id in requested_callbacks,
+            called_elsewhere_at=max(
+                (at for campaign, at in elsewhere.get(contact.id, ()) if campaign != link.campaign_id),
+                default=None,
+            ),
+            unanswered_streak=streaks.get(contact.id, 0),
         )
         for link, contact in rows
     }
+
+
+UNANSWERED = ("no_answer", "busy", "voicemail")
+
+
+async def _call_history(
+    session: AsyncSession, rows: Sequence[tuple[CampaignContact, Contact]]
+) -> tuple[dict[uuid.UUID, list[tuple[uuid.UUID, datetime]]], dict[uuid.UUID, int]]:
+    """Per contact: the last outbound dial per campaign, and the unanswered dials since the last
+    answered one (any campaign, either direction)."""
+    last: dict[uuid.UUID, list[tuple[uuid.UUID, datetime]]] = defaultdict(list)
+    streaks: dict[uuid.UUID, int] = {}
+    for batch in chunked([contact.id for _, contact in rows]):
+        dials = await session.execute(
+            select(CallAttempt.contact_id, CallAttempt.campaign_id, func.max(CallAttempt.started_at))
+            .where(
+                CallAttempt.contact_id.in_(batch),
+                CallAttempt.direction == "outbound",
+                CallAttempt.started_at.is_not(None),
+            )
+            .group_by(CallAttempt.contact_id, CallAttempt.campaign_id)
+        )
+        for contact_id, campaign_id, at in dials.all():
+            last[contact_id].append((campaign_id, at))
+        answered = (
+            select(func.max(CallAttempt.started_at))
+            .where(
+                CallAttempt.contact_id == UnansweredAttempt.contact_id,
+                CallAttempt.answered_at.is_not(None),
+                CallAttempt.system_outcome.not_in(UNANSWERED),
+            )
+            .scalar_subquery()
+        )
+        counts = await session.execute(
+            select(UnansweredAttempt.contact_id, func.count())
+            .where(
+                UnansweredAttempt.contact_id.in_(batch),
+                UnansweredAttempt.system_outcome.in_(UNANSWERED),
+                UnansweredAttempt.started_at > func.coalesce(answered, text("'-infinity'::timestamptz")),
+            )
+            .group_by(UnansweredAttempt.contact_id)
+        )
+        streaks.update({contact_id: int(n) for contact_id, n in counts.all()})
+    return last, streaks

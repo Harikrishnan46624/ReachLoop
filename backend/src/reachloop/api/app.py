@@ -19,12 +19,15 @@ from reachloop.api.agent_routes import webhooks as agent_webhooks
 from reachloop.api.contact_routes import router as contact_router
 from reachloop.api.conversation_routes import router as conversation_router
 from reachloop.api.deps import Container
+from reachloop.api.growth_routes import public as growth_public
+from reachloop.api.growth_routes import router as growth_router
 from reachloop.api.limits import BodySizeLimit, RateLimit
 from reachloop.api.mvp_routes import router as mvp_router
 from reachloop.api.phone_routes import router as phone_router
 from reachloop.api.phone_routes import webhooks as phone_webhooks
 from reachloop.api.post_call_routes import router as post_call_router
 from reachloop.api.routes import router
+from reachloop.channels.meta_leads import GraphLeadFetcher
 from reachloop.channels.sarvam_voice import SarvamVoiceClient
 from reachloop.config import Settings, get_settings
 from reachloop.db.session import Database
@@ -49,6 +52,7 @@ from reachloop.services.dialler import RunService, SarvamDispatcher
 from reachloop.services.inbound import WhatsAppInbox
 from reachloop.services.inbound_calls import InboundCallService
 from reachloop.services.knowledge import KnowledgeService
+from reachloop.services.lead_intake import LeadIntakeService
 from reachloop.services.test_calls import TestCallService
 from reachloop.services.workspaces import TableDndRegistry
 from reachloop.storage.objects import LocalObjectStore
@@ -80,6 +84,7 @@ def build_container(settings: Settings) -> Container:
         cache_ttl_seconds=settings.knowledge_cache_ttl_seconds,
     )
     campaigns = CampaignService(templates, platform_number=platform_number(settings))
+    imports = ContactImportService(settings, keyring, store, TableDndRegistry())
     agent_calls = AgentCallService(settings, keyring, calls, knowledge, templates)
     dispatcher = test_calls = None
     if settings.sarvam_calling_configured and settings.env != "prod":
@@ -91,7 +96,7 @@ def build_container(settings: Settings) -> Container:
         keyring=keyring,
         templates=templates,
         campaigns=campaigns,
-        imports=ContactImportService(settings, keyring, store, TableDndRegistry()),
+        imports=imports,
         calls=calls,
         knowledge=knowledge,
         agent_calls=agent_calls,
@@ -110,6 +115,15 @@ def build_container(settings: Settings) -> Container:
         test_calls=test_calls,
         dispatcher=dispatcher,
         cache=cache,
+        leads=LeadIntakeService(
+            db,
+            keyring,
+            imports,
+            phone_hash_key=settings.phone_hash_key_bytes,
+            default_region=settings.default_phone_region,
+            # Meta lead ads are read from the Graph API with each source's own page token.
+            fetcher=GraphLeadFetcher(settings.whatsapp_graph_url, settings.whatsapp_graph_version),
+        ),
     )
 
 
@@ -136,6 +150,8 @@ def create_app(settings: Settings | None = None, container: Container | None = N
         finally:
             if app.state.container.dispatcher is not None:
                 await app.state.container.dispatcher.close()
+            if app.state.container.leads is not None:
+                await app.state.container.leads.aclose()
             await app.state.container.cache.aclose()
             await app.state.container.db.dispose()
 
@@ -200,4 +216,6 @@ def create_app(settings: Settings | None = None, container: Container | None = N
     app.include_router(agent_webhooks)
     app.include_router(phone_router)
     app.include_router(phone_webhooks)
+    app.include_router(growth_router)
+    app.include_router(growth_public)
     return app

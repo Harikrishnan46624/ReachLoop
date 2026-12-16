@@ -31,13 +31,18 @@ from reachloop.db.models import (
 from reachloop.domain.calls.results import UNREACHED, USES_ATTEMPT, SystemOutcome
 from reachloop.domain.calls.transcript import Transcript
 from reachloop.domain.campaigns.spec import CampaignSpec, SystemTrigger
-from reachloop.domain.compliance.windows import band_at, next_band_start
+from reachloop.domain.compliance.windows import band_at, best_next_band
 from reachloop.security.crypto import FieldCipher
+from reachloop.services.call_times import answer_rates, answered_bands
 from reachloop.services.common import Actor, KeyRing, audit, conflict, invalid, not_found
 from reachloop.services.followup_plans import enqueue_playbook
 from reachloop.services.opt_outs import block_phone_hash
 
 MAX_CALLBACK_AHEAD = timedelta(days=14)
+# SIP answers meaning the number does not exist: 404 not found, 484 address incomplete, 604 does
+# not exist anywhere. Such a number is marked invalid at once instead of being tried again.
+DEAD_NUMBER_SIP = frozenset({404, 484, 604})
+INVALID_NUMBER = "number_not_in_service"
 # A short wait before redialling after our own failure, so a broken trunk is not hammered.
 FAILURE_RETRY_DELAY = timedelta(minutes=2)
 
@@ -92,6 +97,8 @@ class CallReport:
     turn_latency: dict[str, Any] | None = None
     # A sweep closing an attempt whose result never came: always a platform failure.
     swept: bool = False
+    # The network said the number does not exist or is not in service.
+    number_invalid: bool = False
 
 
 def swept_placeholder(attempt: CallAttempt) -> bool:
@@ -283,10 +290,32 @@ class CallService:
                 _set_open(link, "in_progress", None)
         elif not reschedule and outcome is not SystemOutcome.DO_NOT_CALL:
             pass  # a later call to this person decides what happens next
+        elif outcome in UNREACHED and (report.number_invalid or report.sip_status in DEAD_NUMBER_SIP):
+            # Calling a number that does not exist again only costs money: stop, in every campaign.
+            contact = await session.get(Contact, attempt.contact_id, with_for_update=True)
+            assert contact is not None
+            if contact.invalid_reason is None:
+                contact.invalid_reason = INVALID_NUMBER
+                audit(
+                    session,
+                    workspace_id,
+                    actor,
+                    "contact.number_invalid",
+                    target_type="contact",
+                    target_id=contact.id,
+                    data={"sip_status": report.sip_status, "call_attempt_id": str(attempt.id)},
+                )
+            _set_closed(link, "done", "invalid_number")
         elif outcome in UNREACHED:
             next_try = None
             if link.attempts < spec.calling.max_attempts:
-                next_try = next_band_start(now, spec.calling, exclude=link.tried_bands)
+                next_try = best_next_band(
+                    now,
+                    spec.calling,
+                    exclude=link.tried_bands,
+                    answer_rates=await answer_rates(session, now),
+                    answered_bands=await answered_bands(session, attempt.contact_id),
+                )
             if next_try is None:
                 _set_closed(link, "done", SystemTrigger.UNREACHED.value)
                 playbook_trigger = SystemTrigger.UNREACHED.value

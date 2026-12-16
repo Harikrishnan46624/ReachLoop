@@ -171,7 +171,8 @@ class EndCall(_ReachLoopTool):
     reason: str = Field(
         description=(
             "One of: completed, not_interested, wrong_number, minor_answered, callback_scheduled, "
-            "do_not_call, off_topic, abusive, person_unavailable"
+            "do_not_call, off_topic, abusive, person_unavailable, voicemail (a recorded greeting, "
+            "voicemail or network message answered, not a person)"
         )
     )
 

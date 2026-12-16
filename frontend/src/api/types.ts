@@ -93,6 +93,8 @@ export interface PlaybookStep {
   offset_minutes: number;
   task_due_minutes: number | null;
   only_if: FieldCondition[];
+  /** A recall or WhatsApp step skipped when the person replied, booked or called since it was planned. */
+  skip_if_engaged?: boolean;
 }
 
 export interface PlaybookRule {
@@ -124,6 +126,34 @@ export interface CallingRules {
   max_concurrent_calls: number;
   soft_wrap_seconds: number;
   hard_stop_seconds: number;
+  /** Hours a contact rests after another campaign of the workspace dialled them. */
+  cross_campaign_gap_hours?: number;
+  /** Unanswered dials in a row, across campaigns, after which the number is left alone. */
+  give_up_after_unanswered?: number;
+}
+
+export type FirstTouchMode = "call_if_no_reply" | "call_only_if_asked";
+
+/** Open on WhatsApp before any call: a reply saves the call. */
+export interface FirstTouch {
+  template: string;
+  mode: FirstTouchMode;
+  wait_minutes: number;
+}
+
+export interface Variant {
+  key: string;
+  label: string;
+  weight: number;
+  opening?: Partial<Record<LanguageCode, string>>;
+  opening_without_contact_name?: Partial<Record<LanguageCode, string>>;
+  script_note?: string | null;
+}
+
+/** An A/B test of the campaign's opening line or offer. */
+export interface Experiment {
+  name: string;
+  variants: Variant[];
 }
 
 export interface CampaignSpec {
@@ -147,6 +177,8 @@ export interface CampaignSpec {
   whatsapp_templates: SpecWhatsAppTemplate[];
   calling: CallingRules;
   caller_id_ids: UUID[];
+  first_touch?: FirstTouch | null;
+  experiment?: Experiment | null;
 }
 
 // --- Campaigns -----------------------------------------------------------------------------
@@ -216,9 +248,145 @@ export interface Funnel {
     system_outcomes: Record<string, number>;
   };
   outcomes: Record<string, number>;
-  visits: { booked: number; visitors: number };
+  visits: {
+    booked: number;
+    visitors: number;
+    attended: number;
+    no_show: number;
+    confirmed: number;
+    /** Visits more than a day past whose attendance nobody marked. */
+    unmarked: number;
+  };
+  /** Families credited to this campaign at each stage; a later stage counts the earlier ones too. */
+  admissions: {
+    applied: number;
+    fee_paid: number;
+    joined: number;
+    lost: number;
+    lost_by_reason: Record<string, number>;
+  };
+  completeness: {
+    /** Share of past visits whose attendance is marked; null before any visit is due. */
+    attendance: number | null;
+    /** Share of families who came to a visit with any admission stage recorded. */
+    admissions: number | null;
+    /** Below this, a cost per stage rests on too little data to trust. */
+    trusted_from: number;
+  };
   whatsapp: { messages: number; by_status: Record<string, number> };
-  spend_inr: { calls: Money; whatsapp: Money; total: Money; per_visit_booked: Money | null };
+  spend_inr: {
+    calls: Money;
+    whatsapp: Money;
+    total: Money;
+    per_visit_booked: Money | null;
+    per_visit_attended: Money | null;
+    per_application: Money | null;
+    per_fee_paid: Money | null;
+    per_enrolment: Money | null;
+  };
+  /** Each family counted once at its furthest step, so every step is nested in the one before. */
+  stages: FamilyFunnel;
+  returns: Returns;
+  /** The last eight weeks, oldest first, ending with this week. */
+  weekly: WeekResult[];
+  savings: {
+    first_touch_messages: number;
+    replied_on_whatsapp_no_call: number;
+    whatsapp_only_no_call: number;
+    dead_numbers_stopped: number;
+    never_answering_stopped: number;
+    voicemail_calls_not_charged: number;
+    voicemail_minutes_not_charged: number;
+  };
+  experiment: ExperimentResult | null;
+}
+
+export type FunnelStepKey =
+  "listed" | "worked" | "talked" | "interested" | "visit_booked" | "visited" | "applied" | "fee_paid" | "joined";
+
+export interface FunnelStep {
+  key: FunnelStepKey;
+  /** Families that reached this step or went further. */
+  count: number;
+  /** What the rate is out of: the step before, or for "visited" the visits that have happened. */
+  base: number | null;
+  rate: number | null;
+  /** Families that reached this step and went no further. */
+  stuck: number;
+  /** Who is stuck here, by where they stopped; each opens as a list on the People page. */
+  groups: { key: FunnelGroup; count: number }[];
+  cost_per_family_inr: Money | null;
+  /** False when the rate rests on attendance or admission records too incomplete to read as a loss. */
+  trusted: boolean;
+  hot?: number;
+  hot_no_visit?: number;
+}
+
+/** Where a family stopped in a campaign's funnel; the People page lists a group's families. */
+export type FunnelGroup =
+  | "not_tried"
+  | "not_reached"
+  | "no_interest"
+  | "interested_no_visit"
+  | "hot_no_visit"
+  | "visit_upcoming"
+  | "missed_visit"
+  | "visit_unmarked"
+  | "visit_tomorrow_unconfirmed"
+  | "came_no_application"
+  | "applied_no_fee"
+  | "paid_not_joined"
+  | "joined";
+
+export interface WeekResult {
+  /** The Monday the week starts on (IST). */
+  week_start: string;
+  talked: number;
+  visits_booked: number;
+  visited: number;
+  joined: number;
+  spend_inr: Money;
+  per_visit_booked_inr: Money | null;
+}
+
+export interface Returns {
+  /** From the workspace's growth settings; null until someone sets it. */
+  average_fee_inr: Money | null;
+  joined: number;
+  fee_value_inr: Money | null;
+  /** Fee value over spend, e.g. 17.0 for 17 times; null with no spend or no fee. */
+  return_multiple: number | null;
+  baseline_cost_per_admission_inr: Money | null;
+  /** What the same admissions would have cost at the old cost per admission, less the spend. */
+  saved_vs_baseline_inr: Money | null;
+  /** False when too few admission stages are recorded: the families who joined are undercounted. */
+  trusted: boolean;
+}
+
+export interface FamilyFunnel {
+  steps: FunnelStep[];
+  /** The step with the lowest rate, on enough families and trusted records; null if none qualifies. */
+  biggest_drop: FunnelStepKey | null;
+  min_base_for_drop: number;
+  /** The groups a counsellor should work first, in order; empty ones are left out. */
+  next_actions: { key: FunnelGroup; count: number }[];
+}
+
+export interface ExperimentResult {
+  name: string;
+  variants: {
+    key: string;
+    label: string;
+    contacts: number;
+    reached: number;
+    visits_booked: number;
+    booking_rate: number | null;
+  }[];
+  leader: string | null;
+  p_value: number | null;
+  significant: boolean;
+  enough_data: boolean;
+  min_reached_per_variant: number;
 }
 
 // --- Contact imports -----------------------------------------------------------------------
@@ -534,6 +702,8 @@ export interface Transcript {
 
 /** The furthest step a contact has reached in a campaign. */
 export type JourneyStage = "new" | "called" | "reached" | "messaged" | "replied" | "visit_booked";
+export type LeadTier = "hot" | "warm" | "cold";
+export type AdmissionStage = "applied" | "fee_paid" | "joined" | "lost";
 
 /** One contact in one campaign, and how far they have come. */
 export interface JourneyRow {
@@ -542,6 +712,11 @@ export interface JourneyRow {
   phone_masked: string;
   language: string | null;
   opted_out: boolean;
+  lead_score: number | null;
+  lead_tier: LeadTier | null;
+  admission_stage: AdmissionStage | null;
+  counsellor_id: UUID | null;
+  counsellor_name: string | null;
   campaign_id: UUID;
   campaign_name: string;
   status: "pending" | "in_progress" | "done" | "stopped";
@@ -580,6 +755,15 @@ export interface ContactInfo {
   opted_out_at: Timestamp | null;
   invalid_reason: string | null;
   created_at: Timestamp;
+  lead_score: number | null;
+  lead_tier: LeadTier | null;
+  lead_score_reasons: { points: number; reason: string }[];
+  lead_scored_at: Timestamp | null;
+  admission_stage: AdmissionStage | null;
+  /** YYYY-MM-DD */
+  admission_stage_on: string | null;
+  counsellor_id: UUID | null;
+  counsellor_name: string | null;
 }
 
 export interface OutcomeBrief {
@@ -645,8 +829,12 @@ export interface JourneyVisit {
   label: string;
   starts_at: Timestamp;
   visitors: number;
-  status: "booked" | "cancelled";
+  status: VisitStatus;
   created_at: Timestamp;
+  confirmed_at: Timestamp | null;
+  attendance_marked_at: Timestamp | null;
+  actual_visitors: number | null;
+  feedback: "great" | "okay" | "poor" | null;
 }
 
 /** Everything that happened to one contact: facts only, no message text. */
@@ -725,6 +913,12 @@ export interface CallPage {
 export interface ContactFilters {
   campaign_id?: UUID;
   stage?: JourneyStage;
+  lead_tier?: LeadTier;
+  /** An admission stage, or "none" for families with no stage recorded. */
+  admission_stage?: AdmissionStage | "none";
+  counsellor_id?: UUID;
+  /** Where the family stopped in the campaign's funnel; needs campaign_id. */
+  funnel_group?: FunnelGroup;
   q?: string;
   limit?: number;
   offset?: number;
@@ -765,6 +959,7 @@ export interface Task {
   contact_id: UUID;
   campaign_id: UUID | null;
   outcome_id: UUID | null;
+  counsellor_id: UUID | null;
   kind: "follow_up" | "review" | "question" | "reply";
   reason: string;
   status: TaskStatus;
@@ -869,6 +1064,8 @@ export interface VisitSlotIn {
   capacity: number;
 }
 
+export type VisitStatus = "booked" | "cancelled" | "attended" | "no_show";
+
 export interface VisitBooking {
   id: UUID;
   slot_id: UUID;
@@ -876,8 +1073,19 @@ export interface VisitBooking {
   campaign_id: UUID | null;
   call_attempt_id: UUID | null;
   visitors: number;
-  status: "booked" | "cancelled";
+  status: VisitStatus;
   created_at: Timestamp;
+  slot_label?: string | null;
+  starts_at?: Timestamp | null;
+  ends_at?: Timestamp | null;
+  contact_name?: string | null;
+  phone_masked?: string | null;
+  confirmed_at?: Timestamp | null;
+  attendance_marked_at?: Timestamp | null;
+  attendance_marked_by?: string | null;
+  attendance_marked_via?: string | null;
+  actual_visitors?: number | null;
+  feedback?: string | null;
 }
 
 // --- Credits -------------------------------------------------------------------------------

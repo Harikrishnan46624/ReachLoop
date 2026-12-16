@@ -21,6 +21,11 @@ This page lists the design decisions to revisit and the gaps that must close bef
 | Service campaigns keep to 09:00–21:00 too | A conservative default |
 | Students count as minors in the Admissions template | Unless a date of birth shows they are 18 or older |
 | The platform's 080 landline may call for every campaign type (`REACHLOOP_PLATFORM_CALLER_ANY_SERIES=true`) | The operator decided this on 12 December 2026. Confirm it with legal advice before calling real enquiries |
+| Admission stages are credited by rule v1: the latest live visit booking's campaign, else the latest answered call or WhatsApp reply in 90 days | Simple and explainable; it ignores earlier touches. Each record stores its rule version, so a later rule can be told apart |
+| Lead scores are hand-set rules, not a model | A counsellor can read why a family is hot. The weights are guesses until there are enough recorded admissions to fit them |
+| An A/B test names a winner only with 30 reached contacts per arm and p < 0.05 (two-proportion z-test) | Avoids calling a winner on noise; small campaigns will rarely reach it |
+| Voicemail is detected from Sarvam's English transcript, and such calls are not charged | Sarvam gives no answering-machine result. A missed voicemail is charged as before; a person mistaken for a machine is retried, not lost |
+| The value report's counsellor minutes and hourly cost are the workspace's own assumptions | Defaults are guesses; Settings → Counsellors and value lets each college set its own |
 
 ## Known gaps before any real call
 
@@ -37,7 +42,11 @@ This page lists the design decisions to revisit and the gaps that must close bef
 | No evaluation baselines | The first live runs |
 | The WhatsApp assistant's live evaluation has not passed its gate | Run it live before changing its prompt or model, and before a real number goes live. Its Hindi and Malayalam cases need native-speaker review |
 | No generic `Idempotency-Key` header | Imports, opt-outs, bookings, charges and agent results are idempotent by design |
-| Tasks are workspace-wide | Assign tasks to counsellors |
 | Rate limits are counted per API process | Put the load balancer's or gateway's limit in front in production, and set `FORWARDED_ALLOW_IPS` to its address so clients are told apart |
 | Cost lines are estimates | Check Sarvam's ₹3.50 a minute, its assumed one-minute billing pulse and the assumed ₹0.50 telephony rate against the first invoices, then correct `costs/rate_card.yaml` |
 | The Hindi and Malayalam text throughout is a draft | Native-speaker review |
+| The WhatsApp templates `visit_today`, `visit_missed`, `enquiry_thanks` (Admissions 1.6.0) and `admissions_open` (Reactivation 1.0.0) are not approved by Meta | Submit them; until then those playbook steps and WhatsApp-first sends fail their template check |
+| The Reactivation template is English only | Add Hindi and Malayalam with native-speaker review |
+| Website and Meta lead intake, the WhatsApp-first wait and voicemail detection have only run in tests | A live lead from a test form and a Meta test lead, and the first live calls |
+| Attendance, admission and lead events are not in the data-sharing API's change feed yet | Add `visit.attended` and `admission.updated` events and an admissions resource once the growth work and the data API are on one branch |
+| Reactivating old lists depends on a "call me" tap counting as consent after the 7-day enquiry period | Legal review (see the open legal question in [03 Implementation](../architecture/03-implementation-and-deployment.md)). Until it is confirmed, keep old lists on WhatsApp only |

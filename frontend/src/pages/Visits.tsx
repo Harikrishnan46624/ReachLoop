@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, Plus } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { api } from "../api/endpoints";
-import { keys, LIST_LIMITS, useCampaigns, useVisitBookings, useVisitSlots } from "../api/queries";
-import type { VisitSlot } from "../api/types";
+import { growthApi, useBookings, useUnmarked } from "../api/growth";
+import { keys, LIST_LIMITS, useCampaigns, useVisitSlots } from "../api/queries";
+import type { VisitBooking, VisitSlot } from "../api/types";
 import { ErrorBox, useToast } from "../components/feedback";
 import {
   Badge,
@@ -13,11 +14,13 @@ import {
   CardBody,
   CardHeader,
   Checkbox,
+  ConfirmDialog,
   Dialog,
   EmptyState,
   Field,
   Input,
   ListLimitNotice,
+  Notice,
   PageHeader,
   Select,
   Spinner,
@@ -149,7 +152,7 @@ function NewSlotDialog({ open, onClose }: { open: boolean; onClose: () => void }
   );
 }
 
-function SlotRow({ slot, campaignName }: { slot: VisitSlot; campaignName: string }) {
+function SlotRow({ slot, campaignName, started }: { slot: VisitSlot; campaignName: string; started: boolean }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [capacity, setCapacity] = useState(slot.capacity);
@@ -227,7 +230,8 @@ function SlotRow({ slot, campaignName }: { slot: VisitSlot; campaignName: string
           )}
         </form>
       </td>
-      <td className="text-right">
+      <td className="text-right whitespace-nowrap">
+        {started && slot.booked > 0 ? <MarkSlotButton slot={slot} /> : null}
         <Button
           size="sm"
           variant="ghost"
@@ -241,11 +245,97 @@ function SlotRow({ slot, campaignName }: { slot: VisitSlot; campaignName: string
   );
 }
 
+function AttendanceButtons({ booking }: { booking: VisitBooking }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const mark = useMutation({
+    mutationFn: (status: "attended" | "no_show") => growthApi.markVisit(booking.id, status),
+    onSuccess: (_, status) => {
+      toast(
+        status === "attended"
+          ? "Marked as came."
+          : "Marked as no-show. A message offering a new time goes out in an hour.",
+      );
+    },
+    onError: (error) => toast(error.message, "error"),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["visit-bookings"] });
+      queryClient.invalidateQueries({ queryKey: ["contacts"] });
+    },
+  });
+  const who = booking.contact_name ?? "this family";
+  return (
+    <div className="inline-flex gap-1">
+      <Button
+        size="sm"
+        variant={booking.status === "attended" ? "primary" : "secondary"}
+        aria-pressed={booking.status === "attended"}
+        aria-label={`${who} came`}
+        loading={mark.isPending && mark.variables === "attended"}
+        disabled={booking.status === "attended"}
+        onClick={() => mark.mutate("attended")}
+      >
+        Came
+      </Button>
+      <Button
+        size="sm"
+        variant={booking.status === "no_show" ? "danger" : "secondary"}
+        aria-pressed={booking.status === "no_show"}
+        aria-label={`${who} did not come`}
+        loading={mark.isPending && mark.variables === "no_show"}
+        disabled={booking.status === "no_show"}
+        onClick={() => mark.mutate("no_show")}
+      >
+        No-show
+      </Button>
+    </div>
+  );
+}
+
+function MarkSlotButton({ slot }: { slot: VisitSlot }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const mark = useMutation({
+    mutationFn: () => growthApi.markSlot(slot.id, "attended"),
+    onSuccess: ({ marked }) => {
+      toast(
+        marked ? `${marked} booking${marked === 1 ? "" : "s"} marked as came.` : "Every booking was marked already.",
+      );
+      setOpen(false);
+    },
+    onError: (error) => toast(error.message, "error"),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["visit-bookings"] }),
+  });
+  return (
+    <>
+      <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
+        All came
+      </Button>
+      <ConfirmDialog
+        open={open}
+        title="Mark every unmarked booking as came?"
+        confirmLabel="Mark as came"
+        loading={mark.isPending}
+        onConfirm={() => mark.mutate()}
+        onCancel={() => setOpen(false)}
+      >
+        Bookings for {slot.label} at {formatDateTime(slot.starts_at)} that are not marked yet are recorded as came. Mark
+        any family who did not come as a no-show first.
+      </ConfirmDialog>
+    </>
+  );
+}
+
 export function Visits() {
   const slots = useVisitSlots();
   const campaigns = useCampaigns();
-  const [campaignFilter, setCampaignFilter] = useState("");
-  const bookings = useVisitBookings(campaignFilter || undefined);
+  // A campaign's Results tab links here with its campaign and only the visits still to mark.
+  const [params] = useSearchParams();
+  const [campaignFilter, setCampaignFilter] = useState(params.get("campaign") ?? "");
+  const [unmarkedOnly, setUnmarkedOnly] = useState(params.get("unmarked") === "1");
+  const bookings = useBookings(campaignFilter || undefined, unmarkedOnly);
+  const unmarked = useUnmarked();
   const [open, setOpen] = useState(false);
   const [showPast, setShowPast] = useState(false);
   const now = useNow();
@@ -253,12 +343,13 @@ export function Visits() {
     id ? (campaigns.data?.find((c) => c.id === id)?.name ?? "Campaign") : "Any campaign";
   const visible = (slots.data ?? []).filter((s) => showPast || new Date(s.ends_at).getTime() >= now);
   const slotById = new Map((slots.data ?? []).map((s) => [s.id, s]));
+  const overdue = unmarked.data?.unmarked ?? 0;
 
   return (
     <>
       <PageHeader
         title="Campus visits"
-        description="The agent offers open slots to interested parents and books them during the call. All times are IST."
+        description="The agent offers open slots to interested parents and books them during the call. Mark who came, so the results show which campaigns bring families to the campus. All times are IST."
         actions={
           <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setOpen(true)}>
             Add slots
@@ -266,6 +357,19 @@ export function Visits() {
         }
       />
       <div className="space-y-6">
+        {overdue > 0 && !unmarkedOnly ? (
+          <Notice tone="amber" title={`${overdue} visit${overdue === 1 ? "" : "s"} not marked yet`}>
+            Visits more than a day past still say booked. Families who did not come get no follow-up until they are
+            marked.{" "}
+            <button
+              type="button"
+              className="font-medium text-accent-strong underline"
+              onClick={() => setUnmarkedOnly(true)}
+            >
+              Show them
+            </button>
+          </Notice>
+        ) : null}
         <ListLimitNotice shown={slots.data?.length ?? 0} limit={LIST_LIMITS.visitSlots} what="slots" />
         <ListLimitNotice shown={bookings.data?.length ?? 0} limit={LIST_LIMITS.visitBookings} what="bookings" />
         <Card>
@@ -302,6 +406,7 @@ export function Visits() {
                       key={`${slot.id}-${slot.capacity}`}
                       slot={slot}
                       campaignName={campaignName(slot.campaign_id)}
+                      started={new Date(slot.starts_at).getTime() <= now}
                     />
                   ))}
                 </tbody>
@@ -326,19 +431,26 @@ export function Visits() {
           <CardHeader
             title="Bookings"
             actions={
-              <Select
-                aria-label="Campaign"
-                value={campaignFilter}
-                onChange={(e) => setCampaignFilter(e.target.value)}
-                className="w-56 py-1.5"
-              >
-                <option value="">All campaigns</option>
-                {campaigns.data?.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </Select>
+              <div className="flex flex-wrap items-center gap-3">
+                <Checkbox
+                  checked={unmarkedOnly}
+                  onChange={(e) => setUnmarkedOnly(e.target.checked)}
+                  label="Not marked yet"
+                />
+                <Select
+                  aria-label="Campaign"
+                  value={campaignFilter}
+                  onChange={(e) => setCampaignFilter(e.target.value)}
+                  className="w-56 py-1.5"
+                >
+                  <option value="">All campaigns</option>
+                  {campaigns.data?.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </Select>
+              </div>
             }
           />
           {bookings.isLoading ? (
@@ -353,38 +465,58 @@ export function Visits() {
                 <thead>
                   <tr>
                     <th>Visit</th>
-                    <th>Contact</th>
+                    <th>Family</th>
                     <th>Visitors</th>
                     <th>Status</th>
-                    <th>Booked</th>
+                    <th>Attendance</th>
                     <th>Call</th>
                   </tr>
                 </thead>
                 <tbody>
                   {bookings.data.map((b) => {
                     const slot = slotById.get(b.slot_id);
+                    const startsAt = b.starts_at ?? slot?.starts_at ?? null;
+                    const started = startsAt !== null && new Date(startsAt).getTime() <= now;
                     return (
                       <tr key={b.id}>
+                        <td className="whitespace-nowrap">
+                          {startsAt ? formatDateTime(startsAt) : shortId(b.slot_id)}
+                          <div className="text-xs text-muted">{b.slot_label ?? slot?.label}</div>
+                        </td>
                         <td>
-                          {slot ? (
+                          <Link
+                            to={`/people/${b.contact_id}`}
+                            className="font-medium text-accent-strong hover:underline"
+                          >
+                            {b.contact_name ?? shortId(b.contact_id)}
+                          </Link>
+                          {b.phone_masked ? <div className="font-mono text-xs text-muted">{b.phone_masked}</div> : null}
+                        </td>
+                        <td className="tabular-nums">
+                          {b.actual_visitors != null && b.status === "attended" ? (
                             <>
-                              {formatDateTime(slot.starts_at)}
-                              <div className="text-xs text-muted">{slot.label}</div>
+                              {b.actual_visitors}
+                              <span className="text-xs text-muted"> of {b.visitors}</span>
                             </>
                           ) : (
-                            shortId(b.slot_id)
+                            b.visitors
                           )}
                         </td>
-                        <td className="font-mono text-xs">
-                          <Link to={`/people/${b.contact_id}`} className="text-accent-strong hover:underline">
-                            {shortId(b.contact_id)}
-                          </Link>
-                        </td>
-                        <td className="tabular-nums">{b.visitors}</td>
                         <td>
-                          <StatusBadge status={b.status} />
+                          <StatusBadge status={b.status} label={b.status === "no_show" ? "No-show" : undefined} />
+                          {b.confirmed_at && b.status === "booked" ? (
+                            <div className="text-xs text-muted">Confirmed on WhatsApp</div>
+                          ) : null}
                         </td>
-                        <td className="text-muted">{formatDateTime(b.created_at)}</td>
+                        <td className="whitespace-nowrap">
+                          {b.status === "cancelled" ? (
+                            "—"
+                          ) : started ? (
+                            <AttendanceButtons booking={b} />
+                          ) : (
+                            <span className="text-xs text-muted">After the visit</span>
+                          )}
+                        </td>
                         <td>
                           {b.call_attempt_id ? (
                             <Link
@@ -403,6 +535,8 @@ export function Visits() {
                 </tbody>
               </table>
             </div>
+          ) : unmarkedOnly ? (
+            <EmptyState title="Every past visit is marked">Thank you. The results are up to date.</EmptyState>
           ) : (
             <EmptyState title="No bookings yet">Visits the agent books appear here.</EmptyState>
           )}

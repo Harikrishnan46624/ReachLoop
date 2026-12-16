@@ -160,6 +160,11 @@ class Settings(BaseSettings):
     whatsapp_display_number: str | None = Field(default=None, max_length=20)  # shown to workspaces
     whatsapp_app_secret: SecretStr | None = None  # signs webhooks
     whatsapp_verify_token: SecretStr | None = None  # answers the webhook subscription check
+    # Meta lead ads (lead sources of kind meta_lead_ads): the Meta app whose "leadgen" webhook
+    # posts to /v1/webhooks/meta-leads. Unset: the WhatsApp app's secret and verify token are used,
+    # for a single Meta app that does both. Each source holds its own page access token.
+    meta_leads_app_secret: SecretStr | None = None
+    meta_leads_verify_token: SecretStr | None = None
     # Open the visit booking and course enquiry Flows in replies from the platform's number. Turn
     # on only after `reachloop whatsapp publish-flows` has published them on its business account.
     whatsapp_flows: bool = False
@@ -223,6 +228,16 @@ class Settings(BaseSettings):
     @property
     def phone_hash_key_bytes(self) -> bytes:
         return _decode_key(self.phone_hash_key.get_secret_value())
+
+    @property
+    def meta_leads_secret(self) -> SecretStr | None:
+        """The secret that signs Meta lead webhooks: its own, else the WhatsApp app's."""
+        return self.meta_leads_app_secret or self.whatsapp_app_secret
+
+    @property
+    def meta_leads_token(self) -> SecretStr | None:
+        """The token that answers Meta's lead webhook check: its own, else the WhatsApp app's."""
+        return self.meta_leads_verify_token or self.whatsapp_verify_token
 
     @property
     def master_key_bytes(self) -> bytes:

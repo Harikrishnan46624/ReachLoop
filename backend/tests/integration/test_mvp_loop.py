@@ -257,7 +257,14 @@ async def test_a_run_is_approved_then_the_agent_books_a_visit_and_the_call_is_bi
     assert finished.status_code == 409 and finished.json()["error"]["code"] == "call_finished"
 
     funnel = (await client.get(f"/v1/campaigns/{campaign_id}/analytics", headers=h)).json()
-    assert funnel["contacts"]["total"] == 5 and funnel["visits"] == {"booked": 1, "visitors": 2}
+    assert funnel["contacts"]["total"] == 5 and funnel["visits"] == {
+        "booked": 1,
+        "visitors": 2,
+        "attended": 0,
+        "no_show": 0,
+        "confirmed": 0,
+        "unmarked": 0,
+    }
     assert funnel["calls"]["system_outcomes"]["connected"] == 1 and funnel["spend_inr"]["calls"] == "12.50"
     assert funnel["spend_inr"]["per_visit_booked"] == "12.50"
     export = await client.get(f"/v1/campaigns/{campaign_id}/export.csv", headers=h)

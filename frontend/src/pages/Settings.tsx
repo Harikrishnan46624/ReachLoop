@@ -16,6 +16,7 @@ import {
 import type { OptOutIn, TemplateStatus, WhatsAppAccountIn, WhatsAppTemplateRecord } from "../api/types";
 import { ErrorBox, useToast } from "../components/feedback";
 import { MessageLibrary, WhatsAppDetails } from "../components/WhatsAppMessages";
+import { CounsellorsCard, GrowthAssumptions, LeadSources } from "./settings/GrowthSettings";
 import {
   Badge,
   Button,
@@ -39,10 +40,12 @@ import {
 import { formatDate, formatDateTime, formatInr, humanize } from "../lib/format";
 import { LANGUAGE_CODES, languageName } from "../lib/labels";
 
-type Tab = "compliance" | "whatsapp" | "opt-outs" | "credits";
+type Tab = "compliance" | "whatsapp" | "growth" | "leads" | "opt-outs" | "credits";
 const TABS: { key: Tab; label: string }[] = [
   { key: "compliance", label: "Compliance" },
   { key: "whatsapp", label: "WhatsApp" },
+  { key: "growth", label: "Counsellors and value" },
+  { key: "leads", label: "Lead sources" },
   { key: "opt-outs", label: "Opt-outs" },
   { key: "credits", label: "Credits" },
 ];
@@ -902,6 +905,13 @@ export function Settings() {
             <WhatsAppTemplates />
           </div>
         )}
+        {tab === "growth" && (
+          <div className="space-y-6">
+            <CounsellorsCard />
+            <GrowthAssumptions />
+          </div>
+        )}
+        {tab === "leads" && <LeadSources />}
         {tab === "opt-outs" && <OptOuts />}
         {tab === "credits" && <Credits />}
       </Tabs>

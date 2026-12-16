@@ -124,10 +124,21 @@ async def submit_review(
 # --- Tasks -----------------------------------------------------------------------------------
 
 
-async def list_tasks(session: AsyncSession, *, status: str | None, limit: int = 100) -> list[Task]:
+async def list_tasks(
+    session: AsyncSession,
+    *,
+    status: str | None,
+    limit: int = 100,
+    counsellor_id: uuid.UUID | None = None,
+    unassigned: bool = False,
+) -> list[Task]:
     query = select(Task).order_by(Task.due_at).limit(limit)
     if status is not None:
         query = query.where(Task.status == status)
+    if counsellor_id is not None:
+        query = query.where(Task.counsellor_id == counsellor_id)
+    elif unassigned:
+        query = query.where(Task.counsellor_id.is_(None))
     return list(await session.scalars(query))
 
 

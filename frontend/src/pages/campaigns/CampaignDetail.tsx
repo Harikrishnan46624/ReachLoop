@@ -24,6 +24,7 @@ import { CampaignPhone } from "./CampaignPhone";
 import { CampaignPublish } from "./CampaignPublish";
 import { CampaignResults } from "./CampaignResults";
 import { CampaignSetup } from "./CampaignSetup";
+import { AddPeople } from "./AddPeople";
 import { ContactImport } from "./ContactImport";
 
 type Tab = "results" | "setup" | "contacts" | "publish" | "phone" | "history";
@@ -223,7 +224,12 @@ export function CampaignDetail() {
       >
         {tab === "results" && <CampaignResults campaign={c} live={live} />}
         {tab === "setup" && <CampaignSetup campaign={c} />}
-        {tab === "contacts" && <ContactImport campaign={c} />}
+        {tab === "contacts" && (
+          <div className="space-y-6">
+            <AddPeople campaign={c} />
+            <ContactImport campaign={c} />
+          </div>
+        )}
         {tab === "publish" && <CampaignPublish campaign={c} />}
         {tab === "phone" && <CampaignPhone campaign={c} />}
         {tab === "history" && <CampaignHistory campaign={c} runs={runs.data} runsError={runs.error} />}

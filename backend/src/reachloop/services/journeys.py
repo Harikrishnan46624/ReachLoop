@@ -75,7 +75,7 @@ from reachloop.db.models import (
 from reachloop.db.session import Database
 from reachloop.domain.campaigns.spec import NO_SUB_LABEL, CampaignSpec, PlaybookAction
 from reachloop.domain.compliance.rules import IST
-from reachloop.domain.compliance.windows import next_band_start
+from reachloop.domain.compliance.windows import best_next_band
 from reachloop.domain.followups import SendFacts, next_send_time, send_blocks
 from reachloop.llm.registry import model_registry
 from reachloop.llm.types import Attribution, ModelCall
@@ -88,11 +88,14 @@ from reachloop.services.assistant import (
 )
 from reachloop.services.assistant import record_usage as record_assistant_usage
 from reachloop.services.billing import charge
+from reachloop.services.call_times import answer_rates, answered_bands
 from reachloop.services.calls import CallService, campaign_link, load_spec, masked_from_last4
 from reachloop.services.common import SYSTEM, Actor, KeyRing, audit
 from reachloop.services.contact_memory import MemoryConflict, content_text, memory_row, record_turn
+from reachloop.services.engagement import engaged_since
 from reachloop.services.followup_plans import enqueue_playbook
 from reachloop.services.inbound import record_send
+from reachloop.services.lead_scores import rescore
 from reachloop.services.opt_outs import block_phone_hash
 from reachloop.services.usage import CostOwner, message_line, model_call_lines
 from reachloop.services.whatsapp_accounts import own_credentials
@@ -315,6 +318,7 @@ class JourneyRunner:
                 },
             )
             self._finish(row, "done", {"outcome_id": str(outcome_id), "status": analysis.status})
+            await rescore(session, job.workspace_id, job.contact_id, now)
 
     async def _remember_call(
         self,
@@ -389,6 +393,12 @@ class JourneyRunner:
 
     async def _playbook_step(self, job: JourneyJob) -> None:
         action = PlaybookAction(job.step["action"])
+        if job.step.get("skip_if_engaged"):
+            async with self._d.db.tenant(job.workspace_id) as session:
+                if await engaged_since(session, job.contact_id, job.created_at):
+                    # They are already talking to us since this was planned: no nudge or recall needed.
+                    self._finish(await self._job(session, job), "skipped", {"skipped": "engaged"})
+                    return
         if action is PlaybookAction.SEND_WHATSAPP:
             await self._send_whatsapp(job)
             return
@@ -423,7 +433,13 @@ class JourneyRunner:
                     status, result = "skipped", {"skipped": "no_attempts_left"}
                 else:
                     exclude = link.tried_bands if action is PlaybookAction.RETRY_CALL else ()
-                    next_try = next_band_start(now, spec.calling, exclude=exclude)
+                    next_try = best_next_band(
+                        now,
+                        spec.calling,
+                        exclude=exclude,
+                        answer_rates=await answer_rates(session, now),
+                        answered_bands=await answered_bands(session, job.contact_id),
+                    )
                     if next_try is None:
                         link.status = "done"
                         status, result = "skipped", {"skipped": "no_band_left"}

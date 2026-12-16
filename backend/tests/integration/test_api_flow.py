@@ -54,7 +54,7 @@ async def test_admissions_campaign_end_to_end(client, new_workspace, admin_db, a
 
     # 1. Campaign from the Admissions template.
     templates = (await client.get("/v1/templates", headers=h)).json()
-    assert [t["key"] for t in templates] == ["admissions"]
+    assert [t["key"] for t in templates] == ["admissions", "reactivation"]
     created = await client.post("/v1/campaigns", json={"name": "2027-28 intake"}, headers=h)
     assert created.status_code == 201, created.text
     campaign = created.json()
@@ -189,6 +189,8 @@ async def test_admissions_campaign_end_to_end(client, new_workspace, admin_db, a
         "brochure_and_fees",
         "thank_you",
         "call_me_back",
+        "visit_today",
+        "visit_missed",
     ):
         category = "utility" if template.startswith("visit") else "marketing"
         put = await client.put(
@@ -276,7 +278,7 @@ async def test_admissions_campaign_end_to_end(client, new_workspace, admin_db, a
         "contact_import.committed",
         "workspace.a2p_declaration_set",
         "caller_id.registered",
-        *["whatsapp_template.status_set"] * 5,
+        *["whatsapp_template.status_set"] * 7,
         "campaign.draft_updated",
         "campaign.published",
         "opt_out.recorded",

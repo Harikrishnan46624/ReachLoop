@@ -10,7 +10,7 @@ Tenant safety comes from two mechanisms:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -27,6 +27,7 @@ from sqlalchemy import (
     LargeBinary,
     MetaData,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -197,11 +198,48 @@ class WhatsAppTemplateRecord(Base):
 # --- Contacts, consent and opt-outs ----------------------------------------------------------
 
 
+ADMISSION_STAGES = ("applied", "fee_paid", "joined", "lost")
+LOST_REASONS = (
+    "chose_other_institution",
+    "fees",
+    "distance",
+    "course_unavailable",
+    "not_eligible",
+    "no_response",
+    "other",
+)
+LEAD_TIERS = ("hot", "warm", "cold")
+
+
+class Counsellor(Base):
+    """A person on the admissions team who works leads. Signs in with their own console key when
+    `api_key_id` is set, so "my tasks" can be shown. Deactivated, never deleted: tasks keep their owner."""
+
+    __tablename__ = "counsellors"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "id"),
+        UniqueConstraint("workspace_id", "name"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    name: Mapped[str] = mapped_column(String(100))
+    api_key_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("api_keys.id", ondelete="SET NULL"))
+    active: Mapped[bool] = mapped_column(server_default=text("true"))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
 class Contact(Base):
     __tablename__ = "contacts"
     __table_args__ = (
         UniqueConstraint("workspace_id", "phone_hash"),
         UniqueConstraint("workspace_id", "id"),
+        _tenant_fk(["counsellor_id"], "counsellors", ondelete="RESTRICT"),
+        CheckConstraint(_one_of("admission_stage", ADMISSION_STAGES), name="admission_stage"),
+        CheckConstraint(_one_of("lead_tier", LEAD_TIERS), name="lead_tier"),
+        CheckConstraint("lead_score >= 0 AND lead_score <= 100", name="lead_score"),
+        Index(None, "workspace_id", "lead_score"),
     )
 
     id: Mapped[uuid.UUID] = _id()
@@ -220,6 +258,16 @@ class Contact(Base):
     dnd_checked_at: Mapped[datetime | None]
     opted_out_at: Mapped[datetime | None]
     invalid_reason: Mapped[str | None] = mapped_column(String(100))
+    # The latest admission stage recorded for the contact (admission_records is the history).
+    admission_stage: Mapped[str | None] = mapped_column(String(20))
+    admission_stage_on: Mapped[date | None]
+    # How likely the person is to enrol, 0-100, scored by rules (services/lead_scores.py).
+    lead_score: Mapped[int | None] = mapped_column(SmallInteger)
+    lead_tier: Mapped[str | None] = mapped_column(String(10))
+    lead_score_reasons: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    lead_scored_at: Mapped[datetime | None]
+    # The counsellor who owns this family; their tasks go to that counsellor.
+    counsellor_id: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -385,6 +433,10 @@ class CampaignContact(Base):
     # A time the person asked to be called at. Band rotation does not apply to it.
     callback_at: Mapped[datetime | None]
     final_outcome: Mapped[str | None] = mapped_column(String(40))
+    # When the campaign's WhatsApp first touch was queued (spec.first_touch), before any call.
+    first_touch_at: Mapped[datetime | None]
+    # The A/B variant of the campaign's experiment this contact was given (spec.experiment).
+    variant: Mapped[str | None] = mapped_column(String(24))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -680,7 +732,9 @@ class Task(Base):
         _tenant_fk(["outcome_id"], "outcomes"),
         CheckConstraint(_one_of("status", ("open", "acknowledged", "done", "cancelled")), name="status"),
         CheckConstraint(_one_of("kind", TASK_KINDS), name="kind"),
+        _tenant_fk(["counsellor_id"], "counsellors", ondelete="RESTRICT"),
         Index(None, "workspace_id", "status", "due_at"),
+        Index(None, "counsellor_id", "status"),
     )
 
     id: Mapped[uuid.UUID] = _id()
@@ -689,6 +743,8 @@ class Task(Base):
     campaign_id: Mapped[uuid.UUID | None]
     outcome_id: Mapped[uuid.UUID | None]
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    # Set from the contact's counsellor by a trigger when a task is created without one.
+    counsellor_id: Mapped[uuid.UUID | None]
     kind: Mapped[str] = mapped_column(String(20), server_default="follow_up")
     reason: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(20), server_default="open")
@@ -779,6 +835,10 @@ class VisitSlot(Base):
     updated_at: Mapped[datetime] = _updated()
 
 
+VISIT_STATUSES = ("booked", "cancelled", "attended", "no_show")
+MARKED_VIA = ("console", "import", "api")
+
+
 class VisitBooking(Base):
     """A visit booked during a call (one per call attempt, so a repeated tool call books once) or
     on WhatsApp, where call_attempt_id is None."""
@@ -790,7 +850,10 @@ class VisitBooking(Base):
         _tenant_fk(["contact_id"], "contacts"),
         _tenant_fk(["call_attempt_id"], "call_attempts"),
         CheckConstraint("visitors >= 1 AND visitors <= 10", name="visitors"),
-        CheckConstraint(_one_of("status", ("booked", "cancelled")), name="status"),
+        CheckConstraint(_one_of("status", VISIT_STATUSES), name="status"),
+        CheckConstraint(_one_of("attendance_marked_via", MARKED_VIA), name="attendance_marked_via"),
+        CheckConstraint(_one_of("feedback", ("great", "okay", "poor")), name="feedback"),
+        CheckConstraint("actual_visitors >= 0 AND actual_visitors <= 20", name="actual_visitors"),
         Index(None, "slot_id"),
         Index(None, "contact_id"),
     )
@@ -802,7 +865,16 @@ class VisitBooking(Base):
     campaign_id: Mapped[uuid.UUID | None]
     call_attempt_id: Mapped[uuid.UUID | None]
     visitors: Mapped[int]
+    # booked, then attended or no_show once the slot has started; or cancelled.
     status: Mapped[str] = mapped_column(String(20), server_default="booked")
+    attendance_marked_at: Mapped[datetime | None]
+    attendance_marked_by: Mapped[str | None] = mapped_column(String(100))
+    attendance_marked_via: Mapped[str | None] = mapped_column(String(10))
+    actual_visitors: Mapped[int | None]
+    # The family tapped "I'll be there" on a reminder.
+    confirmed_at: Mapped[datetime | None]
+    # Their one-tap rating after the visit.
+    feedback: Mapped[str | None] = mapped_column(String(10))
     created_at: Mapped[datetime] = _created()
 
 
@@ -824,6 +896,113 @@ class ToolInvocation(Base):
     result: Mapped[dict[str, Any] | None]
     error: Mapped[str | None] = mapped_column(String(500))
     latency_ms: Mapped[int]
+    created_at: Mapped[datetime] = _created()
+
+
+# --- Admissions -------------------------------------------------------------------------------
+
+
+class AdmissionRecord(Base):
+    """One admission stage a family reached: applied, fee paid, joined, or lost.
+
+    Append-only: a mistake is voided (voided_at), never edited or deleted, so reports and any
+    future pricing rest on what was recorded, by whom and how. `attributed_campaign_id` is the
+    campaign credited when the record was made, by the rule named in `attribution_rule`; it is not
+    a foreign key, so the history outlives a deleted campaign. Rows go with the contact on erasure.
+    """
+
+    __tablename__ = "admission_records"
+    __table_args__ = (
+        _tenant_fk(["contact_id"], "contacts"),
+        CheckConstraint(_one_of("stage", ADMISSION_STAGES), name="stage"),
+        CheckConstraint(_one_of("lost_reason", LOST_REASONS), name="lost_reason"),
+        CheckConstraint("(stage = 'lost') = (lost_reason IS NOT NULL)", name="lost_reason_needed"),
+        CheckConstraint(_one_of("source", MARKED_VIA), name="source"),
+        Index(None, "contact_id", "stage", "occurred_on"),
+        Index(None, "workspace_id", "occurred_on"),
+        Index(None, "attributed_campaign_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    contact_id: Mapped[uuid.UUID]
+    stage: Mapped[str] = mapped_column(String(20))
+    lost_reason: Mapped[str | None] = mapped_column(String(40))
+    occurred_on: Mapped[date]
+    source: Mapped[str] = mapped_column(String(10))
+    recorded_by: Mapped[str] = mapped_column(String(100))
+    external_ref: Mapped[str | None] = mapped_column(String(100))
+    attributed_campaign_id: Mapped[uuid.UUID | None]
+    attribution_rule: Mapped[str] = mapped_column(String(10))
+    voided_at: Mapped[datetime | None]
+    voided_by: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = _created()
+
+
+# --- Lead sources ------------------------------------------------------------------------------
+
+LEAD_SOURCE_KINDS = ("webhook", "meta_lead_ads")
+
+
+class LeadSource(Base):
+    """Where new enquiries arrive from on their own: a website form posting to the intake API with
+    the source's token, or a Meta lead ads form. Each lead joins `campaign_id` and is called first.
+
+    Looked up before any workspace is known (by token hash, or by Meta page id) through SECURITY
+    DEFINER functions, so row-level security here is enabled but not forced.
+    """
+
+    __tablename__ = "lead_sources"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "id"),
+        UniqueConstraint("token_hash"),
+        _tenant_fk(["campaign_id"], "campaigns"),
+        CheckConstraint(_one_of("kind", LEAD_SOURCE_KINDS), name="kind"),
+        CheckConstraint(_one_of("status", ("active", "disabled")), name="status"),
+        CheckConstraint("kind <> 'meta_lead_ads' OR meta_page_id IS NOT NULL", name="meta_page"),
+        Index(None, "meta_page_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    campaign_id: Mapped[uuid.UUID]
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(20))
+    token_prefix: Mapped[str] = mapped_column(String(16))
+    token_hash: Mapped[bytes]
+    meta_page_id: Mapped[str | None] = mapped_column(String(40))
+    meta_form_ids: Mapped[list[str]] = mapped_column(ARRAY(String(40)), server_default=text("'{}'"))
+    meta_access_token_ciphertext: Mapped[bytes | None]
+    status: Mapped[str] = mapped_column(String(20), server_default="active")
+    lead_count: Mapped[int] = mapped_column(server_default=text("0"))
+    last_lead_at: Mapped[datetime | None]
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class LeadIntake(Base):
+    """One lead a source delivered, and what became of it. `external_id` (a form's own id, or
+    Meta's leadgen id) makes a redelivered lead a no-op."""
+
+    __tablename__ = "lead_intakes"
+    __table_args__ = (
+        UniqueConstraint("source_id", "external_id"),
+        _tenant_fk(["source_id"], "lead_sources"),
+        _tenant_fk(["contact_id"], "contacts"),
+        CheckConstraint(_one_of("status", ("accepted", "rejected", "failed")), name="status"),
+        Index(None, "workspace_id", "received_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    source_id: Mapped[uuid.UUID]
+    external_id: Mapped[str | None] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(20))
+    error: Mapped[str | None] = mapped_column(String(200))
+    contact_id: Mapped[uuid.UUID | None]
+    import_id: Mapped[uuid.UUID | None]
+    received_at: Mapped[datetime]
     created_at: Mapped[datetime] = _created()
 
 

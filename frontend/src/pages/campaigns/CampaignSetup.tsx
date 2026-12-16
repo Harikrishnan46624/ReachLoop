@@ -7,6 +7,8 @@ import type {
   CampaignDetail,
   CampaignSpec,
   FieldCondition,
+  FirstTouch,
+  FirstTouchMode,
   LanguageCode,
   Persona,
   PlaybookRule,
@@ -25,6 +27,7 @@ const SECTIONS = [
   { id: "script", label: "Goal and script" },
   { id: "links", label: "Caller IDs and knowledge" },
   { id: "calling", label: "Calling rules" },
+  { id: "first-touch", label: "WhatsApp first and A/B test" },
   { id: "outcomes", label: "Outcomes and follow-ups" },
   { id: "advanced", label: "Advanced" },
 ];
@@ -661,6 +664,26 @@ function Calling({ campaign, spec, readOnly }: SectionProps) {
           disabled={readOnly}
           onChange={(hard_stop_seconds) => set({ hard_stop_seconds })}
         />
+        <NumberField
+          id="cross-gap"
+          label="Rest after another campaign's call (h)"
+          hint="So a family is not rung by two campaigns in a day. 0–168."
+          value={c.cross_campaign_gap_hours ?? 24}
+          min={0}
+          max={168}
+          disabled={readOnly}
+          onChange={(cross_campaign_gap_hours) => set({ cross_campaign_gap_hours })}
+        />
+        <NumberField
+          id="give-up"
+          label="Stop after unanswered dials in a row"
+          hint="Across all campaigns; a callback request still goes through. 2–20."
+          value={c.give_up_after_unanswered ?? 6}
+          min={2}
+          max={20}
+          disabled={readOnly}
+          onChange={(give_up_after_unanswered) => set({ give_up_after_unanswered })}
+        />
       </div>
       <fieldset>
         <legend className="mb-2 text-sm font-medium text-ink-2">Calling days</legend>
@@ -754,6 +777,124 @@ function Calling({ campaign, spec, readOnly }: SectionProps) {
           )}
         </div>
       </fieldset>
+    </SetupSection>
+  );
+}
+
+// --- WhatsApp first, and the A/B test --------------------------------------------------------
+
+function FirstTouchSection({ campaign, spec, readOnly }: SectionProps) {
+  const source = useMemo(() => spec.first_touch ?? null, [spec.first_touch]);
+  const draft = useDraftState<FirstTouch | null>(source);
+  const save = useSaveDraft(campaign);
+  const ft = draft.value;
+  const templates = spec.whatsapp_templates;
+  const set = (next: Partial<FirstTouch>) => draft.set((d) => (d ? { ...d, ...next } : d));
+  const experiment = spec.experiment;
+
+  return (
+    <SetupSection
+      id="first-touch"
+      title="WhatsApp first and A/B test"
+      description="Open with a WhatsApp message before calling. A reply or a booking on WhatsApp means the call is never made, so you pay for fewer minutes."
+      campaignId={campaign.id}
+      dirty={draft.dirty}
+      saving={save.isPending}
+      error={save.error}
+      readOnly={readOnly}
+      onReset={() => {
+        save.reset();
+        draft.reset();
+      }}
+      onSave={() => save.mutate({ first_touch: ft }, { onSuccess: draft.saved })}
+    >
+      <Checkbox
+        checked={ft !== null}
+        disabled={readOnly || templates.length === 0}
+        onChange={(e) =>
+          draft.set(
+            e.target.checked
+              ? { template: templates[0]?.name ?? "", mode: "call_if_no_reply", wait_minutes: 120 }
+              : null,
+          )
+        }
+        label="Send a WhatsApp message first"
+      />
+      {templates.length === 0 && (
+        <p className="text-xs text-muted">Declare a WhatsApp template under Advanced first.</p>
+      )}
+      {ft && (
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="Template" htmlFor="ft-template" hint="Meta must approve it before publishing.">
+            <Select
+              id="ft-template"
+              value={ft.template}
+              disabled={readOnly}
+              onChange={(e) => set({ template: e.target.value })}
+            >
+              {templates.map((t) => (
+                <option key={t.name} value={t.name}>
+                  {t.name} ({t.category})
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Then" htmlFor="ft-mode">
+            <Select
+              id="ft-mode"
+              value={ft.mode}
+              disabled={readOnly}
+              onChange={(e) => set({ mode: e.target.value as FirstTouchMode })}
+            >
+              <option value="call_if_no_reply">Call the people who do not reply</option>
+              <option value="call_only_if_asked">Call only people who tap “call me” (old lists)</option>
+            </Select>
+          </Field>
+          <NumberField
+            id="ft-wait"
+            label="Wait for a reply (minutes)"
+            hint="15–2880. Calls still go out only 09:00–21:00 IST."
+            value={ft.wait_minutes}
+            min={15}
+            max={2880}
+            disabled={readOnly || ft.mode === "call_only_if_asked"}
+            onChange={(wait_minutes) => set({ wait_minutes })}
+          />
+        </div>
+      )}
+      {ft?.mode === "call_only_if_asked" && (
+        <Notice tone="blue">
+          People with no WhatsApp opt-in are left out. A tap on “call me” counts as asking for the call, so a list past
+          its 7-day enquiry period can be reached without breaking the calling rules.
+        </Notice>
+      )}
+      <div className="border-t border-rule pt-4">
+        <div className="mb-1 text-sm font-medium text-ink-2">A/B test</div>
+        {experiment ? (
+          <>
+            <p className="mb-2 text-sm text-ink-2">
+              “{experiment.name}”: each new contact gets one arm, at random by weight. Results compare the visits booked
+              per contact on the Results tab.
+            </p>
+            <ul className="space-y-1 text-sm">
+              {experiment.variants.map((v) => (
+                <li key={v.key} className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-ink">{v.label}</span>
+                  <Badge>weight {v.weight}</Badge>
+                  {v.opening && Object.keys(v.opening).length > 0 && <Badge>own opening</Badge>}
+                  {v.script_note && <span className="text-xs text-muted">{v.script_note}</span>}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p className="text-sm text-muted">No test running.</p>
+        )}
+        <p className="mt-2 text-xs text-muted">
+          Set the test up under Advanced, part “Experiment”. A new opening line still has to say who is calling, that it
+          is an AI assistant and that the call is recorded, and is approved when you publish.
+        </p>
+      </div>
     </SetupSection>
   );
 }
@@ -895,6 +1036,7 @@ const JSON_PARTS = [
   "playbook",
   "whatsapp_templates",
   "knowledge",
+  "experiment",
 ] as const;
 type JsonPart = (typeof JSON_PARTS)[number];
 
@@ -997,6 +1139,7 @@ export function CampaignSetup({ campaign }: { campaign: CampaignDetail }) {
         <Script {...props} />
         <Links {...props} />
         <Calling {...props} />
+        <FirstTouchSection {...props} />
         <SetupSection
           id="outcomes"
           title="Outcomes and follow-ups"

@@ -1,4 +1,5 @@
 import {
+  ChartNoAxesColumn,
   BookOpen,
   CalendarDays,
   ClipboardCheck,
@@ -83,6 +84,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <NavItem to="/tasks" icon={<ListTodo />} label="Tasks" count={tasks.data?.length} {...item} />
         <NavItem to="/knowledge" icon={<BookOpen />} label="Knowledge" {...item} />
         <NavItem to="/visits" icon={<CalendarDays />} label="Visits" {...item} />
+        <NavItem to="/insights" icon={<ChartNoAxesColumn />} label="Insights" {...item} />
         <NavItem to="/settings" icon={<Settings />} label="Settings" {...item} />
       </nav>
       <div className="flex items-end justify-between gap-3 border-t border-rule px-5 py-4">

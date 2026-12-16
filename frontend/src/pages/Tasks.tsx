@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, ListTodo } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "../api/endpoints";
+import { useCounsellors, useMe } from "../api/growth";
 import { isForbidden, keys, LIST_LIMITS, useCampaigns, useTasks } from "../api/queries";
 import type { Task, TaskStatus } from "../api/types";
 import { ErrorBox, useToast } from "../components/feedback";
@@ -14,6 +15,7 @@ import {
   ListLimitNotice,
   Notice,
   PageHeader,
+  Select,
   Spinner,
   StatusBadge,
   Tabs,
@@ -32,7 +34,17 @@ const VIEWS: { key: View; label: string }[] = [
   { key: "cancelled", label: "Cancelled" },
 ];
 
-function TaskRow({ task, campaignName, now }: { task: Task; campaignName: string | undefined; now: number }) {
+function TaskRow({
+  task,
+  campaignName,
+  counsellorName,
+  now,
+}: {
+  task: Task;
+  campaignName: string | undefined;
+  counsellorName: string | undefined;
+  now: number;
+}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const act = useMutation({
@@ -74,6 +86,7 @@ function TaskRow({ task, campaignName, now }: { task: Task; campaignName: string
         <div className="text-xs font-normal text-muted">{formatDateTime(task.due_at)}</div>
       </td>
       <td className="whitespace-nowrap text-xs text-muted">
+        <div className="text-ink-2">{counsellorName ?? "Unassigned"}</div>
         {task.completed_at ? (
           <>
             Done {formatRelative(task.completed_at)}
@@ -118,6 +131,12 @@ function TaskRow({ task, campaignName, now }: { task: Task; campaignName: string
 export function Tasks() {
   const [params, setParams] = useSearchParams();
   const view = VIEWS.find((v) => v.key === params.get("view"))?.key ?? "todo";
+  const me = useMe();
+  const counsellors = useCounsellors();
+  // Whose tasks: a counsellor's own by default, once their key is linked to them.
+  const who = params.get("who") ?? (me.data ? "mine" : "all");
+  const ownerOf = (task: Task) => task.counsellor_id;
+  const mine = me.data?.id;
   const todo = view === "todo";
   const open = useTasks("open", todo);
   const taken = useTasks("acknowledged", todo);
@@ -132,7 +151,15 @@ export function Tasks() {
   const now = useNow();
   const campaigns = useCampaigns();
   const name = (id: string | null) => campaigns.data?.find((c) => c.id === id)?.name;
-  const sorted = tasks.data.toSorted((a, b) =>
+  const counsellorName = (id: string | null) => counsellors.data?.find((c) => c.id === id)?.name;
+  const shown = tasks.data.filter((task) =>
+    who === "all"
+      ? true
+      : who === "unassigned"
+        ? ownerOf(task) === null
+        : ownerOf(task) === (who === "mine" ? mine : who),
+  );
+  const sorted = shown.toSorted((a, b) =>
     todo
       ? a.due_at.localeCompare(b.due_at)
       : (b.completed_at ?? b.created_at).localeCompare(a.completed_at ?? a.created_at),
@@ -142,7 +169,34 @@ export function Tasks() {
     <>
       <PageHeader
         title="Tasks"
-        description="Work for counsellors: hot leads to call back within minutes, questions the agent could not answer, and WhatsApp replies."
+        description="Work for counsellors: hot leads to call back within minutes, questions the agent could not answer, and WhatsApp replies. A family's tasks go to their counsellor."
+        actions={
+          <Select
+            aria-label="Whose tasks"
+            value={who}
+            className="w-52 py-1.5"
+            onChange={(e) =>
+              setParams(
+                (current) => {
+                  current.set("who", e.target.value);
+                  return current;
+                },
+                { replace: true },
+              )
+            }
+          >
+            <option value="all">Everyone's tasks</option>
+            {me.data ? <option value="mine">My tasks</option> : null}
+            <option value="unassigned">Unassigned</option>
+            {counsellors.data
+              ?.filter((c) => c.active && c.id !== mine)
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+          </Select>
+        }
       />
       <Tabs
         label="Task views"
@@ -190,7 +244,13 @@ export function Tasks() {
                     </thead>
                     <tbody>
                       {sorted.map((task) => (
-                        <TaskRow key={task.id} task={task} campaignName={name(task.campaign_id)} now={now} />
+                        <TaskRow
+                          key={task.id}
+                          task={task}
+                          campaignName={name(task.campaign_id)}
+                          counsellorName={counsellorName(task.counsellor_id)}
+                          now={now}
+                        />
                       ))}
                     </tbody>
                   </table>

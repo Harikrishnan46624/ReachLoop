@@ -107,6 +107,48 @@ templates:
       - {text: It was okay, payload: feedback_okay}
       - {text: Not for us, payload: feedback_poor}
 
+  - name: visit_today
+    category: utility
+    language: en-IN
+    purpose: A check on the morning of a booked visit, so a family who cannot come can move it
+    header: See you today
+    body: |-
+      Hi {{contact_name}}, your campus visit at {{institution_name}} is today, {{visit_time}}.
+
+      Are you still coming?
+    footer: Reply STOP to stop messages
+    buttons:
+      - {text: I'll be there, payload: visit_confirm}
+      - {text: Change the time, payload: visit_reschedule}
+
+  - name: visit_missed
+    category: utility
+    language: en-IN
+    purpose: Offer a new time to a family who missed their booked visit
+    body: |-
+      Hi {{contact_name}}, we missed you at {{institution_name}} today. We hope all is well!
+
+      Would you like to pick another time for your campus visit?
+    footer: Reply STOP to stop messages
+    buttons:
+      - {text: Book a campus visit, payload: book_visit}
+      - {text: Talk to a counsellor, payload: call_me_back}
+      - {text: Not interested, payload: not_interested}
+
+  - name: enquiry_thanks
+    category: utility
+    language: en-IN
+    purpose: The first message to a new enquiry, before any call, so a reply can save the call
+    body: |-
+      Hi {{contact_name}}, thank you for your enquiry with {{institution_name}}!
+
+      You can book a campus visit or ask your questions right here, or we can call you.
+    footer: Reply STOP to stop messages
+    buttons:
+      - {text: Book a campus visit, payload: book_visit}
+      - {text: Explore courses, payload: courses}
+      - {text: Call me back, payload: call_me_back}
+
   - name: admissions_open
     category: marketing
     language: en-IN

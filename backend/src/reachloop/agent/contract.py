@@ -121,6 +121,8 @@ class CallResult(_Model):
     callback_at: AwareDatetime | None = None
     turn_latency: dict[str, Any] | None = None
     usage: UsageReport | None = None
+    # The network said the number does not exist: it is marked invalid instead of retried.
+    number_invalid: bool = False
 
     @model_validator(mode="before")
     @classmethod

@@ -132,6 +132,18 @@ class VisitBookingOut(_Out):
     visitors: int
     status: str
     created_at: datetime
+    # The visit's time and who it is for, so attendance can be marked from the list.
+    slot_label: str | None = None
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    contact_name: str | None = None
+    phone_masked: str | None = None
+    confirmed_at: datetime | None = None
+    attendance_marked_at: datetime | None = None
+    attendance_marked_by: str | None = None
+    attendance_marked_via: str | None = None
+    actual_visitors: int | None = None
+    feedback: str | None = None
 
 
 # --- WhatsApp ---------------------------------------------------------------------------------

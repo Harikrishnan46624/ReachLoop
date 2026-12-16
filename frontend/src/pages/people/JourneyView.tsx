@@ -31,6 +31,7 @@ import type {
   MessageStatus,
 } from "../../api/types";
 import { ErrorBox, useToast } from "../../components/feedback";
+import { AdmissionBadge, LeadBadge } from "../../components/growth";
 import { TranscriptLoader } from "../../components/Transcript";
 import { Badge, Button, Card, CardBody, CardHeader, Notice, Spinner, StatusBadge } from "../../components/ui";
 import { cn } from "../../lib/cn";
@@ -58,6 +59,7 @@ import {
   type TimelineFilter,
 } from "../../lib/journey";
 import { CONTACT_STATUSES, languageName, SYSTEM_OUTCOMES, TASK_KINDS } from "../../lib/labels";
+import { AdmissionPanel, LeadPanel } from "./GrowthPanels";
 
 const outcomeText = (label: string, sub?: string | null) =>
   sub && sub !== label ? `${humanize(label)} · ${humanize(sub)}` : humanize(label);
@@ -407,9 +409,7 @@ function Timeline({
             return (
               <Rail key={event.id} id={event.id} icon={<CalendarCheck />} tone="good" focused={focused}>
                 <div className="flex flex-wrap items-center gap-2 pt-1 text-sm">
-                  <span className="font-medium text-ink">
-                    {event.visit.status === "booked" ? "Visit booked" : "Visit cancelled"}
-                  </span>
+                  <span className="font-medium text-ink">{VISIT_TITLES[event.visit.status]}</span>
                   <StatusBadge status={event.visit.status} />
                 </div>
                 <p className="mt-0.5 text-sm text-ink-2">
@@ -562,6 +562,13 @@ function AssistantPanel({ contactId, conversation }: { contactId: string; conver
 
 // --- The view --------------------------------------------------------------------------------
 
+const VISIT_TITLES = {
+  booked: "Visit booked",
+  attended: "Came to the visit",
+  no_show: "Missed the visit",
+  cancelled: "Visit cancelled",
+} as const;
+
 const VIEWS: { key: TimelineFilter; label: string }[] = [
   { key: "all", label: "Everything" },
   { key: "calls", label: "Calls" },
@@ -642,6 +649,8 @@ export function JourneyView({ contactId }: { contactId: string }) {
           </p>
           <div className="mt-2 flex flex-wrap gap-1.5">
             {stage && <Badge tone={stage.tone}>{stage.long}</Badge>}
+            <LeadBadge tier={data.contact.lead_tier} score={data.contact.lead_score} />
+            <AdmissionBadge stage={data.contact.admission_stage} />
             {data.contact.opted_out_at && <Badge tone="red">Opted out {formatDate(data.contact.opted_out_at)}</Badge>}
             {data.contact.subject_is_minor && <Badge tone="gray">Speaks for a minor</Badge>}
             {data.contact.invalid_reason && <Badge tone="red">{humanize(data.contact.invalid_reason)}</Badge>}
@@ -720,6 +729,8 @@ export function JourneyView({ contactId }: { contactId: string }) {
 
         <aside className="space-y-6">
           {convo && <AssistantPanel contactId={contactId} conversation={convo} />}
+          <LeadPanel journey={data} />
+          <AdmissionPanel journey={data} />
           <About journey={data} />
         </aside>
       </div>

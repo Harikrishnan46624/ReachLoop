@@ -64,7 +64,7 @@ export function milestones(
   const sent = messages.filter((m) => m.status !== "failed");
   const replyTurn = conversation?.turns.find((t) => t.channel === "whatsapp" && t.speaker === "person");
   const replied = Boolean(replyTurn) || journey.journeys.some((j) => j.replied);
-  const visit = first(visits, (v) => v.status === "booked");
+  const visit = first(visits, (v) => v.status !== "cancelled");
 
   return [
     {

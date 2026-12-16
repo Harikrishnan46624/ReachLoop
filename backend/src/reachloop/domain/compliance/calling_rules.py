@@ -63,6 +63,12 @@ class CallingRules(BaseModel):
     max_concurrent_calls: int = Field(30, ge=1, le=100)
     soft_wrap_seconds: int = Field(180, ge=60, le=600)
     hard_stop_seconds: int = Field(480, ge=120, le=900)
+    # A person called by another of the workspace's campaigns this recently is not called again
+    # yet, so two campaigns do not ring the same family on the same day. 0 turns it off.
+    cross_campaign_gap_hours: int = Field(24, ge=0, le=168)
+    # A number that has not answered this many calls in a row, across every campaign of the
+    # workspace, is not dialled again: it is switched off, wrong or never picked up.
+    give_up_after_unanswered: int = Field(6, ge=2, le=20)
 
     @property
     def hard_stop(self) -> timedelta:

@@ -108,6 +108,8 @@ def answer(**changes: Any) -> dict[str, Any]:
         "questions": ["fees"],
         "objection": None,
         "application_requested": False,
+        "objection_category": None,
+        "competitor": None,
         **changes.pop("fields", {}),
     }
     return {

@@ -31,6 +31,7 @@ from reachloop.db.models import (
     CampaignContact,
     Contact,
     ConversationTurn,
+    Counsellor,
     Message,
     Outcome,
     Task,
@@ -174,6 +175,11 @@ def _journeys(campaign_id: uuid.UUID | None, q: str | None) -> Select[Any]:
             Contact.phone_last4,
             Contact.language,
             Contact.opted_out_at,
+            Contact.lead_score,
+            Contact.lead_tier,
+            Contact.admission_stage,
+            Contact.counsellor_id,
+            Counsellor.name.label("counsellor_name"),
             CampaignContact.campaign_id,
             Campaign.name.label("campaign_name"),
             CampaignContact.status,
@@ -196,6 +202,7 @@ def _journeys(campaign_id: uuid.UUID | None, q: str | None) -> Select[Any]:
         .select_from(CampaignContact)
         .join(Contact, Contact.id == CampaignContact.contact_id)
         .join(Campaign, Campaign.id == CampaignContact.campaign_id)
+        .outerjoin(Counsellor, Counsellor.id == Contact.counsellor_id)
         .outerjoin(calls, on_link(calls))
         .outerjoin(ranked, and_(on_link(ranked), ranked.c.n == 1))
         .outerjoin(messages, on_link(messages))
@@ -225,6 +232,10 @@ async def list_journeys(
     q: str | None,
     limit: int,
     offset: int,
+    lead_tier: str | None = None,
+    admission_stage: str | None = None,
+    counsellor_id: uuid.UUID | None = None,
+    contact_ids: set[uuid.UUID] | None = None,
 ) -> tuple[Page, dict[str, int]]:
     """A page of journeys, most recent activity first, and how many sit at each stage.
 
@@ -232,12 +243,26 @@ async def list_journeys(
     be shown as the choices that filter offers.
     """
     journeys = _journeys(campaign_id, q).subquery("journeys")
+    people = []
+    if lead_tier:
+        people.append(journeys.c.lead_tier == lead_tier)
+    if admission_stage == "none":
+        people.append(journeys.c.admission_stage.is_(None))
+    elif admission_stage:
+        people.append(journeys.c.admission_stage == admission_stage)
+    if counsellor_id:
+        people.append(journeys.c.counsellor_id == counsellor_id)
+    if contact_ids is not None:
+        # A funnel group, worked out by services/analytics; an empty group lists nobody.
+        people.append(journeys.c.contact_id.in_(contact_ids) if contact_ids else false())
     counts = {key: 0 for key in STAGES}
     for key, n in (
-        await session.execute(select(journeys.c.stage, func.count()).group_by(journeys.c.stage))
+        await session.execute(
+            select(journeys.c.stage, func.count()).where(*people).group_by(journeys.c.stage)
+        )
     ).all():
         counts[key] = int(n)
-    where = [journeys.c.stage == stage] if stage else []
+    where = [*people, journeys.c.stage == stage] if stage else people
     total = await session.scalar(select(func.count()).select_from(journeys).where(*where))
     rows = (
         await session.execute(
@@ -296,6 +321,7 @@ async def contact_journey(session: AsyncSession, contact_id: uuid.UUID) -> dict[
             .order_by(VisitBooking.created_at)
         )
     ).all()
+    counsellor = await session.get(Counsellor, contact.counsellor_id) if contact.counsellor_id else None
 
     return {
         "contact": {
@@ -310,6 +336,14 @@ async def contact_journey(session: AsyncSession, contact_id: uuid.UUID) -> dict[
             "opted_out_at": contact.opted_out_at,
             "invalid_reason": contact.invalid_reason,
             "created_at": contact.created_at,
+            "lead_score": contact.lead_score,
+            "lead_tier": contact.lead_tier,
+            "lead_score_reasons": contact.lead_score_reasons or [],
+            "lead_scored_at": contact.lead_scored_at,
+            "admission_stage": contact.admission_stage,
+            "admission_stage_on": contact.admission_stage_on,
+            "counsellor_id": contact.counsellor_id,
+            "counsellor_name": counsellor.name if counsellor else None,
         },
         "journeys": journeys,
         "calls": [
@@ -372,6 +406,10 @@ async def contact_journey(session: AsyncSession, contact_id: uuid.UUID) -> dict[
                 "visitors": booking.visitors,
                 "status": booking.status,
                 "created_at": booking.created_at,
+                "confirmed_at": booking.confirmed_at,
+                "attendance_marked_at": booking.attendance_marked_at,
+                "actual_visitors": booking.actual_visitors,
+                "feedback": booking.feedback,
             }
             for booking, slot in visits
         ],

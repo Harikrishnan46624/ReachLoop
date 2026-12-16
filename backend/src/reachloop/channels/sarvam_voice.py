@@ -89,6 +89,19 @@ _PROVIDER_FAILURE = re.compile(
 )
 
 
+# How a failed dial's reason reads when the number itself does not exist or is not in service.
+_DEAD_NUMBER = re.compile(
+    r"invalid (phone )?number|number (does not|doesn'?t) exist|unallocated|not in service|"
+    r"no such number|number not found|wrong number format|\b(404|484|604)\b",
+    re.IGNORECASE,
+)
+
+
+def number_not_in_service(status: str, failure_reason: str | None) -> bool:
+    """True when Sarvam reports a failed dial because the number cannot exist."""
+    return status.strip().lower() == "failed" and bool(failure_reason and _DEAD_NUMBER.search(failure_reason))
+
+
 class SarvamCallError(Exception):
     """Sarvam did not accept the call. The message names the cause, never the phone numbers."""
 

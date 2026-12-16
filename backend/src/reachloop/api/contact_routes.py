@@ -4,7 +4,7 @@ wrote and said is read through the conversation and transcript routes, which are
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -12,8 +12,8 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from reachloop.api.deps import READ_TRANSCRIPTS, RequestContext, require
-from reachloop.services import contact_views
-from reachloop.services.common import audit
+from reachloop.services import analytics, contact_views
+from reachloop.services.common import audit, invalid
 
 router = APIRouter(prefix="/v1")
 
@@ -21,6 +21,29 @@ router = APIRouter(prefix="/v1")
 PeopleReader = Annotated[RequestContext, Depends(require(*READ_TRANSCRIPTS))]
 
 Stage = Literal["new", "called", "reached", "messaged", "replied", "visit_booked"]
+LeadTier = Literal["hot", "warm", "cold"]
+AdmissionStage = Literal["applied", "fee_paid", "joined", "lost"]
+# Where a family stopped in a campaign's admission funnel (domain/funnel.GROUPS).
+FunnelGroup = Literal[
+    "not_tried",
+    "not_reached",
+    "no_interest",
+    "interested_no_visit",
+    "hot_no_visit",
+    "visit_upcoming",
+    "missed_visit",
+    "visit_unmarked",
+    "visit_tomorrow_unconfirmed",
+    "came_no_application",
+    "applied_no_fee",
+    "paid_not_joined",
+    "joined",
+]
+
+
+class ScoreReason(BaseModel):
+    points: int
+    reason: str
 
 
 class JourneyOut(BaseModel):
@@ -31,6 +54,11 @@ class JourneyOut(BaseModel):
     phone_masked: str
     language: str | None
     opted_out: bool
+    lead_score: int | None
+    lead_tier: LeadTier | None
+    admission_stage: AdmissionStage | None
+    counsellor_id: UUID | None
+    counsellor_name: str | None
     campaign_id: UUID
     campaign_name: str
     status: str
@@ -69,6 +97,14 @@ class ContactOut(BaseModel):
     opted_out_at: datetime | None
     invalid_reason: str | None
     created_at: datetime
+    lead_score: int | None
+    lead_tier: LeadTier | None
+    lead_score_reasons: list[ScoreReason]
+    lead_scored_at: datetime | None
+    admission_stage: AdmissionStage | None
+    admission_stage_on: date | None
+    counsellor_id: UUID | None
+    counsellor_name: str | None
 
 
 class OutcomeBrief(BaseModel):
@@ -134,6 +170,10 @@ class JourneyVisit(BaseModel):
     visitors: int
     status: str
     created_at: datetime
+    confirmed_at: datetime | None
+    attendance_marked_at: datetime | None
+    actual_visitors: int | None
+    feedback: str | None
 
 
 class ContactJourneyOut(BaseModel):
@@ -185,12 +225,38 @@ async def get_contacts(
     campaign_id: UUID | None = None,
     stage: Stage | None = None,
     q: Annotated[str | None, Query(max_length=100, description="A name, or the number's last digits")] = None,
+    lead_tier: LeadTier | None = None,
+    admission_stage: Annotated[
+        Literal["applied", "fee_paid", "joined", "lost", "none"] | None,
+        Query(description="An admission stage, or none for families with no stage recorded"),
+    ] = None,
+    counsellor_id: UUID | None = None,
+    funnel_group: Annotated[
+        FunnelGroup | None,
+        Query(description="Where the family stopped in the campaign's admission funnel; needs campaign_id"),
+    ] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> JourneyPage:
+    if funnel_group is not None and campaign_id is None:
+        raise invalid("campaign_required", "A funnel group belongs to one campaign: give campaign_id too.")
     async with ctx.session() as session:
+        contact_ids = (
+            await analytics.funnel_group_contacts(session, campaign_id, funnel_group, ctx.now())
+            if funnel_group is not None and campaign_id is not None
+            else None
+        )
         page, counts = await contact_views.list_journeys(
-            session, campaign_id=campaign_id, stage=stage, q=q, limit=limit, offset=offset
+            session,
+            campaign_id=campaign_id,
+            stage=stage,
+            q=q,
+            limit=limit,
+            offset=offset,
+            lead_tier=lead_tier,
+            admission_stage=admission_stage,
+            counsellor_id=counsellor_id,
+            contact_ids=contact_ids,
         )
     return JourneyPage(
         items=[JourneyOut.model_validate(i) for i in page.items], total=page.total, stage_counts=counts
