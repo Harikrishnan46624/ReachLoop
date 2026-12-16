@@ -48,6 +48,10 @@ export const keys = {
   contacts: (filters: ContactFilters) => ["contacts", "list", filters] as const,
   contact: (id: UUID) => ["contacts", id] as const,
   conversation: (id: UUID) => ["contacts", id, "conversation"] as const,
+  dataAccessCatalogue: ["data-access", "catalogue"] as const,
+  dataKeys: ["data-access", "keys"] as const,
+  webhookEndpoints: ["data-access", "webhooks"] as const,
+  webhookDeliveries: (id: UUID) => ["data-access", "webhooks", id, "deliveries"] as const,
   knowledgeSets: ["knowledge-sets"] as const,
   knowledgeSet: (id: UUID) => ["knowledge-sets", id] as const,
   visitSlots: ["visit-slots"] as const,
@@ -206,3 +210,10 @@ export function useEffectiveSpec(campaignId: UUID | undefined) {
     error: campaign.error ?? version.error,
   };
 }
+
+export const useDataAccessCatalogue = () =>
+  useQuery({ queryKey: keys.dataAccessCatalogue, queryFn: api.dataAccessCatalogue, staleTime: Infinity });
+export const useDataKeys = () => useQuery({ queryKey: keys.dataKeys, queryFn: api.dataKeys });
+export const useWebhookEndpoints = () => useQuery({ queryKey: keys.webhookEndpoints, queryFn: api.webhookEndpoints });
+export const useWebhookDeliveries = (id: UUID) =>
+  useQuery({ queryKey: keys.webhookDeliveries(id), queryFn: () => api.webhookDeliveries(id) });

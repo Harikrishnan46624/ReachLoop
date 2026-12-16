@@ -56,6 +56,7 @@ The launch use case is **college admissions in India**: an institution uploads i
 | Platform operator | CLI (`reachloop.cli`), schema-owner database role | Creates workspaces, adds credit after payment, submits WhatsApp templates, analyses cost to serve |
 | Sarvam Voice Agents | Agent API, result webhook | Hosts the voice agent and the telephony for each call |
 | Meta WhatsApp Cloud API | Graph API, signed webhooks | Delivers messages and status updates |
+| A workspace's own systems (CRM, ERP, warehouse) | Data API (`/v1/data`) with a scoped data key; signed outbound webhooks | Read the workspace's contacts, calls, outcomes and visits; hear about changes ([guide](../guides/data-api.md)) |
 
 ## 2. Goals, non-goals and service targets
 
@@ -270,11 +271,12 @@ flowchart TB
 
 ### Entities
 
-34 tables, grouped by purpose:
+37 tables, grouped by purpose:
 
 | Group | Tables | Notes |
 | --- | --- | --- |
-| Tenancy and access | `workspaces`, `users`, `memberships`, `api_keys` | Six roles: owner, admin, campaign manager, counsellor, reviewer, viewer |
+| Tenancy and access | `workspaces`, `users`, `memberships`, `api_keys` | Six roles: owner, admin, campaign manager, counsellor, reviewer, viewer. A console key has a role; a data key (`kind = 'data'`) has scopes, a purpose, an expiry and an optional IP allowlist |
+| Data sharing | `data_events`, `webhook_endpoints`, `webhook_deliveries` | Triggers write an event with each change to shared data; the feed pages by transaction id; deliveries are leased and retried like journey jobs |
 | Contacts and consent | `contacts`, `consent_records`, `opt_outs`, `dnd_registry`, `contact_imports` | Phone encrypted, looked up by keyed hash; opt-outs cannot be deleted |
 | Campaigns | `campaigns`, `campaign_versions`, `campaign_contacts`, `campaign_runs` | The draft is editable under a revision number; each publish freezes an immutable version that pins the template version |
 | Numbers | `caller_ids`, `whatsapp_accounts`, `whatsapp_templates`, `whatsapp_sends` | Own numbers or the platform's; `whatsapp_sends` routes replies on the shared number |
@@ -401,6 +403,8 @@ Prompts live in `prompts/<name>/` as versioned YAML, separate from code. Any cha
 | Insider misuse | Bulk export of contacts | Transcript reads and exports are audited; exports mask numbers; role checks per route |
 | A workspace adds its own credit | Free calling | Credit only through the operator CLI after payment; no API key can top up |
 | Lost or leaked API key | Workspace takeover | Keys hashed at rest (`rl_` prefix), shown once; console keeps it in session storage by default |
+| Lost or leaked data key | Bulk read of a workspace's data | Read-only; scoped, with phone numbers and transcripts in separate audited scopes; required expiry; optional IP allowlist; `rld_` prefix for secret scanners; revocable at once in the console |
+| Webhook used to reach internal services (SSRF) | Reads the cloud metadata service or internal APIs | Public HTTPS only; every resolved address checked at each delivery and the request pinned to it; no redirects; bodies carry ids only |
 
 ### Key management
 

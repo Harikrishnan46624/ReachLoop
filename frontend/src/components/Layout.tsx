@@ -9,18 +9,21 @@ import {
   Menu,
   PhoneCall,
   Settings,
+  ShieldAlert,
   Users,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { NavLink, Outlet, ScrollRestoration, useLocation, useNavigation } from "react-router";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { NavLink, Outlet, ScrollRestoration, useLocation, useNavigate, useNavigation } from "react-router";
 import { useReviewQueue, useTasks, useWorkspace } from "../api/queries";
 import { useSession } from "../auth/session";
 import { cn } from "../lib/cn";
+import { formatRelative, formatTime } from "../lib/format";
+import { useNow } from "../lib/hooks";
 import { Logo } from "./Logo";
 import { UnsavedChangesGuard } from "./unsaved";
 
-function NavItem({
+export function NavItem({
   to,
   icon,
   label,
@@ -36,7 +39,7 @@ function NavItem({
   return (
     <NavLink
       to={to}
-      end={to === "/"}
+      end={to === "/" || to === "/platform"}
       onClick={onNavigate}
       className={({ isActive }) =>
         cn(
@@ -63,7 +66,8 @@ function NavItem({
 }
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const { signOut } = useSession();
+  const { signOut, support, leaveWorkspace } = useSession();
+  const navigate = useNavigate();
   const workspace = useWorkspace();
   const review = useReviewQueue();
   const tasks = useTasks("open");
@@ -90,20 +94,61 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           <div className="truncate text-sm font-medium text-ink">{workspace.data?.name ?? "…"}</div>
           <div className="text-xs text-muted capitalize">{workspace.data ? `${workspace.data.plan} plan` : ""}</div>
         </div>
-        <button
-          type="button"
-          onClick={() => signOut()}
-          className="relative -mr-2 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control px-2 text-xs font-medium text-ink-2 transition-colors duration-(--dur-micro) before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-[''] hover:bg-paper-3 hover:text-ink active:bg-paper-3"
+        <SidebarButton
+          onClick={() => {
+            if (!support) return signOut();
+            const workspaceId = support.workspaceId;
+            void leaveWorkspace().then(() => navigate(`/platform/workspaces/${workspaceId}`));
+          }}
         >
-          <LogOut className="size-3.5" aria-hidden /> Sign out
-        </button>
+          <LogOut className="size-3.5" aria-hidden /> {support ? "Leave" : "Sign out"}
+        </SidebarButton>
       </div>
     </div>
   );
 }
 
+export function SidebarButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="relative -mr-2 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control px-2 text-xs font-medium text-ink-2 transition-colors duration-(--dur-micro) before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-[''] hover:bg-paper-3 hover:text-ink active:bg-paper-3"
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Shown on every workspace screen while a platform admin is inside a workspace. */
+function SupportBanner() {
+  const { support, leaveWorkspace } = useSession();
+  const navigate = useNavigate();
+  useNow(30_000);
+  if (!support) return null;
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-warning/30 bg-warning-soft px-4 py-2 text-sm text-ink lg:pl-64"
+    >
+      <span>
+        <ShieldAlert className="mr-1.5 inline size-4 align-[-3px] text-warning" aria-hidden />
+        <strong className="font-semibold">Support access</strong> to {support.workspaceName}, as its owner. Everything
+        you do is in its log. Ends {formatRelative(support.expiresAt)} ({formatTime(support.expiresAt)}).
+      </span>
+      <button
+        type="button"
+        onClick={() => void leaveWorkspace().then(() => navigate(`/platform/workspaces/${support.workspaceId}`))}
+        className="font-medium text-accent-strong underline-offset-4 hover:underline"
+      >
+        End and return to the platform
+      </button>
+    </div>
+  );
+}
+
 /** The sidebar as a modal drawer on small screens: Esc closes it and the page behind is inert. */
-function MobileNav({ open, onClose }: { open: boolean; onClose: () => void }) {
+function MobileNav({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -139,7 +184,7 @@ function MobileNav({ open, onClose }: { open: boolean; onClose: () => void }) {
           >
             <X className="size-5" aria-hidden />
           </button>
-          <Sidebar onNavigate={onClose} />
+          {children}
         </div>
       )}
     </dialog>
@@ -147,6 +192,17 @@ function MobileNav({ open, onClose }: { open: boolean; onClose: () => void }) {
 }
 
 export function Layout() {
+  return <AppShell banner={<SupportBanner />} sidebar={Sidebar} />;
+}
+
+/** The frame every signed-in screen shares: skip link, sidebar (a drawer on small screens), content. */
+export function AppShell({
+  sidebar: Side,
+  banner,
+}: {
+  sidebar: ComponentType<{ onNavigate?: () => void }>;
+  banner?: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const location = useLocation();
   const navigation = useNavigation();
@@ -172,9 +228,10 @@ export function Layout() {
       {navigation.state !== "idle" && (
         <div className="fixed inset-x-0 top-0 z-50 h-0.5 bg-accent motion-safe:animate-pulse" aria-hidden />
       )}
+      {banner}
       <div className="min-h-screen lg:flex">
         <aside className="hidden w-60 shrink-0 border-r border-rule bg-paper-2 lg:fixed lg:inset-y-0 lg:block">
-          <Sidebar />
+          <Side />
         </aside>
 
         <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-rule bg-paper-2 px-4 lg:hidden">
@@ -189,7 +246,9 @@ export function Layout() {
             <Menu className="size-5" aria-hidden />
           </button>
         </header>
-        <MobileNav open={open} onClose={() => setOpen(false)} />
+        <MobileNav open={open} onClose={() => setOpen(false)}>
+          <Side onNavigate={() => setOpen(false)} />
+        </MobileNav>
 
         <main id="main" ref={main} tabIndex={-1} className="min-w-0 flex-1 outline-none lg:pl-60">
           <div key={location.pathname} className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6 lg:px-10 lg:pt-10">

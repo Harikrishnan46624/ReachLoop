@@ -27,6 +27,17 @@ class Database:
             yield session
 
     @asynccontextmanager
+    async def platform(self, workspace_id: UUID | None = None) -> AsyncIterator[AsyncSession]:
+        """A platform admin's transaction. It may read across workspaces (the platform_read
+        policies) and reach the platform's own tables. Writes to workspace tables are still
+        confined to `workspace_id` by tenant_isolation; with none given, it can write none."""
+        async with self._sessions() as session, session.begin():
+            await session.execute(select(func.set_config("app.platform", "on", True)))
+            if workspace_id is not None:
+                await session.execute(select(func.set_config("app.workspace_id", str(workspace_id), True)))
+            yield session
+
+    @asynccontextmanager
     async def unscoped(self) -> AsyncIterator[AsyncSession]:
         """A transaction with no workspace set. Row-level security hides every tenant row."""
         async with self._sessions() as session, session.begin():

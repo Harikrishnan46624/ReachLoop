@@ -10,11 +10,16 @@
 | [WhatsApp](guides/whatsapp.md) | Sending and routing, templates, conversations, Flows and the WhatsApp assistant |
 | [Evaluations](guides/evaluations.md) | The four evaluation suites, their gates and how to run them |
 | [Cost to serve](guides/cost-to-serve.md) | Usage lines, price lists and the operator's cost reports |
+| [Data API and webhooks](guides/data-api.md) | Sharing a workspace's data with its own CRM or warehouse: data keys and scopes, paging, the change feed, signed webhooks, and the rules for integrators |
 | [Caching](guides/caching.md) | The prompt cache, the shared Redis knowledge-search cache, failing open, and when a semantic cache would be worth it |
+| [Platform admin](guides/platform-admin.md) | Running every workspace: platform keys, suspending, credit, keys, support access to a workspace, platform-wide pause switches and health |
 | **Reference** | |
 | [Rule enforcement](reference/rule-enforcement.md) | Every compliance, safety and data rule, and the code that enforces it |
 | [Decisions and known gaps](reference/decisions-and-known-gaps.md) | Design decisions to revisit, and what must close before real traffic |
+| [Data API contract](reference/data-api.openapi.json) | The OpenAPI document integrators build against; regenerate it with `reachloop data-api-spec` |
 | [Web console](../frontend/README.md) | Running, building and the behaviour of the staff console |
+| **Specs** | |
+| [Visit-to-admission tracking](specs/visit-to-admission-tracking.md) | Draft: attendance, admission stages, admissions upload and cost per enrolment |
 | **Original design** | |
 | [Product idea](PRODUCT%20IDEA.docx), [technical design](TECHNICAL%20DOC.docx) | The original brief and design. The technical design still describes the earlier LiveKit voice stack |
 

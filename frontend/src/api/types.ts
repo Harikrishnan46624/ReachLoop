@@ -894,3 +894,101 @@ export interface Credits {
   voice_rate_inr_per_minute: Money;
   recent: CreditEntry[];
 }
+
+// --- Data sharing (data keys and webhooks) ----------------------------------------------------
+
+export interface ScopeInfo {
+  scope: string;
+  description: string;
+  sensitive: boolean;
+  /** The base scope a sensitive scope needs alongside it. */
+  needs: string | null;
+}
+
+export interface EventTypeInfo {
+  type: string;
+  scope: string;
+  description: string;
+}
+
+export interface DataAccessCatalogue {
+  scopes: ScopeInfo[];
+  event_types: EventTypeInfo[];
+  max_key_days: number;
+  data_api_url: string;
+}
+
+export interface DataKey {
+  id: UUID;
+  name: string;
+  purpose: string;
+  prefix: string;
+  scopes: string[];
+  sensitive: boolean;
+  allowed_cidrs: string[];
+  status: "active" | "expired" | "revoked";
+  expires_at: Timestamp;
+  last_used_at: Timestamp | null;
+  created_by: string | null;
+  created_at: Timestamp;
+  revoked_at: Timestamp | null;
+}
+
+/** Returned once, at creation: the only time the full key is shown. */
+export interface DataKeyCreated extends DataKey {
+  key: string;
+}
+
+export interface DataKeyIn {
+  name: string;
+  purpose: string;
+  scopes: string[];
+  expires_in_days: number;
+  allowed_cidrs: string[];
+}
+
+export interface WebhookEndpoint {
+  id: UUID;
+  url: string;
+  description: string | null;
+  event_types: string[];
+  status: "active" | "disabled";
+  disabled_reason: string | null;
+  consecutive_failures: number;
+  last_success_at: Timestamp | null;
+  last_failure_at: Timestamp | null;
+  secret_rotating_until: Timestamp | null;
+  created_by: string;
+  created_at: Timestamp;
+}
+
+/** Returned at creation and on rotation: the only times the signing secret is shown. */
+export interface WebhookEndpointWithSecret extends WebhookEndpoint {
+  secret: string;
+}
+
+export interface WebhookEndpointIn {
+  url: string;
+  description?: string | null;
+  event_types: string[];
+}
+
+export interface WebhookDelivery {
+  id: UUID;
+  event_id: string;
+  event_type: string;
+  status: "pending" | "delivering" | "delivered" | "failed" | "cancelled";
+  attempts: number;
+  last_status_code: number | null;
+  last_error: string | null;
+  next_attempt_at: Timestamp | null;
+  delivered_at: Timestamp | null;
+  created_at: Timestamp;
+}
+
+export interface WebhookTestResult {
+  ok: boolean;
+  status_code: number | null;
+  error: string | null;
+  duration_ms: number;
+}

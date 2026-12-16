@@ -181,6 +181,21 @@ class Settings(BaseSettings):
     # long a deleted workspace's passages could stay (`reachloop cache purge` removes them at once).
     knowledge_cache_ttl_seconds: int = Field(default=86_400, ge=60, le=7 * 86_400)
 
+    # --- The data-sharing API (/v1/data, data keys and webhooks) ---
+    # The longest a data key may live; every data key has an expiry.
+    data_key_max_days: int = Field(default=365, ge=1, le=730)
+    # Active data keys and webhook endpoints one workspace may hold.
+    max_data_keys: int = Field(default=25, ge=1, le=500)
+    max_webhook_endpoints: int = Field(default=10, ge=1, le=100)
+    # How long events stay readable from /v1/data/events and redeliverable to webhooks.
+    data_event_retention_days: int = Field(default=30, ge=1, le=365)
+    webhook_timeout_seconds: float = Field(default=10.0, gt=0, le=30)
+    # Consecutive failed attempts after which an endpoint is disabled until someone re-enables it.
+    webhook_disable_after_failures: int = Field(default=50, ge=1, le=1_000)
+    # Development only: allow http:// and private-network webhook URLs (a receiver on localhost).
+    # Refused in production, where every receiver must be public HTTPS.
+    webhook_allow_private_urls: bool = False
+
     @field_validator("phone_hash_key")
     @classmethod
     def _check_hash_key(cls, value: SecretStr) -> SecretStr:
@@ -207,6 +222,14 @@ class Settings(BaseSettings):
     def _check_test_calls(self) -> Settings:
         if self.env == "prod" and self.test_call_numbers:
             raise ValueError("REACHLOOP_TEST_CALL_NUMBERS is for development only; unset it in production")
+        return self
+
+    @model_validator(mode="after")
+    def _check_webhooks(self) -> Settings:
+        if self.env == "prod" and self.webhook_allow_private_urls:
+            raise ValueError(
+                "REACHLOOP_WEBHOOK_ALLOW_PRIVATE_URLS is for development only; unset it in production"
+            )
         return self
 
     @model_validator(mode="after")

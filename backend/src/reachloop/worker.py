@@ -1,5 +1,5 @@
-"""The journey worker: analyses finished calls, carries out playbook steps and runs the WhatsApp
-assistant's turns.
+"""The journey worker: analyses finished calls, carries out playbook steps, runs the WhatsApp
+assistant's turns, and delivers webhooks to workspaces' own systems.
 
     python -m reachloop.worker
 
@@ -12,8 +12,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from reachloop.cache import Cache
 from reachloop.channels.whatsapp import WhatsAppSender
@@ -32,9 +33,12 @@ from reachloop.security.crypto import LocalKeyWrapper
 from reachloop.services.calls import CallService
 from reachloop.services.common import KeyRing
 from reachloop.services.journeys import JourneyRunner, RunnerDeps
+from reachloop.services.webhooks import DeliveryRunner, WebhookSender
 from reachloop.storage.objects import LocalObjectStore
 
 logger = logging.getLogger("reachloop.worker")
+# How often old data events (and their deliveries) are removed.
+PRUNE_EVERY_SECONDS = 3600
 
 
 def build_runner(
@@ -64,18 +68,42 @@ def build_runner(
     return JourneyRunner(deps, concurrency=settings.worker_concurrency)
 
 
+def build_deliveries(settings: Settings, db: Database) -> DeliveryRunner:
+    return DeliveryRunner(
+        db=db,
+        keyring=KeyRing(LocalKeyWrapper(settings.master_key_bytes)),
+        sender=WebhookSender(
+            timeout=settings.webhook_timeout_seconds, allow_private=settings.webhook_allow_private_urls
+        ),
+        clock=lambda: datetime.now(UTC),
+        disable_after=settings.webhook_disable_after_failures,
+        retention=timedelta(days=settings.data_event_retention_days),
+    )
+
+
 async def serve(settings: Settings, stop: asyncio.Event) -> None:
     db = Database(settings.database_url)
     cache = build_cache(settings, process="worker")
     runner = build_runner(settings, db=db, cache=cache)
+    deliveries = build_deliveries(settings, db)
+    next_prune = 0.0
     logger.info("journey worker started")
     try:
         while not stop.is_set():
+            ran = 0
             try:
-                ran = await runner.run_due(settings.worker_batch_size)
+                ran += await runner.run_due(settings.worker_batch_size)
             except Exception:  # noqa: BLE001  a database blip must not end the worker
                 logger.exception("claiming jobs failed; retrying")
-                ran = 0
+            try:
+                ran += await deliveries.run_due(settings.worker_batch_size)
+                if time.monotonic() >= next_prune:
+                    removed = await deliveries.prune()
+                    if removed:
+                        logger.info("pruned %d old data events", removed)
+                    next_prune = time.monotonic() + PRUNE_EVERY_SECONDS
+            except Exception:  # noqa: BLE001  webhooks must not stop the journeys
+                logger.exception("webhook deliveries failed; retrying")
             if ran == 0:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), settings.worker_poll_seconds)

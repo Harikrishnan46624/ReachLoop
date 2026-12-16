@@ -2,6 +2,8 @@
 
 python -m reachloop.cli create-workspace --name "Greenfield Academy"
 python -m reachloop.cli create-api-key --workspace <id> --role campaign_manager --name "ops laptop"
+python -m reachloop.cli create-platform-admin --name "Asha (ops)" [--email a@x.in] [--allow 203.0.113.0/24]
+python -m reachloop.cli revoke-platform-admin --id <admin id>
 python -m reachloop.cli set-dnd --phone 9876543210 --categories all
 python -m reachloop.cli top-up --workspace <id> --amount 5000 --ref "invoice 2026-041"
 python -m reachloop.cli costs summary --campaign <id>
@@ -35,6 +37,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy.dialects.postgresql import insert
@@ -42,12 +45,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.channels.library import message_library
 from reachloop.config import get_settings
-from reachloop.db.models import ROLES, DndEntry
+from reachloop.db.models import ROLES, DndEntry, PlatformAdmin, PlatformAuditEvent
 from reachloop.db.session import Database
 from reachloop.domain.phone import normalize_phone
 from reachloop.runtime import build_whatsapp_cloud
 from reachloop.security.crypto import LocalKeyWrapper, keyed_hash
-from reachloop.services import cost_analysis
+from reachloop.services import cost_analysis, platform
 from reachloop.services.billing import PAISA, balance, top_up
 from reachloop.services.common import Actor, ServiceError
 from reachloop.services.workspaces import create_workspace, issue_api_key
@@ -82,6 +85,71 @@ async def _create_api_key(args: argparse.Namespace) -> None:
         await db.dispose()
     print(f"api_key_id: {row.id}")
     print(f"API key (shown once): {key}")
+
+
+async def _data_api_spec(args: argparse.Namespace) -> None:
+    from reachloop.api.data_spec import render  # noqa: PLC0415  only this command needs FastAPI's routes
+
+    document = render()
+    if args.out is None:
+        print(document, end="")
+        return
+    args.out.write_text(document, encoding="utf-8", newline="\n")
+    print(f"wrote {args.out}")
+
+
+async def _create_platform_admin(args: argparse.Namespace) -> None:
+    """The first platform admin is made here; later ones can be added in the console."""
+    settings = get_settings()
+    db = Database(settings.admin_database_url, pool_size=1)
+    try:
+        async with db.platform() as session:
+            key, admin = await platform.issue_admin(
+                session,
+                name=args.name,
+                email=args.email,
+                allowed_cidrs=args.allow or [],
+                created_by="operator-cli",
+            )
+            session.add(
+                PlatformAuditEvent(
+                    admin_id=None,
+                    actor="system:operator-cli",
+                    action="admin_added",
+                    target_type="platform_admin",
+                    target_id=str(admin.id),
+                    data={"name": args.name},
+                )
+            )
+    finally:
+        await db.dispose()
+    print(f"platform_admin_id: {admin.id}")
+    print(f"platform key (shown once; sign in to the console with it): {key}")
+
+
+async def _revoke_platform_admin(args: argparse.Namespace) -> None:
+    """Recovery: revoke a platform key from the command line, e.g. after a laptop is lost."""
+    settings = get_settings()
+    db = Database(settings.admin_database_url, pool_size=1)
+    try:
+        async with db.platform() as session:
+            admin = await session.get(PlatformAdmin, uuid.UUID(args.id), with_for_update=True)
+            if admin is None:
+                raise SystemExit("no platform admin with that id")
+            if admin.revoked_at is None:
+                admin.revoked_at = datetime.now(UTC)
+                admin.revoked_by = "system:operator-cli"
+                session.add(
+                    PlatformAuditEvent(
+                        actor="system:operator-cli",
+                        action="admin_revoked",
+                        target_type="platform_admin",
+                        target_id=str(admin.id),
+                    )
+                )
+    finally:
+        await db.dispose()
+    print(f"revoked platform admin {args.id}")
 
 
 async def _set_dnd(args: argparse.Namespace) -> None:
@@ -540,6 +608,24 @@ def main(argv: list[str] | None = None) -> None:
     api_key.add_argument("--role", required=True, choices=ROLES)
     api_key.add_argument("--name", required=True)
     api_key.set_defaults(run=_create_api_key)
+
+    padmin = commands.add_parser(
+        "create-platform-admin", help="Create a platform admin and print their platform key (rlp_...)"
+    )
+    padmin.add_argument("--name", required=True)
+    padmin.add_argument("--email")
+    padmin.add_argument(
+        "--allow", action="append", metavar="CIDR", help="Only from this address range; repeat for more"
+    )
+    padmin.set_defaults(run=_create_platform_admin)
+
+    prevoke = commands.add_parser("revoke-platform-admin", help="Revoke a platform admin's key")
+    prevoke.add_argument("--id", required=True)
+    prevoke.set_defaults(run=_revoke_platform_admin)
+
+    spec = commands.add_parser("data-api-spec", help="Write the data API's OpenAPI document")
+    spec.add_argument("--out", type=Path, help="File to write; prints it when left out")
+    spec.set_defaults(run=_data_api_spec)
 
     dnd = commands.add_parser("set-dnd", help="Development only: record a number's DND categories")
     dnd.add_argument("--phone", required=True)

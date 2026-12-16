@@ -37,13 +37,15 @@ import {
   Tabs,
 } from "../components/ui";
 import { formatDate, formatDateTime, formatInr, humanize } from "../lib/format";
+import { DataSharing } from "./DataSharing";
 import { LANGUAGE_CODES, languageName } from "../lib/labels";
 
-type Tab = "compliance" | "whatsapp" | "opt-outs" | "credits";
+type Tab = "compliance" | "whatsapp" | "opt-outs" | "data-sharing" | "credits";
 const TABS: { key: Tab; label: string }[] = [
   { key: "compliance", label: "Compliance" },
   { key: "whatsapp", label: "WhatsApp" },
   { key: "opt-outs", label: "Opt-outs" },
+  { key: "data-sharing", label: "Data sharing" },
   { key: "credits", label: "Credits" },
 ];
 
@@ -903,6 +905,7 @@ export function Settings() {
           </div>
         )}
         {tab === "opt-outs" && <OptOuts />}
+        {tab === "data-sharing" && <DataSharing />}
         {tab === "credits" && <Credits />}
       </Tabs>
     </>

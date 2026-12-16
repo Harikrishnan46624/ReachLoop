@@ -86,12 +86,18 @@ def keyed_hash(value: str, key: bytes) -> bytes:
 
 
 API_KEY_PREFIX = "rl"
+# Data keys read only the data API. Their own prefix lets people and secret scanners tell them
+# from console keys at a glance, and lets each route family refuse the other kind before any lookup.
+DATA_KEY_PREFIX = "rld"
+# Platform keys run every workspace. Their own prefix keeps them out of the workspace routes
+# before any lookup, and makes a leaked one easy to spot.
+PLATFORM_KEY_PREFIX = "rlp"
 
 
-def new_api_key() -> tuple[str, str, bytes]:
+def new_api_key(kind_prefix: str = API_KEY_PREFIX) -> tuple[str, str, bytes]:
     """Return (full key shown once, display prefix, stored hash)."""
     prefix = secrets.token_hex(4)
-    full = f"{API_KEY_PREFIX}_{prefix}_{secrets.token_urlsafe(32)}"
+    full = f"{kind_prefix}_{prefix}_{secrets.token_urlsafe(32)}"
     return full, prefix, hash_api_key(full)
 
 
