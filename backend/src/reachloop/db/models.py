@@ -27,6 +27,7 @@ from sqlalchemy import (
     LargeBinary,
     MetaData,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -134,9 +135,23 @@ class Membership(Base):
     created_at: Mapped[datetime] = _created()
 
 
+API_KEY_KINDS = ("console", "data")
+
+
 class ApiKey(Base):
+    """A console key signs in to the web console with a role. A data key reads only the data API
+    (/v1/data), within its scopes, until it expires; it may be held to an IP allowlist."""
+
     __tablename__ = "api_keys"
-    __table_args__ = (CheckConstraint(_one_of("role", ROLES), name="role"),)
+    __table_args__ = (
+        CheckConstraint(_one_of("role", ROLES), name="role"),
+        CheckConstraint(_one_of("kind", API_KEY_KINDS), name="kind"),
+        CheckConstraint(
+            "kind <> 'data' OR (cardinality(scopes) > 0 AND purpose IS NOT NULL AND expires_at IS NOT NULL)",
+            name="data_key",
+        ),
+        Index(None, "workspace_id", "kind"),
+    )
 
     id: Mapped[uuid.UUID] = _id()
     workspace_id: Mapped[uuid.UUID] = _workspace()
@@ -146,6 +161,19 @@ class ApiKey(Base):
     role: Mapped[str] = mapped_column(String(30))
     created_at: Mapped[datetime] = _created()
     revoked_at: Mapped[datetime | None]
+    kind: Mapped[str] = mapped_column(String(10), server_default="console")
+    scopes: Mapped[list[str]] = mapped_column(ARRAY(String(40)), server_default=text("'{}'"))
+    # Why the key exists (DPDP purpose limitation), shown wherever the key is listed.
+    purpose: Mapped[str | None] = mapped_column(String(300))
+    expires_at: Mapped[datetime | None]
+    allowed_cidrs: Mapped[list[str]] = mapped_column(ARRAY(String(50)), server_default=text("'{}'"))
+    last_used_at: Mapped[datetime | None]
+    created_by: Mapped[str | None] = mapped_column(String(100))
+    revoked_by: Mapped[str | None] = mapped_column(String(100))
+    # Set on a support key: a short-lived owner key a platform admin opened this workspace with.
+    platform_admin_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("platform_admins.id", ondelete="SET NULL")
+    )
 
 
 # --- Caller IDs and message templates --------------------------------------------------------
@@ -1077,7 +1105,9 @@ class AuditEvent(Base):
 
     __tablename__ = "audit_events"
     __table_args__ = (
-        CheckConstraint(_one_of("actor_type", ("api_key", "user", "system", "agent")), name="actor_type"),
+        CheckConstraint(
+            _one_of("actor_type", ("api_key", "user", "system", "agent", "platform")), name="actor_type"
+        ),
         Index(None, "workspace_id", "created_at"),
     )
 
@@ -1091,3 +1121,184 @@ class AuditEvent(Base):
     reason: Mapped[str | None] = mapped_column(String(500))
     data: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime] = _created()
+
+
+# --- The data-sharing API: change feed and webhooks ---------------------------------------------
+
+
+class WebhookEndpoint(Base):
+    """Where a workspace wants its events posted. The signing secret is encrypted with the
+    workspace key; after a rotation the previous secret also signs until it expires."""
+
+    __tablename__ = "webhook_endpoints"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "id"),
+        CheckConstraint(_one_of("status", ("active", "disabled")), name="status"),
+        CheckConstraint("cardinality(event_types) > 0", name="event_types"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    url: Mapped[str] = mapped_column(String(500))
+    description: Mapped[str | None] = mapped_column(String(200))
+    event_types: Mapped[list[str]] = mapped_column(ARRAY(String(40)))
+    secret_ciphertext: Mapped[bytes]
+    previous_secret_ciphertext: Mapped[bytes | None]
+    previous_secret_expires_at: Mapped[datetime | None]
+    status: Mapped[str] = mapped_column(String(20), server_default="active")
+    disabled_reason: Mapped[str | None] = mapped_column(String(200))
+    consecutive_failures: Mapped[int] = mapped_column(server_default=text("0"))
+    last_success_at: Mapped[datetime | None]
+    last_failure_at: Mapped[datetime | None]
+    created_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class DataEvent(Base):
+    """One change to shared data, written by a database trigger in the changing transaction.
+
+    It names the object, never its contents. `txid` is the writing transaction's id: readers page by
+    (txid, id) and see only finished transactions, so a late commit cannot slip behind a cursor.
+    The application role may only read these rows.
+    """
+
+    __tablename__ = "data_events"
+    __table_args__ = (
+        CheckConstraint(
+            _one_of(
+                "type",
+                (
+                    "contact.created",
+                    "contact.updated",
+                    "contact.opted_out",
+                    "contact.erased",
+                    "enrolment.updated",
+                    "call.completed",
+                    "call.updated",
+                    "call.analysed",
+                    "call.reviewed",
+                    "visit.booked",
+                    "visit.cancelled",
+                ),
+            ),
+            name="type",
+        ),
+        Index(None, "workspace_id", "txid", "id"),
+        Index(None, "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    txid: Mapped[int] = mapped_column(BigInteger, server_default=text("pg_current_xact_id()::text::bigint"))
+    type: Mapped[str] = mapped_column(String(40))
+    object_type: Mapped[str] = mapped_column(String(20))
+    object_id: Mapped[uuid.UUID]
+    created_at: Mapped[datetime] = _created()
+
+
+class WebhookDelivery(Base):
+    """One event owed to one endpoint, retried with backoff until delivered or given up."""
+
+    __tablename__ = "webhook_deliveries"
+    __table_args__ = (
+        UniqueConstraint("endpoint_id", "event_id"),
+        _tenant_fk(["endpoint_id"], "webhook_endpoints"),
+        ForeignKeyConstraint(["event_id"], ["data_events.id"], ondelete="CASCADE"),
+        CheckConstraint(
+            _one_of("status", ("pending", "delivering", "delivered", "failed", "cancelled")), name="status"
+        ),
+        Index(None, "status", "next_attempt_at"),
+        Index(None, "workspace_id", "endpoint_id", "created_at"),
+        Index(None, "event_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    endpoint_id: Mapped[uuid.UUID]
+    event_id: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(20), server_default="pending")
+    attempts: Mapped[int] = mapped_column(server_default=text("0"))
+    next_attempt_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    locked_until: Mapped[datetime | None]
+    last_status_code: Mapped[int | None]
+    last_error: Mapped[str | None] = mapped_column(String(300))
+    delivered_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+# --- The platform: its admins, its log, and the holds it places --------------------------------
+
+
+class PlatformAdmin(Base):
+    """An operator of the whole platform, signing in with a platform key (rlp_...).
+
+    Not a workspace row: the application role reaches it only inside a platform session, and a key
+    is looked up only through authenticate_platform_key()."""
+
+    __tablename__ = "platform_admins"
+
+    id: Mapped[uuid.UUID] = _id()
+    name: Mapped[str] = mapped_column(String(100))
+    email: Mapped[str | None] = mapped_column(String(320))
+    key_prefix: Mapped[str] = mapped_column(String(16))
+    key_hash: Mapped[bytes] = mapped_column(unique=True)
+    allowed_cidrs: Mapped[list[str]] = mapped_column(ARRAY(String(50)), server_default=text("'{}'"))
+    created_at: Mapped[datetime] = _created()
+    created_by: Mapped[str | None] = mapped_column(String(100))
+    revoked_at: Mapped[datetime | None]
+    revoked_by: Mapped[str | None] = mapped_column(String(100))
+    last_used_at: Mapped[datetime | None]
+
+
+class PlatformAuditEvent(Base):
+    """What platform admins did, across workspaces. Append-only, like audit_events."""
+
+    __tablename__ = "platform_audit_events"
+    __table_args__ = (
+        Index(None, "created_at"),
+        Index(None, "workspace_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    admin_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("platform_admins.id", ondelete="SET NULL"))
+    actor: Mapped[str] = mapped_column(String(100))
+    action: Mapped[str] = mapped_column(String(100))
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("workspaces.id", ondelete="SET NULL"))
+    target_type: Mapped[str | None] = mapped_column(String(50))
+    target_id: Mapped[str | None] = mapped_column(String(100))
+    reason: Mapped[str | None] = mapped_column(String(500))
+    data: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    ip: Mapped[str | None] = mapped_column(String(50))
+    created_at: Mapped[datetime] = _created()
+
+
+class WorkspaceSuspension(Base):
+    """A suspended workspace: its keys stop working (support keys excepted), nothing is dialled or
+    sent for it. Reactivating deletes the row; both are in the platform's and the workspace's logs."""
+
+    __tablename__ = "workspace_suspensions"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True
+    )
+    reason: Mapped[str] = mapped_column(String(500))
+    suspended_by: Mapped[str] = mapped_column(String(100))
+    suspended_at: Mapped[datetime] = _created()
+
+
+class PlatformControls(Base):
+    """The platform-wide switches, in a single row (id 1)."""
+
+    __tablename__ = "platform_controls"
+    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
+
+    id: Mapped[int] = mapped_column(
+        SmallInteger, primary_key=True, autoincrement=False, server_default=text("1")
+    )
+    calls_paused: Mapped[bool] = mapped_column(server_default=text("false"))
+    whatsapp_paused: Mapped[bool] = mapped_column(server_default=text("false"))
+    reason: Mapped[str | None] = mapped_column(String(300))
+    updated_at: Mapped[datetime] = _created()
+    updated_by: Mapped[str | None] = mapped_column(String(100))

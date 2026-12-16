@@ -43,6 +43,7 @@ from reachloop.services.campaign_copies import (
 from reachloop.services.campaigns import CampaignService
 from reachloop.services.common import Actor, KeyRing, audit, conflict, invalid
 from reachloop.services.dialler import STALE_AFTER, DialJob, Dispatcher, DispatchError
+from reachloop.services.holds import holds
 
 TESTER = Actor("system", "test-call", "owner")
 TEST_PREFIX = "[test] "
@@ -132,6 +133,8 @@ class TestCallService:
             )
 
         async with self._db.tenant(workspace_id) as session:
+            if (await holds(session, workspace_id)).no_calls:
+                raise conflict("calls_held", "Calling is paused by the platform; a test call waits too.")
             source = await self._campaigns.get(session, campaign_id)
             if source.name.startswith(TEST_PREFIX):
                 raise invalid("test_campaign", "Name the real campaign, not its test copy.")

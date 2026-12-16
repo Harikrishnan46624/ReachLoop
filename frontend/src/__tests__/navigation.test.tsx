@@ -154,7 +154,7 @@ describe("App routes", () => {
 
   it("shows the sign-in form at any address while signed out", async () => {
     renderApp("/campaigns/c1?tab=setup");
-    expect(await screen.findByRole("heading", { name: "Sign in to your workspace" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in to ReachLoop" })).toBeInTheDocument();
     expect(document.title).toBe("Sign in · ReachLoop");
   });
 

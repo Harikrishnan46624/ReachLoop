@@ -41,6 +41,15 @@ _TERM = re.compile(r"\w+", re.UNICODE)
 
 
 @dataclass(frozen=True)
+class SearchRun:
+    """A search's passages, and whether every stage ran. A run that fell back (the query could not be
+    embedded in time, the reranker failed) is fine to answer from but not to keep in a cache."""
+
+    passages: list[Passage]
+    complete: bool
+
+
+@dataclass(frozen=True)
 class Passage:
     chunk_id: uuid.UUID
     document: str
@@ -66,6 +75,7 @@ class HttpReranker:
     def __init__(self, url: str, *, timeout: float = 0.2, client: httpx.AsyncClient | None = None) -> None:
         self._url = url.rstrip("/") + "/rerank"
         self._timeout = timeout
+        self.cache_id = self._url  # cached results name the reranker that ordered them
         self._client = client or httpx.AsyncClient(timeout=timeout)
 
     async def scores(self, query: str, texts: Sequence[str]) -> list[float]:
@@ -89,11 +99,35 @@ async def hybrid_search(
     embed_timeout: float | None = None,
 ) -> list[Passage]:
     """The best passages for a query. If the query cannot be embedded in time, full-text search alone."""
+    run = await hybrid_search_run(
+        session,
+        embedder,
+        knowledge_set_id,
+        query,
+        limit=limit,
+        reranker=reranker,
+        embed_timeout=embed_timeout,
+    )
+    return run.passages
+
+
+async def hybrid_search_run(
+    session: AsyncSession,
+    embedder: Embedder,
+    knowledge_set_id: uuid.UUID,
+    query: str,
+    *,
+    limit: int = 3,
+    reranker: Reranker | None = None,
+    embed_timeout: float | None = None,
+) -> SearchRun:
+    """hybrid_search, also saying whether any stage fell back."""
     started = time.perf_counter()
     knowledge = await session.get(KnowledgeSet, knowledge_set_id)
     if knowledge is None:
-        return []
+        return SearchRun([], complete=False)
     ranks: dict[uuid.UUID, float] = {}
+    complete = True
 
     vector: list[float] | None = None
     if knowledge.embedding_model == embedder.model:
@@ -102,6 +136,7 @@ async def hybrid_search(
                 [vector] = await embedder.embed([query])
         except (TimeoutError, EmbeddingError, httpx.HTTPError) as exc:
             logger.warning("query embedding failed, using full-text search only: %s", type(exc).__name__)
+            complete = False
     elif knowledge.embedding_model is not None:
         logger.warning(
             "knowledge set %s was embedded with %s, not %s; using full-text search only",
@@ -133,7 +168,7 @@ async def hybrid_search(
             ranks[chunk_id] = ranks.get(chunk_id, 0.0) + 1.0 / (RRF_K + rank)
 
     if not ranks:
-        return []
+        return SearchRun([], complete)
     found = (
         await session.execute(
             select(KnowledgeChunk, KnowledgeDocument.filename)
@@ -156,6 +191,7 @@ async def hybrid_search(
             ]
         except (TimeoutError, httpx.HTTPError, KeyError, ValueError) as exc:
             logger.warning("reranker failed, keeping fused order: %s", exc)
+            complete = False
 
     logger.info(
         "knowledge search returned %d of %d candidates in %d ms",
@@ -163,4 +199,4 @@ async def hybrid_search(
         len(passages),
         (time.perf_counter() - started) * 1000,
     )
-    return passages[:limit]
+    return SearchRun(passages[:limit], complete)

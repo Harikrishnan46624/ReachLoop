@@ -92,6 +92,7 @@ from reachloop.services.calls import CallService, campaign_link, load_spec, mask
 from reachloop.services.common import SYSTEM, Actor, KeyRing, audit
 from reachloop.services.contact_memory import MemoryConflict, content_text, memory_row, record_turn
 from reachloop.services.followup_plans import enqueue_playbook
+from reachloop.services.holds import RECHECK_AFTER, holds
 from reachloop.services.inbound import record_send
 from reachloop.services.opt_outs import block_phone_hash
 from reachloop.services.usage import CostOwner, message_line, model_call_lines
@@ -126,6 +127,13 @@ class Defer(Exception):
     def __init__(self, run_at: datetime) -> None:
         super().__init__(run_at.isoformat())
         self.run_at = run_at
+
+
+def _sends_whatsapp(job: JourneyJob) -> bool:
+    if job.kind in ("whatsapp_reply", "assistant_turn"):
+        return True
+    action = (job.step or {}).get("action")
+    return job.kind == "playbook_step" and action == PlaybookAction.SEND_WHATSAPP.value
 
 
 def job_backoff(attempts: int) -> timedelta:
@@ -187,7 +195,14 @@ class JourneyRunner:
     async def _run(self, job_id: uuid.UUID, workspace_id: uuid.UUID) -> None:
         async with self._d.db.tenant(workspace_id) as session:
             job = await session.get(JourneyJob, job_id)
+            held = await holds(session, workspace_id)
         if job is None or job.status != "running":
+            return
+        # A platform admin's hold: a suspended workspace does nothing, and while WhatsApp is paused
+        # platform-wide nothing is sent. The job waits without using an attempt.
+        if held.suspended or (held.whatsapp_paused and _sends_whatsapp(job)):
+            reason = "held: workspace suspended" if held.suspended else "held: WhatsApp paused"
+            await self._reschedule(job, self._d.clock() + RECHECK_AFTER, reason, use_attempt=False)
             return
         try:
             await self._handlers[job.kind](job)

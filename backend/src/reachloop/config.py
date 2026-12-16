@@ -9,6 +9,7 @@ import hmac
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -168,6 +169,33 @@ class Settings(BaseSettings):
     whatsapp_assistant: bool = True
     assistant_debounce_seconds: float = Field(4.0, ge=0, le=60)
 
+    # The shared cache (reachloop/cache.py): Redis or Valkey, e.g. redis://:password@127.0.0.1:6380/0.
+    # Unset, nothing is cached. It holds only material derived from approved knowledge sets, never
+    # anything about a person, and it fails open: when Redis is slow or down, answers come from
+    # PostgreSQL as before. Production needs TLS (rediss://) and a password.
+    redis_url: SecretStr | None = None
+    # Each read or write waits at most this long; the call path cannot afford more.
+    redis_timeout_ms: int = Field(default=100, ge=5, le=2_000)
+    redis_max_connections: int = Field(default=50, ge=1, le=1_000)
+    # How long knowledge-search results live. Approved sets never change, so this only bounds how
+    # long a deleted workspace's passages could stay (`reachloop cache purge` removes them at once).
+    knowledge_cache_ttl_seconds: int = Field(default=86_400, ge=60, le=7 * 86_400)
+
+    # --- The data-sharing API (/v1/data, data keys and webhooks) ---
+    # The longest a data key may live; every data key has an expiry.
+    data_key_max_days: int = Field(default=365, ge=1, le=730)
+    # Active data keys and webhook endpoints one workspace may hold.
+    max_data_keys: int = Field(default=25, ge=1, le=500)
+    max_webhook_endpoints: int = Field(default=10, ge=1, le=100)
+    # How long events stay readable from /v1/data/events and redeliverable to webhooks.
+    data_event_retention_days: int = Field(default=30, ge=1, le=365)
+    webhook_timeout_seconds: float = Field(default=10.0, gt=0, le=30)
+    # Consecutive failed attempts after which an endpoint is disabled until someone re-enables it.
+    webhook_disable_after_failures: int = Field(default=50, ge=1, le=1_000)
+    # Development only: allow http:// and private-network webhook URLs (a receiver on localhost).
+    # Refused in production, where every receiver must be public HTTPS.
+    webhook_allow_private_urls: bool = False
+
     @field_validator("phone_hash_key")
     @classmethod
     def _check_hash_key(cls, value: SecretStr) -> SecretStr:
@@ -194,6 +222,25 @@ class Settings(BaseSettings):
     def _check_test_calls(self) -> Settings:
         if self.env == "prod" and self.test_call_numbers:
             raise ValueError("REACHLOOP_TEST_CALL_NUMBERS is for development only; unset it in production")
+        return self
+
+    @model_validator(mode="after")
+    def _check_webhooks(self) -> Settings:
+        if self.env == "prod" and self.webhook_allow_private_urls:
+            raise ValueError(
+                "REACHLOOP_WEBHOOK_ALLOW_PRIVATE_URLS is for development only; unset it in production"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_redis(self) -> Settings:
+        if self.redis_url is None:
+            return self
+        url = urlsplit(self.redis_url.get_secret_value().strip())
+        if url.scheme not in ("redis", "rediss") or not url.hostname:
+            raise ValueError("REACHLOOP_REDIS_URL must look like redis://[:password@]host:port/db")
+        if self.env == "prod" and (url.scheme != "rediss" or not url.password):
+            raise ValueError("REACHLOOP_REDIS_URL needs TLS (rediss://) and a password in production")
         return self
 
     @property

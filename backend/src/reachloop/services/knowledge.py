@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import re
 import uuid
@@ -20,6 +21,7 @@ from datetime import datetime
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from reachloop.cache import PREFIX, Cache, NullCache, digest, normalise_query
 from reachloop.costs.rates import rate_card
 from reachloop.db.models import KnowledgeChunk, KnowledgeDocument, KnowledgeSet
 from reachloop.domain.text import strip_nul
@@ -33,7 +35,7 @@ from reachloop.knowledge.fact_sheet import (
     render_pack,
 )
 from reachloop.knowledge.parsing import DocumentError, parse_document
-from reachloop.knowledge.search import Passage, Reranker, hybrid_search
+from reachloop.knowledge.search import Passage, Reranker, hybrid_search, hybrid_search_run
 from reachloop.llm.gateway import estimate_tokens
 from reachloop.llm.registry import model_registry
 from reachloop.llm.types import Attribution, BudgetExceeded, ModelCall, ModelError
@@ -68,6 +70,34 @@ class PreparedDocument:
     embedding_tokens: int  # estimated, as the embedding API's usage is not read
 
 
+@dataclass(frozen=True)
+class SearchResult:
+    passages: list[Passage]
+    # Served from the cache: no query was embedded, so no embedding cost is recorded.
+    cached: bool
+
+
+def _encode(passages: Sequence[Passage]) -> bytes:
+    return json.dumps(
+        [
+            {"c": str(p.chunk_id), "d": p.document, "s": p.section, "t": p.content, "r": p.score}
+            for p in passages
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+
+def _decode(raw: bytes) -> list[Passage] | None:
+    try:
+        return [
+            Passage(uuid.UUID(item["c"]), item["d"], item["s"], item["t"], float(item["r"]))
+            for item in json.loads(raw)
+        ]
+    except (ValueError, KeyError, TypeError):
+        return None  # written by another version, or damaged: search again
+
+
 @dataclass
 class FactSheetFailed(ServiceError):
     """Generation failed; `calls` are the model calls already made, so their cost is still recorded."""
@@ -85,6 +115,8 @@ class KnowledgeService:
         *,
         reranker: Reranker | None = None,
         max_upload_bytes: int = 20 * 1024 * 1024,
+        cache: Cache | None = None,
+        cache_ttl_seconds: int = 86_400,
     ) -> None:
         self._keyring = keyring
         self._store = store
@@ -92,6 +124,8 @@ class KnowledgeService:
         self._extractor = extractor
         self._reranker = reranker
         self._max_upload_bytes = max_upload_bytes
+        self._cache: Cache = cache or NullCache()
+        self._cache_ttl = cache_ttl_seconds
 
     # --- Sets --------------------------------------------------------------------------------
 
@@ -500,6 +534,57 @@ class KnowledgeService:
             reranker=self._reranker,
             embed_timeout=embed_timeout,
         )
+
+    def _search_key(self, workspace_id: uuid.UUID, set_id: uuid.UUID, query: str, limit: int) -> str:
+        """Scoped to the workspace and the set; the question is hashed, never stored. The embedding
+        model and reranker are part of the key, so changing either starts afresh."""
+        reranker = "-"
+        if self._reranker is not None:
+            reranker = str(getattr(self._reranker, "cache_id", type(self._reranker).__name__))
+        fingerprint = digest(self.embedder.model, reranker, str(limit), normalise_query(query))
+        return f"{PREFIX}:search:{workspace_id}:{set_id}:{fingerprint}"
+
+    async def search_cached(
+        self,
+        session: AsyncSession,
+        workspace_id: uuid.UUID,
+        set_id: uuid.UUID,
+        query: str,
+        *,
+        purpose: str,
+        limit: int = 3,
+        embed_timeout: float | None = None,
+    ) -> SearchResult:
+        """search(), through the shared cache, for the answers given on calls and on WhatsApp.
+
+        Only an approved (or retired) set is cached: such a set never changes, so a cached result
+        never goes stale and needs no invalidation. Draft sets, and searches that fell back because
+        a stage failed, are searched every time. `workspace_id` must be the caller's own workspace
+        (the call's or the job's), never a value from a request: it scopes the key.
+        """
+        key = self._search_key(workspace_id, set_id, query, limit)
+        raw = await self._cache.get(key)
+        if raw is not None:
+            passages = _decode(raw)
+            if passages is not None:
+                self._cache.record(f"search:{purpose}:hit")
+                return SearchResult(passages, cached=True)
+        run = await hybrid_search_run(
+            session,
+            self.embedder,
+            set_id,
+            query,
+            limit=limit,
+            reranker=self._reranker,
+            embed_timeout=embed_timeout,
+        )
+        knowledge = await session.get(KnowledgeSet, set_id)  # already loaded by the search
+        if run.complete and knowledge is not None and knowledge.status != "draft":
+            await self._cache.put(key, _encode(run.passages), self._cache_ttl)
+            self._cache.record(f"search:{purpose}:miss")
+        else:
+            self._cache.record(f"search:{purpose}:skip")
+        return SearchResult(run.passages, cached=False)
 
     async def record_query_embedding(
         self, session: AsyncSession, owner: CostOwner, set_id: uuid.UUID, query: str, *, kind: str

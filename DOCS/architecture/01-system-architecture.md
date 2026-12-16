@@ -56,6 +56,7 @@ The launch use case is **college admissions in India**: an institution uploads i
 | Platform operator | CLI (`reachloop.cli`), schema-owner database role | Creates workspaces, adds credit after payment, submits WhatsApp templates, analyses cost to serve |
 | Sarvam Voice Agents | Agent API, result webhook | Hosts the voice agent and the telephony for each call |
 | Meta WhatsApp Cloud API | Graph API, signed webhooks | Delivers messages and status updates |
+| A workspace's own systems (CRM, ERP, warehouse) | Data API (`/v1/data`) with a scoped data key; signed outbound webhooks | Read the workspace's contacts, calls, outcomes and visits; hear about changes ([guide](../guides/data-api.md)) |
 
 ## 2. Goals, non-goals and service targets
 
@@ -265,16 +266,17 @@ flowchart TB
 | --- | --- | --- | --- |
 | PostgreSQL 16 + pgvector | Every workspace entity, knowledge chunks with 1024-wide embeddings and full-text vectors, jobs, ledger, audit | RLS on `workspace_id`; Alembic migrations 0001–0010 | Built |
 | Object storage (S3-compatible, Mumbai) | Uploads, documents, exports | Encrypted with the workspace data key; lifecycle rules enforce retention | Local adapter built; managed **Planned** |
-| Redis | Concurrency tokens, rate counters, caches; no personal data | Not needed yet: Postgres holds counters | **Planned** when load requires |
+| Redis (or Valkey) | Knowledge-search results of approved sets, keyed by workspace, set and a hash of the question; daily hit counters. No personal data | Optional and fail-open: without it answers come from Postgres ([caching guide](../guides/caching.md)). Rate counters and concurrency tokens can move here later | Built (cache); managed **Planned** |
 | Temporal | Campaign-run and journey workflows | `journey_jobs` and the dialler loop map onto it | **Planned** when volume requires |
 
 ### Entities
 
-34 tables, grouped by purpose:
+37 tables, grouped by purpose:
 
 | Group | Tables | Notes |
 | --- | --- | --- |
-| Tenancy and access | `workspaces`, `users`, `memberships`, `api_keys` | Six roles: owner, admin, campaign manager, counsellor, reviewer, viewer |
+| Tenancy and access | `workspaces`, `users`, `memberships`, `api_keys` | Six roles: owner, admin, campaign manager, counsellor, reviewer, viewer. A console key has a role; a data key (`kind = 'data'`) has scopes, a purpose, an expiry and an optional IP allowlist |
+| Data sharing | `data_events`, `webhook_endpoints`, `webhook_deliveries` | Triggers write an event with each change to shared data; the feed pages by transaction id; deliveries are leased and retried like journey jobs |
 | Contacts and consent | `contacts`, `consent_records`, `opt_outs`, `dnd_registry`, `contact_imports` | Phone encrypted, looked up by keyed hash; opt-outs cannot be deleted |
 | Campaigns | `campaigns`, `campaign_versions`, `campaign_contacts`, `campaign_runs` | The draft is editable under a revision number; each publish freezes an immutable version that pins the template version |
 | Numbers | `caller_ids`, `whatsapp_accounts`, `whatsapp_templates`, `whatsapp_sends` | Own numbers or the platform's; `whatsapp_sends` routes replies on the shared number |
@@ -401,6 +403,8 @@ Prompts live in `prompts/<name>/` as versioned YAML, separate from code. Any cha
 | Insider misuse | Bulk export of contacts | Transcript reads and exports are audited; exports mask numbers; role checks per route |
 | A workspace adds its own credit | Free calling | Credit only through the operator CLI after payment; no API key can top up |
 | Lost or leaked API key | Workspace takeover | Keys hashed at rest (`rl_` prefix), shown once; console keeps it in session storage by default |
+| Lost or leaked data key | Bulk read of a workspace's data | Read-only; scoped, with phone numbers and transcripts in separate audited scopes; required expiry; optional IP allowlist; `rld_` prefix for secret scanners; revocable at once in the console |
+| Webhook used to reach internal services (SSRF) | Reads the cloud metadata service or internal APIs | Public HTTPS only; every resolved address checked at each delivery and the request pinned to it; no redirects; bodies carry ids only |
 
 ### Key management
 
@@ -469,7 +473,7 @@ Under the DPDP Act the institution is the data fiduciary and ReachLoop its proce
 | Concurrent calls | Bound by Sarvam account capacity | Enterprise agreement with reserved capacity | 300-call peak |
 | Database | Single primary | Read replica for analytics; time partitioning for `usage_records`, `tool_invocations`, `audit_events`, `conversation_turns`, `call_transcripts`; HNSW index on embeddings | Write IOPS or table size |
 | Workflows | Jobs table and polling loop | Temporal workflows per run and per journey | Complex timers or cross-service sagas |
-| Caching | None needed | Redis for rate counters and knowledge-pack cache | Hot-path DB reads |
+| Caching | Provider prompt cache for the static prompt prefix; Redis cache of knowledge-search results shared by calls and WhatsApp | Shared rate counters in Redis; a semantic cache only if `cache stats` shows low hit rates on reworded questions | Search latency on calls, or hit rates |
 
 **Capacity reference.** A 10,000-contact campaign is about 27,000 channel-minutes including ringing and retries (about 1.8 dial attempts per contact). At 30 concurrent calls this fits into two 9-hour calling days. Ten such campaigns at once is the 300-call pilot peak.
 

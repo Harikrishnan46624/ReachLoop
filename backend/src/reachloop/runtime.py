@@ -12,6 +12,7 @@ import logging
 import signal
 
 from reachloop.analysis.call_analyser import CallAnalyser
+from reachloop.cache import Cache, NullCache, RedisCache
 from reachloop.channels.whatsapp import RecordingWhatsAppSender, WhatsAppCredentials, WhatsAppSender
 from reachloop.channels.whatsapp_cloud import CloudApiWhatsAppSender
 from reachloop.config import Settings
@@ -41,6 +42,20 @@ def stop_on_signals(stop: asyncio.Event) -> None:
     for signum in (signal.SIGTERM, signal.SIGINT):
         with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(signum, stop.set)
+
+
+def build_cache(settings: Settings, *, process: str) -> Cache:
+    """The shared cache, or none when REACHLOOP_REDIS_URL is unset. One pool per process."""
+    if settings.redis_url is None:
+        if settings.env == "prod":
+            logger.warning("REACHLOOP_REDIS_URL is unset: nothing is cached")
+        return NullCache()
+    return RedisCache.from_url(
+        settings.redis_url.get_secret_value().strip(),
+        timeout_seconds=settings.redis_timeout_ms / 1000,
+        max_connections=settings.redis_max_connections,
+        client_name=f"reachloop-{process}",
+    )
 
 
 def build_providers(settings: Settings, registry: ModelRegistry) -> dict[str, ChatProvider]:
@@ -107,13 +122,23 @@ def build_whatsapp_cloud(settings: Settings) -> CloudApiWhatsAppSender | None:
 
 
 def build_assistant(
-    settings: Settings, keyring: KeyRing, gateway: ModelGateway, store: ObjectStore
+    settings: Settings,
+    keyring: KeyRing,
+    gateway: ModelGateway,
+    store: ObjectStore,
+    cache: Cache | None = None,
 ) -> WhatsAppAssistant | None:
     """The WhatsApp assistant, or None when it is turned off (typed messages become tasks)."""
     if not settings.whatsapp_assistant:
         return None
     knowledge = KnowledgeService(
-        keyring, store, build_embedder(settings), None, reranker=build_reranker(settings)
+        keyring,
+        store,
+        build_embedder(settings),
+        None,
+        reranker=build_reranker(settings),
+        cache=cache,
+        cache_ttl_seconds=settings.knowledge_cache_ttl_seconds,
     )
     return WhatsAppAssistant(
         settings,

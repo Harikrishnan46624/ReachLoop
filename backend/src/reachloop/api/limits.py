@@ -146,3 +146,29 @@ def _client_key(scope: Scope) -> str:
             return "cred:" + hashlib.sha256(value).hexdigest()[:32]
     client = scope.get("client")
     return f"addr:{client[0] if client else 'unknown'}"
+
+
+class NoStore:
+    """API answers hold workspace data: no shared cache or browser may keep them, and no browser
+    may guess their type. Health checks are left alone."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not scope["path"].startswith("/v1/"):
+            await self.app(scope, receive, send)
+            return
+
+        async def with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                names = {name.lower() for name, _ in headers}
+                if b"cache-control" not in names:
+                    headers.append((b"cache-control", b"no-store"))
+                if b"x-content-type-options" not in names:
+                    headers.append((b"x-content-type-options", b"nosniff"))
+                message["headers"] = headers
+            await send(message)
+
+        await self.app(scope, receive, with_headers)

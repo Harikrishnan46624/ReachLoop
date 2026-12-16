@@ -6,6 +6,7 @@ import type { ComponentType } from "react";
 import { createBrowserRouter, Navigate, Outlet, type RouteObject } from "react-router";
 import { useSession } from "./auth/session";
 import { Layout } from "./components/Layout";
+import { PlatformLayout } from "./components/PlatformLayout";
 import { RouteError } from "./components/RouteError";
 import { Spinner } from "./components/ui";
 import { NotFound } from "./pages/NotFound";
@@ -13,8 +14,20 @@ import { SignIn } from "./pages/SignIn";
 
 /** Signed out, every address shows the sign-in form; after signing in the same address opens. */
 function RequireSession() {
+  const { apiKey, platformKey } = useSession();
+  return apiKey || platformKey ? <Outlet /> : <SignIn />;
+}
+
+/** The workspace screens need a workspace key; a platform admin without one goes to the platform. */
+function WorkspaceArea() {
   const { apiKey } = useSession();
-  return apiKey ? <Outlet /> : <SignIn />;
+  return apiKey ? <Layout /> : <Navigate to="/platform" replace />;
+}
+
+/** The platform screens need a platform key; a workspace key never opens them. */
+function PlatformArea() {
+  const { platformKey } = useSession();
+  return platformKey ? <PlatformLayout /> : <Navigate to="/" replace />;
 }
 
 /** A route whose screen is the named export of a lazily imported module. */
@@ -29,7 +42,61 @@ export const routes: RouteObject[] = [
     HydrateFallback: () => <Spinner />,
     children: [
       {
-        Component: Layout,
+        path: "platform",
+        Component: PlatformArea,
+        children: [
+          {
+            ErrorBoundary: RouteError,
+            children: [
+              {
+                index: true,
+                ...screen(
+                  () => import("./pages/platform/PlatformOverview"),
+                  (m) => m.PlatformOverview,
+                ),
+              },
+              {
+                path: "workspaces",
+                ...screen(
+                  () => import("./pages/platform/PlatformWorkspaces"),
+                  (m) => m.PlatformWorkspaces,
+                ),
+              },
+              {
+                path: "workspaces/:workspaceId",
+                ...screen(
+                  () => import("./pages/platform/PlatformWorkspace"),
+                  (m) => m.PlatformWorkspace,
+                ),
+              },
+              {
+                path: "controls",
+                ...screen(
+                  () => import("./pages/platform/PlatformControls"),
+                  (m) => m.PlatformControls,
+                ),
+              },
+              {
+                path: "admins",
+                ...screen(
+                  () => import("./pages/platform/PlatformAdmins"),
+                  (m) => m.PlatformAdmins,
+                ),
+              },
+              {
+                path: "audit",
+                ...screen(
+                  () => import("./pages/platform/PlatformAudit"),
+                  (m) => m.PlatformAudit,
+                ),
+              },
+              { path: "*", Component: NotFound },
+            ],
+          },
+        ],
+      },
+      {
+        Component: WorkspaceArea,
         children: [
           {
             // Errors inside a screen render here, inside the layout, so the sidebar still works.

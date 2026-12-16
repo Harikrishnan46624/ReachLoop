@@ -45,3 +45,17 @@ Each legal, compliance, safety and data rule ReachLoop guarantees, and the code 
 | Every transcript read and export is audited | `GET /v1/calls/{id}/transcript`, `GET /v1/campaigns/{id}/export.csv`, `GET /v1/contacts/{id}/conversation` |
 | Published versions, audit events, tool logs and the credit ledger cannot change | The application role has no UPDATE or DELETE grant on them; triggers also guard versions, audit events and tool logs |
 | Credit is added only after payment | Only the operator's `top-up` command adds credit; no API key can add credit to its own workspace |
+
+## Sharing data with a workspace's own systems
+
+| Rule | Where |
+| --- | --- |
+| A data key reads only the data API, and a console key never reads it | `rld_` and `rl_` prefixes, and `api_keys.kind`, checked by `authenticate_data` and `authenticate` in `api/deps.py` |
+| Every data key has scopes, a purpose and an expiry | A database check constraint (`ck_api_keys_data_key`); `authenticate_api_key()` refuses expired and revoked keys |
+| A key used from outside its IP allowlist is refused | `ip_allowed` in `services/data_keys.py` |
+| Full phone numbers and transcripts need their own scopes, skip people who opted out, and every read is audited | `contacts:phone` and `transcripts:read` in `api/data_routes.py` (`data_api.phones_read`, `data_api.transcript_read`) |
+| Only owners and admins create or revoke data keys and webhooks | `api/data_access_routes.py`; every change is audited |
+| No change to shared data goes unannounced | Triggers write `data_events` in the changing transaction (migration 0014); the application role can only read them |
+| The feed never moves a cursor past an uncommitted change | `services/data_events.py` pages by (transaction id, event id), below the oldest running transaction |
+| Webhooks carry ids, never personal data, and are signed | `event_body` and `signature_header` in `services/webhooks.py` |
+| Webhooks reach only public HTTPS addresses | `check_url` when an endpoint is saved; every resolved address is checked at each delivery, and the request goes to the checked address |

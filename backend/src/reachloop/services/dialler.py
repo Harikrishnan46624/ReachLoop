@@ -322,6 +322,8 @@ class RunRef:
     workspace_id: uuid.UUID
     campaign_id: uuid.UUID
     status: str
+    # The workspace is suspended or calls are paused platform-wide: sweep it, start nothing.
+    held: bool = False
 
 
 @dataclass
@@ -358,7 +360,10 @@ class Dialler:
     async def _runs(self) -> list[RunRef]:
         async with self._db.unscoped() as session:
             rows = (await session.execute(text("SELECT * FROM dialler_runs()"))).all()
-        return [RunRef(r.run_id, r.run_workspace_id, r.run_campaign_id, r.run_status) for r in rows]
+        return [
+            RunRef(r.run_id, r.run_workspace_id, r.run_campaign_id, r.run_status, bool(r.run_held))
+            for r in rows
+        ]
 
     async def tick(self) -> TickReport:
         report = TickReport()
@@ -374,7 +379,7 @@ class Dialler:
         budget = min(
             self._settings.dial_starts_per_tick, self._settings.platform_max_concurrent_calls - active_total
         )
-        running = [run for run in runs if run.status == "running"]
+        running = [run for run in runs if run.status == "running" and not run.held]
         if running:
             # Rotate the starting campaign so a large campaign cannot take every slot every tick.
             start = self._turn % len(running)

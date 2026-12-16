@@ -320,31 +320,37 @@ class AgentCallService:
         passages = []
         if spec.knowledge.knowledge_set_id is not None:
             # A slow search must not hold up the conversation. The savepoint undoes the timeout
-            # setting, and leaves the transaction usable, if a query is cancelled.
+            # setting, and leaves the transaction usable, if a query is cancelled. A question asked
+            # on an earlier call (or on WhatsApp) comes from the shared cache without a search.
+            cached = False
             try:
                 async with session.begin_nested():
                     await session.execute(
                         text("SELECT set_config('statement_timeout', :ms, true)"),
                         {"ms": str(LOOKUP_STATEMENT_MS)},
                     )
-                    passages = await self._knowledge.search(
+                    found = await self._knowledge.search_cached(
                         session,
+                        attempt.workspace_id,
                         spec.knowledge.knowledge_set_id,
                         args.query,
+                        purpose="call",
                         embed_timeout=LOOKUP_EMBED_SECONDS,
                     )
+                    passages, cached = found.passages, found.cached
                     await session.execute(text("SET LOCAL statement_timeout TO DEFAULT"))
             except DBAPIError as exc:
                 logger.warning("knowledge lookup failed: %s", type(exc.orig).__name__)
                 passages = []
             # Outside the savepoint, so a cancelled search query does not undo the line.
-            await self._knowledge.record_query_embedding(
-                session,
-                CostOwner.call(attempt),
-                spec.knowledge.knowledge_set_id,
-                args.query,
-                kind="embedding:knowledge_query",
-            )
+            if not cached:
+                await self._knowledge.record_query_embedding(
+                    session,
+                    CostOwner.call(attempt),
+                    spec.knowledge.knowledge_set_id,
+                    args.query,
+                    kind="embedding:knowledge_query",
+                )
         if not passages:
             session.add(
                 Task(

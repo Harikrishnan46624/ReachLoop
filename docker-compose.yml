@@ -1,5 +1,5 @@
 # Local development services. Production runs managed equivalents in the Mumbai region.
-# Redis, Temporal and object storage are added with the MVP-loop phase that first uses them.
+# Temporal and object storage are added with the phase that first uses them.
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -19,6 +19,31 @@ services:
       timeout: 3s
       retries: 20
 
+  # The shared cache (backend/src/reachloop/cache.py). It holds only copies that can be rebuilt,
+  # so nothing is written to disk and the least recently used keys go first when memory is full.
+  # Production uses a managed Redis or Valkey in the Mumbai region, over TLS with a password.
+  redis:
+    image: redis:7.4-alpine
+    command:
+      - redis-server
+      - --requirepass
+      - reachloop-dev
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    ports:
+      - "127.0.0.1:6380:6379"   # 6380, beside 5434, so another project's Redis on 6379 is untouched
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "reachloop-dev", "--no-auth-warning", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
   # The whole stack from the images, behind the "stack" profile so `docker compose up -d postgres`
   # stays as it was:  docker compose --profile stack up -d --build
   # The console is then on http://127.0.0.1:8080 and the API on http://127.0.0.1:8000.
@@ -33,6 +58,7 @@ services:
       REACHLOOP_DATABASE_URL: postgresql+asyncpg://reachloop_app:reachloop_app@postgres:5432/reachloop
       REACHLOOP_ADMIN_DATABASE_URL: postgresql+asyncpg://reachloop:reachloop@postgres:5432/reachloop
       REACHLOOP_OBJECT_DIR: /app/var/objects
+      REACHLOOP_REDIS_URL: redis://:reachloop-dev@redis:6379/0
     depends_on:
       postgres: {condition: service_healthy}
 
@@ -52,6 +78,7 @@ services:
       retries: 6
     depends_on:
       migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
 
   worker:
     profiles: [stack]
@@ -63,6 +90,7 @@ services:
       - objects:/app/var/objects
     depends_on:
       migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
 
   dialler:
     profiles: [stack]
@@ -72,6 +100,7 @@ services:
     environment: *backend-env
     depends_on:
       migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
 
   web:
     profiles: [stack]

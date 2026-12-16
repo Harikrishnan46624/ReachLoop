@@ -81,14 +81,23 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 // --- Authentication -------------------------------------------------------------------------
 
+// The workspace key opens the workspace routes; the platform key (rlp_) opens /v1/platform only.
+// A platform admin in a support session holds both.
+export type KeyKind = "workspace" | "platform";
+
 let apiKey: string | null = null;
-let onUnauthorized: (() => void) | null = null;
+let platformKey: string | null = null;
+let onUnauthorized: ((kind: KeyKind) => void) | null = null;
 
 export function setApiKey(key: string | null): void {
   apiKey = key;
 }
 
-export function setUnauthorizedHandler(handler: (() => void) | null): void {
+export function setPlatformKey(key: string | null): void {
+  platformKey = key;
+}
+
+export function setUnauthorizedHandler(handler: ((kind: KeyKind) => void) | null): void {
   onUnauthorized = handler;
 }
 
@@ -106,11 +115,15 @@ export interface RequestOptions {
   text?: boolean;
   /** Override the 30 s timeout for slow routes such as document parsing and fact-sheet generation. */
   timeoutMs?: number;
+  /** Which key signs the request: the workspace's (the default) or the platform admin's. */
+  key?: KeyKind;
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const kind: KeyKind = options.key ?? "workspace";
+  const key = kind === "platform" ? platformKey : apiKey;
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  if (key) headers.Authorization = `Bearer ${key}`;
   let body: BodyInit | undefined;
   if (options.form) {
     body = options.form;
@@ -136,7 +149,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     throw new ApiError(0, "network", "Could not reach the ReachLoop API. Is it running?");
   }
 
-  if (response.status === 401 && apiKey) onUnauthorized?.();
+  if (response.status === 401 && key) onUnauthorized?.(kind);
   if (!response.ok) {
     let parsed: unknown = null;
     try {

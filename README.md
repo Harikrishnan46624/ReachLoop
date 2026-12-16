@@ -336,6 +336,7 @@ backend/
 | [WhatsApp](DOCS/guides/whatsapp.md) | Routing, templates, conversations, Flows and the assistant |
 | [Evaluations](DOCS/guides/evaluations.md) | Suites, gates and how to run them |
 | [Cost to serve](DOCS/guides/cost-to-serve.md) | Usage lines, price lists, cost reports |
+| [Data API and webhooks](DOCS/guides/data-api.md) | Scoped data keys, the change feed and signed webhooks for a workspace's own systems |
 | [Rule enforcement](DOCS/reference/rule-enforcement.md) | Every rule and where it is enforced |
 | [Decisions and known gaps](DOCS/reference/decisions-and-known-gaps.md) | Decisions to review, and the gaps before real traffic |
 | [Console](frontend/README.md) | Running and building the web console |

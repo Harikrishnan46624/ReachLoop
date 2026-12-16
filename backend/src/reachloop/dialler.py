@@ -17,11 +17,13 @@ import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 
+from reachloop.cache import Cache
 from reachloop.channels.sarvam_voice import SarvamVoiceClient
 from reachloop.config import Settings, get_settings
 from reachloop.db.session import Database
 from reachloop.domain.campaigns.templates import template_registry
 from reachloop.runtime import (
+    build_cache,
     build_embedder,
     build_fact_sheet_extractor,
     build_gateway,
@@ -50,7 +52,9 @@ def build_dispatcher(settings: Settings) -> Dispatcher:
     return RecordingDispatcher()
 
 
-def build_call_services(settings: Settings) -> tuple[KeyRing, CallService, AgentCallService]:
+def build_call_services(
+    settings: Settings, cache: Cache | None = None
+) -> tuple[KeyRing, CallService, AgentCallService]:
     """What opening an attempt and building its agent context need, as the dialler has them."""
     if settings.env == "prod":
         raise RuntimeError("Production key management and object storage are not configured yet.")
@@ -63,6 +67,8 @@ def build_call_services(settings: Settings) -> tuple[KeyRing, CallService, Agent
         build_embedder(settings),
         build_fact_sheet_extractor(settings, build_gateway(settings)),
         reranker=build_reranker(settings),
+        cache=cache,
+        cache_ttl_seconds=settings.knowledge_cache_ttl_seconds,
     )
     agent_calls = AgentCallService(settings, keyring, calls, knowledge, template_registry())
     return keyring, calls, agent_calls
@@ -74,15 +80,17 @@ def build_dialler(
     db: Database,
     dispatcher: Dispatcher,
     clock: Callable[[], datetime] | None = None,
+    cache: Cache | None = None,
 ) -> Dialler:
-    _, calls, agent_calls = build_call_services(settings)
+    _, calls, agent_calls = build_call_services(settings, cache)
     return Dialler(settings, db, calls, agent_calls, dispatcher, clock or (lambda: datetime.now(UTC)))
 
 
 async def serve(settings: Settings, stop: asyncio.Event) -> None:
     db = Database(settings.database_url)
     dispatcher = build_dispatcher(settings)
-    dialler = build_dialler(settings, db=db, dispatcher=dispatcher)
+    cache = build_cache(settings, process="dialler")
+    dialler = build_dialler(settings, db=db, dispatcher=dispatcher, cache=cache)
     logger.info("dialler started")
     try:
         while not stop.is_set():
@@ -95,6 +103,7 @@ async def serve(settings: Settings, stop: asyncio.Event) -> None:
     finally:
         if isinstance(dispatcher, SarvamDispatcher):
             await dispatcher.close()
+        await cache.aclose()
         await db.dispose()
         logger.info("dialler stopped")
 

@@ -29,6 +29,7 @@ dependencies = [
     "opentelemetry-api>=1.27",
     "pypdf>=5",
     "python-docx>=1.1",
+    "redis>=6.2,<9",
 ]
 
 [project.optional-dependencies]
