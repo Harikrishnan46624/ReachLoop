@@ -47,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from reachloop import __version__
 from reachloop.db.models import DataEvent, WebhookDelivery, WebhookEndpoint
 from reachloop.db.session import Database
+from reachloop.observability.logs import log_context
 from reachloop.security.crypto import FieldCipher
 from reachloop.services.common import Actor, KeyRing, audit, conflict, invalid, not_found
 from reachloop.services.data_events import EVENT_TYPES, public_event_id
@@ -465,10 +466,15 @@ class DeliveryRunner:
 
         async def run(delivery_id: uuid.UUID, workspace_id: uuid.UUID) -> None:
             async with semaphore:
-                try:
-                    await self._deliver(delivery_id, workspace_id)
-                except Exception:  # noqa: BLE001  the lease runs out and the delivery is retried
-                    logger.exception("webhook delivery %s failed unexpectedly", delivery_id)
+                with log_context(delivery_id=delivery_id, workspace_id=workspace_id):
+                    try:
+                        await self._deliver(delivery_id, workspace_id)
+                    except Exception:  # noqa: BLE001  the lease runs out and the delivery is retried
+                        logger.exception(
+                            "webhook delivery %s failed unexpectedly",
+                            delivery_id,
+                            extra={"event": "webhook.delivery_error"},
+                        )
 
         await asyncio.gather(*(run(d, w) for d, w in rows))
         return len(rows)
@@ -563,4 +569,10 @@ class DeliveryRunner:
                     target_id=endpoint.id,
                     reason=endpoint.disabled_reason,
                 )
-            logger.info("webhook delivery %s attempt %d failed: %s", delivery_id, attempt_no, result.error)
+            logger.info(
+                "webhook delivery %s attempt %d failed: %s",
+                delivery_id,
+                attempt_no,
+                result.error,
+                extra={"event": "webhook.delivery_failed", "attempt_no": attempt_no, "reason": result.error},
+            )

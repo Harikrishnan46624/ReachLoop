@@ -15,13 +15,13 @@ import {
   Notice,
   PageHeader,
   Spinner,
-  StatusBadge,
   Tabs,
+  type Tone,
 } from "../components/ui";
 import { cn } from "../lib/cn";
-import { actorName, formatDateTime, formatRelative, shortId } from "../lib/format";
+import { actorName, formatDateTime, formatRelative, humanize, shortId } from "../lib/format";
 import { useNow } from "../lib/hooks";
-import { TASK_KINDS } from "../lib/labels";
+import { TASK_KIND_HELP, TASK_KINDS } from "../lib/labels";
 
 type View = "todo" | Extract<TaskStatus, "done" | "cancelled">;
 
@@ -32,6 +32,20 @@ const VIEWS: { key: View; label: string }[] = [
   { key: "cancelled", label: "Cancelled" },
 ];
 
+const KIND_TONES: Record<string, Tone> = {
+  follow_up: "teal",
+  reply: "blue",
+  question: "amber",
+  review: "violet",
+};
+
+/** "Due in 56 min" or "Overdue by 3 h". */
+function dueText(dueAt: string, now: number): string {
+  const relative = formatRelative(dueAt, now);
+  if (relative === "now" || relative === "just now") return "Due now";
+  return relative.endsWith(" ago") ? `Overdue by ${relative.slice(0, -" ago".length)}` : `Due ${relative}`;
+}
+
 function TaskRow({ task, campaignName, now }: { task: Task; campaignName: string | undefined; now: number }) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -39,75 +53,89 @@ function TaskRow({ task, campaignName, now }: { task: Task; campaignName: string
     mutationFn: (action: "acknowledge" | "complete") => api.taskAction(task.id, action),
     onSuccess: (_, action) => {
       queryClient.invalidateQueries({ queryKey: keys.allTasks });
-      toast(action === "acknowledge" ? "Task taken." : "Task done.");
+      toast(action === "acknowledge" ? "It's yours. Others can see you are handling it." : "Marked done.");
     },
     onError: (error) => toast(error.message, "error"),
   });
-  const due = new Date(task.due_at).getTime();
-  const overdue = (task.status === "open" || task.status === "acknowledged") && due < now;
+  const active = task.status === "open" || task.status === "acknowledged";
+  const overdue = active && new Date(task.due_at).getTime() < now;
+  const person = task.contact_name || task.contact_phone_masked || `Contact ${shortId(task.contact_id)}`;
 
   return (
     <tr className={cn(overdue && "bg-error-soft/50")}>
-      <td>
-        <Badge tone={task.kind === "follow_up" ? "teal" : task.kind === "reply" ? "blue" : "gray"}>
-          {TASK_KINDS[task.kind] ?? task.kind}
-        </Badge>
-      </td>
       <td className="max-w-md">
-        <p className="text-ink">{task.reason}</p>
-        <p className="mt-0.5 text-xs text-muted">
+        <Badge tone={KIND_TONES[task.kind] ?? "gray"}>{TASK_KINDS[task.kind] ?? humanize(task.kind)}</Badge>
+        <p className="mt-1.5 font-medium text-ink">{task.reason}</p>
+        {active && TASK_KIND_HELP[task.kind] && (
+          <p className="mt-0.5 text-xs text-muted">{TASK_KIND_HELP[task.kind]}</p>
+        )}
+      </td>
+      <td>
+        <Link to={`/people/${task.contact_id}`} className="font-medium text-ink hover:underline">
+          {person}
+        </Link>
+        {task.contact_name && task.contact_phone_masked && (
+          <div className="text-xs text-muted">{task.contact_phone_masked}</div>
+        )}
+        <div className="mt-0.5 text-xs text-muted">
           {task.campaign_id ? (
-            <Link to={`/campaigns/${task.campaign_id}`} className="hover:text-ink-2">
+            <Link to={`/campaigns/${task.campaign_id}`} className="hover:text-ink-2 hover:underline">
               {campaignName ?? "Campaign"}
             </Link>
           ) : (
             "No campaign"
-          )}{" "}
-          ·{" "}
-          <Link to={`/people/${task.contact_id}`} className="hover:text-ink-2 hover:underline">
-            contact {shortId(task.contact_id)}
-          </Link>
-        </p>
+          )}
+        </div>
       </td>
       <td className={cn("whitespace-nowrap", overdue ? "font-medium text-error" : "text-ink-2")}>
-        {formatRelative(task.due_at)}
+        {active ? dueText(task.due_at, now) : "Was due"}
         <div className="text-xs font-normal text-muted">{formatDateTime(task.due_at)}</div>
       </td>
       <td className="whitespace-nowrap text-xs text-muted">
         {task.completed_at ? (
           <>
-            Done {formatRelative(task.completed_at)}
-            <div title={task.completed_by ?? undefined}>{actorName(task.completed_by)}</div>
+            <span className="text-ink-2">Done by </span>
+            <span title={task.completed_by ?? undefined} className="text-ink-2">
+              {actorName(task.completed_by)}
+            </span>
+            <div>{formatRelative(task.completed_at, now)}</div>
           </>
+        ) : task.status === "cancelled" ? (
+          "Cancelled"
         ) : task.acknowledged_at ? (
           <>
-            Taken {formatRelative(task.acknowledged_at)}
-            <div title={task.acknowledged_by ?? undefined}>{actorName(task.acknowledged_by)}</div>
+            <span className="text-ink-2">Being handled by </span>
+            <span title={task.acknowledged_by ?? undefined} className="text-ink-2">
+              {actorName(task.acknowledged_by)}
+            </span>
+            <div>since {formatRelative(task.acknowledged_at, now)}</div>
           </>
         ) : (
-          <StatusBadge status={task.status} />
+          <Badge tone="amber">Nobody yet</Badge>
         )}
       </td>
       <td className="text-right whitespace-nowrap">
         {task.status === "open" && (
           <Button
             size="sm"
+            title="Mark this task as yours so no one else does it twice"
             onClick={() => act.mutate("acknowledge")}
             loading={act.isPending && act.variables === "acknowledge"}
           >
-            Take it
+            I'll handle it
           </Button>
         )}
-        {(task.status === "open" || task.status === "acknowledged") && (
+        {active && (
           <Button
             size="sm"
             variant="primary"
             className="ml-2"
+            title="You have finished this task: take it off the list"
             icon={<Check className="size-3.5" />}
             onClick={() => act.mutate("complete")}
             loading={act.isPending && act.variables === "complete"}
           >
-            Done
+            Mark done
           </Button>
         )}
       </td>
@@ -142,7 +170,7 @@ export function Tasks() {
     <>
       <PageHeader
         title="Tasks"
-        description="Work for counsellors: hot leads to call back within minutes, questions the agent could not answer, and WhatsApp replies."
+        description="People who need a counsellor, most urgent first. Press “I'll handle it” so no one else does the same task, then “Mark done” when you have finished."
       />
       <Tabs
         label="Task views"
@@ -179,10 +207,10 @@ export function Tasks() {
                   <table className="table">
                     <thead>
                       <tr>
-                        <th>Kind</th>
                         <th>What to do</th>
-                        <th>Due</th>
-                        <th>Who</th>
+                        <th>Who it is about</th>
+                        <th>When</th>
+                        <th>Who is on it</th>
                         <th>
                           <span className="sr-only">Actions</span>
                         </th>
@@ -197,7 +225,9 @@ export function Tasks() {
                 </div>
               ) : (
                 <EmptyState icon={<ListTodo className="size-8" />} title={todo ? "Nothing to do" : `No ${view} tasks`}>
-                  {todo ? "Tasks appear when a call ends with a hot lead, or a parent replies on WhatsApp." : undefined}
+                  {todo
+                    ? "A task appears here when someone on a call is interested, the agent cannot answer a question, or a person on WhatsApp needs a counsellor."
+                    : undefined}
                 </EmptyState>
               )}
             </Card>

@@ -28,8 +28,24 @@ def _url() -> str:
     return get_settings().admin_database_url
 
 
+# Tables the models do not describe, so autogenerate leaves them alone: app_logs and its daily
+# partitions (migration 0016) are written and read through SQL only, and partitions come and go.
+UNMODELLED_TABLES = ("app_logs",)
+
+
+def _include_name(name: str | None, type_: str, parent_names: dict) -> bool:
+    if type_ == "table" and name is not None:
+        return not any(name == t or name.startswith(f"{t}_") for t in UNMODELLED_TABLES)
+    return True
+
+
 def _run(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata, compare_server_default=True)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_server_default=True,
+        include_name=_include_name,
+    )
     with context.begin_transaction():
         context.run_migrations()
 

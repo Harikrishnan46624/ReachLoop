@@ -91,12 +91,14 @@ class ProviderError(Exception):
         retryable: bool,
         status: int | None = None,
         retry_after: float | None = None,
+        usage: TokenUsage | None = None,
     ) -> None:
         super().__init__(f"{code}: {message}" if message else code)
         self.code = code
         self.retryable = retryable
         self.status = status
         self.retry_after = retry_after
+        self.usage = usage  # tokens the provider billed for a reply that could not be used
 
 
 @dataclass

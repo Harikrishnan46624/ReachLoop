@@ -36,8 +36,8 @@ This page lists the design decisions to revisit and the gaps that must close bef
 | DND scrub: `TableDndRegistry` reads a local table and treats an unknown number as not registered | Replace it with the operator scrub and a daily re-scrub job |
 | Production adapters: the API, the worker and the dialler refuse `REACHLOOP_ENV=prod` | KMS key wrapping and Mumbai-region object storage |
 | Embeddings server | An OpenAI-compatible server running BGE-M3, and a passing live retrieval gate |
-| No evaluation baselines | The first live runs |
-| The WhatsApp assistant's live evaluation has not passed its gate | Run it live before changing its prompt or model, and before a real number goes live. Its Hindi and Malayalam cases need native-speaker review |
+| No evaluation baselines | The analyser sits at its 90% gate and has no baseline yet; see [Evaluations](../guides/evaluations.md). It needs a prompt that labels "unclear" calls reliably |
+| The WhatsApp assistant's prompt 1.4.0 passes its live gate in two of three runs (16 December 2026), on 19 cases | More labelled cases, from real chats once a pilot starts, and a pass on most runs before a real number goes live. Its Hindi and Malayalam cases need native-speaker review |
 | No generic `Idempotency-Key` header | Imports, opt-outs, bookings, charges and agent results are idempotent by design |
 | Tasks are workspace-wide | Assign tasks to counsellors |
 | Rate limits are counted per API process | Put the load balancer's or gateway's limit in front in production, and set `FORWARDED_ALLOW_IPS` to its address so clients are told apart |

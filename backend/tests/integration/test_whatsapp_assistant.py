@@ -192,7 +192,7 @@ async def test_call_me_after_six_books_the_call_and_the_next_turn_remembers(chat
         said(
             "Sure, we will call you.",
             "schedule_call",
-            call_at={"date": "2026-12-08", "time": "18:00"},
+            call_at="2026-12-08 18:00",
         ),
     )
     await chat.writes(RAMESH, "What are the hostel fees?")
@@ -234,7 +234,7 @@ async def test_call_me_after_six_books_the_call_and_the_next_turn_remembers(chat
 
 
 async def test_a_time_outside_calling_hours_moves_to_the_first_allowed_one(chat):
-    chat.model(said("Of course.", "schedule_call", call_at={"date": "2026-12-08", "time": "20:30"}))
+    chat.model(said("Of course.", "schedule_call", call_at="2026-12-08 20:30"))
     [_, confirmation] = await chat.writes(RAMESH, "call me at 8:30 tonight")
     assert confirmation.body == (
         "Done! 📞 A counsellor from Greenfield Academy will call you on Wednesday 9 December, 10:00 AM."
@@ -296,8 +296,8 @@ async def test_a_model_outage_falls_back_to_a_counsellor(chat):
 
 async def test_an_answer_that_breaks_the_rules_is_sent_back_once(chat):
     provider = chat.model(
-        said("Sure.", "schedule_call", call_at={"date": "2026-12-07", "time": "18:00"}),
-        said("Sure.", "schedule_call", call_at={"date": "2026-12-09", "time": "18:00"}),
+        said("Sure.", "schedule_call", call_at="2026-12-07 18:00"),
+        said("Sure.", "schedule_call", call_at="2026-12-09 18:00"),
     )
     [_, confirmation] = await chat.writes(RAMESH, "call me tomorrow after 6")
     assert "Wednesday 9 December, 6:00 PM" in confirmation.body
@@ -366,7 +366,7 @@ async def test_after_a_call_whatsapp_sends_what_was_promised(chat, client):
     assert "; visit_reminder (Reminder the day before the visit, planned)" in call_prompt
 
     # Five minutes after the call the confirmation goes out: free, as Ramesh's window is open.
-    chat.clock.now += timedelta(minutes=5)
+    chat.clock.now += timedelta(minutes=10)
     sent_before = len(chat.sender.replies)
     await chat.runner.run_until_idle()
     assert chat.sender.sent == []

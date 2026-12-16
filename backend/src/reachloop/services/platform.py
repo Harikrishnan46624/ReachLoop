@@ -295,6 +295,19 @@ async def set_controls(
     return row
 
 
+async def set_tracing(
+    session: AsyncSession, operator: Operator, *, enabled: bool, now: datetime
+) -> PlatformControls:
+    """Turn language-model tracing (Langfuse) on or off for every process, without a restart."""
+    row = await controls(session)
+    if row.llm_tracing == enabled:
+        return row
+    record(session, operator, "tracing_changed", data={"before": row.llm_tracing, "after": enabled})
+    row.llm_tracing = enabled
+    row.updated_at, row.updated_by = now, operator.ref
+    return row
+
+
 # --- One workspace ----------------------------------------------------------------------------
 
 

@@ -184,7 +184,11 @@ class CloudApiWhatsAppSender:
     async def send_template(self, message: TemplateMessage) -> SendReceipt:
         message_id = await self._post_message(self._number(message.credentials), self._body(message))
         logger.info(
-            "whatsapp sent to=%s template=%s id=%s", mask_e164(message.to_e164), message.template, message_id
+            "whatsapp sent to=%s template=%s id=%s",
+            mask_e164(message.to_e164),
+            message.template,
+            message_id,
+            extra={"event": "whatsapp.sent", "template": message.template, "provider_message_id": message_id},
         )
         return SendReceipt(message_id, price_inr(message.category))
 
@@ -198,7 +202,15 @@ class CloudApiWhatsAppSender:
         }
         message_id = await self._post_message(self._number(message.credentials), body)
         logger.info(
-            "whatsapp reply to=%s type=%s id=%s", mask_e164(message.to_e164), message.content.type, message_id
+            "whatsapp reply to=%s type=%s id=%s",
+            mask_e164(message.to_e164),
+            message.content.type,
+            message_id,
+            extra={
+                "event": "whatsapp.sent",
+                "message_type": message.content.type,
+                "provider_message_id": message_id,
+            },
         )
         return SendReceipt(message_id, SESSION_PRICE_INR)
 
@@ -224,6 +236,50 @@ class CloudApiWhatsAppSender:
         )
         return _submit_result(response)
 
+    async def _read(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        """One Graph API read with the platform's token. A refusal raises GraphError with Meta's words."""
+        credentials = self._number(None)
+        try:
+            response = await self._client.get(
+                f"{self._base}/{path}", params=params, headers=self._auth(credentials)
+            )
+        except httpx.TransportError as exc:
+            raise GraphError(f"Graph API unreachable ({type(exc).__name__})") from exc
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        if response.status_code >= 400:
+            error = _object(data.get("error"))
+            detail = error.get("error_user_msg") or error.get("message") or f"HTTP {response.status_code}"
+            code = error.get("code")
+            raise GraphError(f"{detail} (code {code})" if code else str(detail))
+        return data
+
+    async def describe_token(self) -> dict[str, Any]:
+        """What Meta says about the platform's token: type, expiry, scopes and the accounts it reaches.
+
+        A token may inspect itself, so no app token is needed.
+        """
+        token = self._number(None).access_token
+        return _object((await self._read("debug_token", {"input_token": token})).get("data"))
+
+    async def describe_number(self) -> dict[str, Any]:
+        """The platform number's registration, display name review and quality."""
+        fields = (
+            "display_phone_number,verified_name,name_status,code_verification_status,quality_rating,status"
+        )
+        return await self._read(self._number(None).phone_number_id, {"fields": fields})
+
+    async def subscribed_apps(self, waba_id: str) -> list[dict[str, Any]]:
+        """The apps whose webhooks receive this business account's messages and statuses."""
+        return _objects((await self._read(f"{waba_id}/subscribed_apps")).get("data"))
+
+    async def list_flows(self, waba_id: str) -> list[dict[str, Any]]:
+        """The Flows on the business account, with their status (DRAFT, PUBLISHED, DEPRECATED...)."""
+        return _objects((await self._read(f"{waba_id}/flows", {"fields": "name,status"})).get("data"))
+
     async def list_templates(
         self, waba_id: str, credentials: WhatsAppCredentials | None = None
     ) -> list[ProviderTemplate]:
@@ -233,7 +289,10 @@ class CloudApiWhatsAppSender:
         """
         headers = self._auth(self._number(credentials))
         url: str | None = f"{self._base}/{waba_id}/message_templates"
-        params: dict[str, Any] | None = {"fields": "name,language,status,category,components", "limit": 100}
+        params: dict[str, Any] | None = {
+            "fields": "name,language,status,category,components,rejected_reason",
+            "limit": 100,
+        }
         found: list[ProviderTemplate] = []
         while url:
             response = await self._client.get(url, params=params, headers=headers)
@@ -252,6 +311,7 @@ class CloudApiWhatsAppSender:
                         category=str(item.get("category", "")).lower(),
                         provider_id=str(item.get("id", "")),
                         body_parameters=list(dict.fromkeys(_NAMED_PARAMETER.findall(body))),
+                        rejected_reason=_reason(item.get("rejected_reason")),
                     )
                 )
             url, params = data.get("paging", {}).get("next"), None
@@ -293,6 +353,17 @@ class ProviderTemplate:
     category: str
     provider_id: str
     body_parameters: list[str]
+    rejected_reason: str | None = None  # Meta's reason, when it refused the template
+
+
+class GraphError(Exception):
+    """A Graph API read that failed; the message is Meta's, safe to show an operator."""
+
+
+def _reason(value: Any) -> str | None:
+    """Meta sends "NONE" for a template it has not refused."""
+    text = str(value or "").strip()
+    return None if text in ("", "NONE") else text[:300]
 
 
 # --- Webhooks --------------------------------------------------------------------------------

@@ -42,6 +42,9 @@ routes:
     timeout_seconds: 60
     retries: 3
     max_input_tokens: 40000
+    # Answers are a few hundred tokens. A cut-off answer is the model padding its JSON with
+    # whitespace until the limit (seen live, 16 December 2026): providers.py keeps a complete object
+    # it finished first and retries the rest, so a larger limit would only make each one dearer.
     max_output_tokens: 2000
     temperature: 0.2
 
@@ -62,7 +65,9 @@ routes:
     retries: 1
     max_input_tokens: 20000
     max_output_tokens: 1800
-    temperature: 0.3
+    # 0.3 let the chosen action vary from run to run on the same message (live evaluation,
+    # 16 December 2026); the action is a decision, so the sampling stays close to deterministic.
+    temperature: 0.1
 
   # The in-call model, used here by text-mode conversation simulations. Live calls run on Sarvam
   # Voice Agents, whose app sets its own model; keep the two the same (technical design, "Model gateway").

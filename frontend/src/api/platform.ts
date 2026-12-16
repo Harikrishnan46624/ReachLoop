@@ -116,6 +116,18 @@ export interface Controls {
   updated_by: string | null;
 }
 
+/** Language-model tracing to Langfuse: what the servers' environment allows, and the admin's switch. */
+export interface Tracing {
+  enabled_in_env: boolean;
+  configured: boolean;
+  host: string | null;
+  capture_content: boolean;
+  switch_on: boolean;
+  active: boolean;
+  updated_at: string;
+  updated_by: string | null;
+}
+
 export interface Health {
   version: string;
   database: string;
@@ -222,6 +234,8 @@ export const platformApi = {
   controls: () => call<Controls>("/controls"),
   setControls: (body: { calls_paused: boolean; whatsapp_paused: boolean; reason?: string | null }) =>
     call<Controls>("/controls", { method: "PUT", body }),
+  tracing: () => call<Tracing>("/tracing"),
+  setTracing: (enabled: boolean) => call<Tracing>("/tracing", { method: "PUT", body: { enabled } }),
   admins: () => call<PlatformAdmin[]>("/admins"),
   addAdmin: (body: { name: string; email?: string | null; allowed_cidrs?: string[] }) =>
     call<PlatformAdminCreated>("/admins", { method: "POST", body }),
@@ -238,6 +252,7 @@ export const platformKeys = {
   workspace: (workspaceId: UUID) => ["platform", "workspaces", workspaceId] as const,
   admins: ["platform", "admins"] as const,
   audit: ["platform", "audit"] as const,
+  tracing: ["platform", "tracing"] as const,
 };
 
 export const usePlatformMe = () => useQuery({ queryKey: platformKeys.me, queryFn: platformApi.me });

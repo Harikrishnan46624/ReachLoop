@@ -39,6 +39,7 @@ from reachloop.knowledge.search import Passage, Reranker, hybrid_search, hybrid_
 from reachloop.llm.gateway import estimate_tokens
 from reachloop.llm.registry import model_registry
 from reachloop.llm.types import Attribution, BudgetExceeded, ModelCall, ModelError
+from reachloop.observability import tracing
 from reachloop.services.common import (
     Actor,
     KeyRing,
@@ -346,9 +347,13 @@ class KnowledgeService:
                 "fact_sheet_unavailable", "Fact sheet generation is not configured.", status=503
             )
         try:
-            return await self._extractor.extract(
-                institution_name, passages, Attribution(workspace_id, "knowledge_set", set_id)
-            )
+            with tracing.trace_attributes(
+                tags=["fact-sheet"],
+                metadata={"workspace_id": workspace_id, "knowledge_set_id": set_id},
+            ):
+                return await self._extractor.extract(
+                    institution_name, passages, Attribution(workspace_id, "knowledge_set", set_id)
+                )
         except BudgetExceeded as exc:
             raise FactSheetFailed(
                 "documents_too_long",

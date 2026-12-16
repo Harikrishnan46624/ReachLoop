@@ -115,7 +115,8 @@ async def get_tasks(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ):
     async with ctx.session() as session:
-        return await reviews.list_tasks(session, status=status, limit=limit)
+        tasks = await reviews.list_tasks(session, status=status, limit=limit)
+        return await reviews.task_views(session, tasks)
 
 
 @router.post("/tasks/{task_id}/{action}", response_model=TaskOut, tags=["tasks"])
@@ -124,4 +125,5 @@ async def act_on_task(task_id: UUID, action: Literal["acknowledge", "complete"],
         task = await reviews.update_task(
             session, ctx.actor, ctx.workspace_id, task_id, action=action, now=ctx.now()
         )
-    return task
+        [view] = await reviews.task_views(session, [task])
+    return view

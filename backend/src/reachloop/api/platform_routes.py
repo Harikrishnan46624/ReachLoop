@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
@@ -27,6 +28,7 @@ from reachloop.db.models import (
     PlatformAuditEvent,
     Workspace,
 )
+from reachloop.observability import tracing
 from reachloop.security.crypto import LocalKeyWrapper
 from reachloop.services import platform
 from reachloop.services.billing import PAISA
@@ -498,6 +500,62 @@ async def put_controls(body: ControlsIn, ctx: Platform) -> ControlsOut:
             now=ctx.now(),
         )
         return _controls_out(row)
+
+
+class TracingOut(BaseModel):
+    """Language-model tracing to Langfuse: what the environment allows and the admin's switch."""
+
+    enabled_in_env: bool = Field(description="REACHLOOP_LANGFUSE_ENABLED in the servers' environment.")
+    configured: bool = Field(description="The Langfuse base URL and both keys are set.")
+    host: str | None = Field(description="The Langfuse host traces go to.")
+    capture_content: bool = Field(
+        description="Traces also carry prompts, replies and transcripts (REACHLOOP_LANGFUSE_CAPTURE_CONTENT)."
+    )
+    switch_on: bool = Field(description="The platform admin's switch.")
+    active: bool = Field(description="Traces are being sent: allowed, configured and switched on.")
+    updated_at: datetime
+    updated_by: str | None
+
+
+class TracingIn(BaseModel):
+    enabled: bool
+
+
+def _tracing_out(ctx: PlatformContext, row: Any) -> TracingOut:
+    settings = ctx.container.settings
+    configured = bool(
+        settings.langfuse_base_url and settings.langfuse_public_key and settings.langfuse_secret_key
+    )
+    return TracingOut(
+        enabled_in_env=settings.langfuse_enabled,
+        configured=configured,
+        host=urlsplit(settings.langfuse_base_url).hostname if settings.langfuse_base_url else None,
+        capture_content=settings.langfuse_capture_content,
+        switch_on=row.llm_tracing,
+        active=settings.langfuse_enabled and configured and row.llm_tracing,
+        updated_at=row.updated_at,
+        updated_by=row.updated_by,
+    )
+
+
+@router.get("/tracing", response_model=TracingOut, summary="Language-model tracing (Langfuse)")
+async def get_tracing(ctx: Platform) -> TracingOut:
+    async with ctx.session() as session:
+        return _tracing_out(ctx, await platform.controls(session))
+
+
+@router.put(
+    "/tracing",
+    response_model=TracingOut,
+    summary="Turn language-model tracing on or off for every process, without a restart",
+)
+async def put_tracing(body: TracingIn, ctx: Platform) -> TracingOut:
+    async with ctx.session() as session:
+        row = await platform.set_tracing(session, ctx.operator, enabled=body.enabled, now=ctx.now())
+        out = _tracing_out(ctx, row)
+    # This process follows at once; the worker and the dialler within half a minute.
+    tracing.set_switch(body.enabled)
+    return out
 
 
 class HealthOut(BaseModel):

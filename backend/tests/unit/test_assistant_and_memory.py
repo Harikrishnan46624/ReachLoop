@@ -20,6 +20,7 @@ from reachloop.channels.whatsapp import (
 from reachloop.channels.whatsapp_cloud import InboundMessage
 from reachloop.domain.assistant import (
     Action,
+    Answer,
     answer_json_schema,
     calling_hours,
     check_answer,
@@ -103,22 +104,20 @@ def test_after_a_call_an_empty_reply_is_fine():
 
 
 def test_a_call_time_needs_the_schedule_call_action():
-    checked = check_answer(
-        payload(call_at={"date": "2026-12-08", "time": "18:00"}), LANGUAGES, trigger="message", now=NOW
-    )
+    checked = check_answer(payload(call_at="2026-12-08 18:00"), LANGUAGES, trigger="message", now=NOW)
     assert checked.errors == ("call_at: set, but the action is not schedule_call; use null.",)
 
 
 def test_a_call_time_in_the_past_or_too_far_ahead_is_sent_back():
     past = check_answer(
-        payload(action="schedule_call", call_at={"date": "2026-12-08", "time": "09:00"}),
+        payload(action="schedule_call", call_at="2026-12-08 09:00"),
         LANGUAGES,
         trigger="message",
         now=NOW,
     )
     assert past.errors and "in the past" in past.errors[0]
     far = check_answer(
-        payload(action="schedule_call", call_at={"date": "2027-01-30", "time": "11:00"}),
+        payload(action="schedule_call", call_at="2027-01-30 11:00"),
         LANGUAGES,
         trigger="message",
         now=NOW,
@@ -128,7 +127,7 @@ def test_a_call_time_in_the_past_or_too_far_ahead_is_sent_back():
 
 def test_call_me_after_six_parses_to_india_time():
     checked = check_answer(
-        payload(action="schedule_call", call_at={"date": "2026-12-08", "time": "18:00"}),
+        payload(action="schedule_call", call_at="2026-12-08 18:00"),
         LANGUAGES,
         trigger="message",
         now=NOW,
@@ -136,6 +135,42 @@ def test_call_me_after_six_parses_to_india_time():
     assert checked.errors == ()
     assert checked.answer is not None and checked.answer.call_at is not None
     assert checked.answer.call_at.moment() == ist(2026, 12, 8, 18, 0)
+
+
+def test_a_call_time_from_before_the_string_form_still_reads():
+    stored = Answer.model_validate(
+        {**payload(action="schedule_call"), "call_at": {"date": "2026-12-08", "time": "18:00"}}
+    )
+    assert stored.call_at is not None and stored.call_at.moment() == ist(2026, 12, 8, 18, 0)
+
+
+@pytest.mark.parametrize(
+    ("written", "reply", "language", "problem"),
+    [
+        ("कक्षा 6 की फीस कितनी है?", "It is Rs 85,000 a year.", "en-IN", "reply in Hindi script"),
+        ("നാളെ രാവിലെ 10 മണിക്ക് വിളിക്കാമോ?", "Sure, we will call.", "ml-IN", "reply in Malayalam script"),
+        ("कक्षा 6 की फीस कितनी है?", "सालाना 85,000 रुपये।", "en-IN", "set language to hi-IN"),
+        ("कक्षा 6 की फीस कितनी है?", "सालाना 85,000 रुपये।", "hi-IN", None),
+        # Hindi with English words mixed in, as people text, is Hindi.
+        ("कक्षा 6 की फीस कितनी है?", "Grade 6 की tuition fee Rs 85,000 per year है।", "hi-IN", None),
+        # English letters may be Hinglish: the model's choice stands.
+        ("mujhe kal call karo", "Sure, we will call you.", "en-IN", None),
+    ],
+)
+def test_a_message_in_hindi_or_malayalam_script_is_answered_in_it(written, reply, language, problem):
+    checked = check_answer(
+        payload(reply=reply, language=language), LANGUAGES, trigger="message", now=NOW, written=written
+    )
+    if problem is None:
+        assert checked.errors == ()
+    else:
+        assert checked.errors and problem in checked.errors[0]
+
+
+def test_a_reply_too_long_to_be_a_whatsapp_message_is_sent_back():
+    leaked = "Scope check: the person asked for the brochure. " * 15
+    checked = check_answer(payload(reply=leaked[:900]), LANGUAGES, trigger="message", now=NOW)
+    assert checked.errors and "over 600" in checked.errors[0]
 
 
 def test_as_soon_as_possible_is_a_call_without_a_time():

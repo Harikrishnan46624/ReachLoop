@@ -763,6 +763,8 @@ export type TaskStatus = "open" | "acknowledged" | "done" | "cancelled";
 export interface Task {
   id: UUID;
   contact_id: UUID;
+  contact_name: string | null;
+  contact_phone_masked: string | null;
   campaign_id: UUID | null;
   outcome_id: UUID | null;
   kind: "follow_up" | "review" | "question" | "reply";

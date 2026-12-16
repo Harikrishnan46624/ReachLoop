@@ -26,7 +26,7 @@ dependencies = [
     "pyyaml>=6",
     "tzdata>=2024.2",
     "httpx>=0.27",
-    "opentelemetry-api>=1.27",
+    "langfuse>=5.3,<6",
     "pypdf>=5",
     "python-docx>=1.1",
     "redis>=6.2,<9",
@@ -68,7 +68,10 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
-markers = ["integration: needs the PostgreSQL service from docker-compose"]
+markers = [
+    "integration: needs the PostgreSQL service from docker-compose",
+    "capture_content: the tracing fixture lets traces carry content",
+]
 
 [tool.ruff]
 line-length = 110

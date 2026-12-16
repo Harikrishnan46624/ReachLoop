@@ -19,6 +19,9 @@ ENV PATH=/opt/venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     REACHLOOP_OBJECT_DIR=/app/var/objects \
+    # JSON lines on stdout for the log platform, and in /app/var/logs (mount a volume to keep them).
+    REACHLOOP_LOG_FORMAT=json \
+    REACHLOOP_LOG_DIR=/app/var/logs \
     # Trust X-Forwarded-For only from these addresses (the load balancer's); the rate limit keys
     # unauthenticated requests on the client address.
     FORWARDED_ALLOW_IPS=127.0.0.1
@@ -27,7 +30,7 @@ WORKDIR /app
 COPY --from=build /opt/venv /opt/venv
 COPY backend/alembic.ini ./
 COPY backend/migrations ./migrations
-RUN mkdir -p var/objects && chown -R reachloop:reachloop var
+RUN mkdir -p var/objects var/logs && chown -R reachloop:reachloop var
 USER reachloop
 EXPOSE 8000
 # Liveness is /healthz, readiness /readyz (it checks the database).

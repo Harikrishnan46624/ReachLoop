@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from reachloop.domain.grounding import ALWAYS_ALLOWED, figures, source_figures
 from reachloop.llm.gateway import ModelGateway, estimate_tokens
 from reachloop.llm.types import Attribution, ChatMessage, JsonSchemaFormat, ModelCall, ModelError
+from reachloop.observability import tracing
 from reachloop.prompts import Prompt
 
 PURPOSE = "fact_sheet"
@@ -157,6 +158,27 @@ class FactSheetExtractor:
         self._validator = Draft202012Validator(RESPONSE_SCHEMA)
 
     async def extract(
+        self, institution_name: str, passages: Sequence[SourcePassage], attribution: Attribution
+    ) -> Extraction:
+        with tracing.observe(
+            "extract-fact-sheet",
+            as_type="chain",
+            input=tracing.content({"institution": institution_name, "passages": len(passages)}),
+            version=self.prompt.ref,
+            metadata={
+                "prompt": self.prompt.ref,
+                "knowledge_set_id": str(attribution.source_id) if attribution.source_id else None,
+                "passages": len(passages),
+            },
+        ) as step:
+            extraction = await self._extract(institution_name, passages, attribution)
+            step.update(
+                output={"facts": len(extraction.sheet.facts), "dropped": len(extraction.dropped)},
+                metadata={"model": extraction.model, "requests": len(extraction.calls)},
+            )
+            return extraction
+
+    async def _extract(
         self, institution_name: str, passages: Sequence[SourcePassage], attribution: Attribution
     ) -> Extraction:
         extraction = Extraction(FactSheet(), prompt_ref=self.prompt.ref)

@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Status | Development and CI are built. The production topology, pipeline stages and runbooks marked **Planned** are proposals for review |
-| Last reviewed | 9 December 2026 |
+| Last reviewed | 16 December 2026 |
 | Audience | Engineers shipping and operating ReachLoop; reviewers of the launch plan |
 | Companion documents | [System architecture](01-system-architecture.md) · [Workflows and flowcharts](02-workflows.md) |
 
@@ -76,10 +76,11 @@ All personal data stays in the Mumbai region. The design is cloud-neutral; the t
 
 ```mermaid
 flowchart TB
-    users["Staff browsers"] --> cdn["CDN<br/>static web console"]
+    users["Staff and platform admin<br/>browsers"] --> cdn["CDN<br/>static web console"]
     users --> waf["Load balancer + WAF<br/>TLS 1.2+, rate limits"]
     sarvam["Sarvam Voice Agents"] --> waf
     meta["WhatsApp Cloud API"] --> waf
+    schools["Schools' own systems<br/>CRM, ERP, warehouse"] -->|"/v1/data, rld_ key"| waf
 
     subgraph region["Mumbai region, 2 availability zones"]
         subgraph k8s["Container platform, private subnets"]
@@ -122,6 +123,7 @@ flowchart TB
     otel --> obs
     dialler -->|"egress via NAT,<br/>fixed IPs"| sarvam
     worker -->|"egress via NAT"| meta
+    worker -->|"signed webhooks via NAT,<br/>public HTTPS only"| schools
     worker --> sarvamApi
     api --> sarvamApi
 ```
@@ -141,7 +143,10 @@ flowchart TB
 ### Network and access
 
 - Only the load balancer is public. Workloads and the database run in private subnets; egress goes through NAT with fixed IPs.
-- Two public callback paths need no staff authentication: `/v1/webhooks/whatsapp` (HMAC-signed) and `/v1/webhooks/sarvam/calls` plus `/v1/agent/attempts/{id}/...` (per-attempt token). Rate-limit them at the WAF.
+- Public paths that need no staff authentication: `/v1/webhooks/whatsapp` (HMAC-signed); `/v1/webhooks/sarvam/calls`, `/v1/webhooks/sarvam/inbound` and `/v1/agent/attempts/{id}/...` (per-attempt token); `/v1/webhooks/sarvam/inbound/start` (the inbound key). Rate-limit them at the WAF.
+- `/v1/data/*` is public for schools' servers, with scoped `rld_` keys and optional IP allowlists. Set `FORWARDED_ALLOW_IPS` to the load balancer's addresses, or every request appears to come from the balancer and allowlists and rate limits cannot tell clients apart.
+- Outbound webhooks to schools leave through NAT. Every resolved address is checked at each delivery and the request is pinned to it, so a receiver URL cannot reach the private subnets or the metadata service.
+- `/v1/platform/*` takes only platform keys (`rlp_`). Hold them to the operations team's IP ranges.
 - The API, worker and dialler connect as `reachloop_app` (RLS enforced, no `DELETE` on append-only tables). Only the migration job and the operator CLI use the schema owner.
 - Staff access to production data goes through the API's audited routes, never through direct database sessions.
 
@@ -156,7 +161,9 @@ Settings come from the environment first, then `.env` (development only). An emp
 | Models | `SARVAM_API_KEY`, `*_PROMPT_VERSION` | Key | Prompt versions change only after evaluations pass |
 | Knowledge | `EMBEDDING_PROVIDER`, `EMBEDDING_BASE_URL`, `EMBEDDING_MODEL`, `RERANKER_URL` | API key | `hashing` is refused in production |
 | Cache | `REDIS_URL`, `REDIS_TIMEOUT_MS`, `REDIS_MAX_CONNECTIONS`, `KNOWLEDGE_CACHE_TTL_SECONDS` | URL holds a password | Optional; production refuses a URL without TLS (`rediss://`) and a password |
-| Calls | `SARVAM_AGENTS_API_KEY`, `SARVAM_ORG_ID`, `_WORKSPACE_ID`, `_APP_ID`, `_APP_VERSION`, `_CONNECTION_ID`, `PLATFORM_CALLER_NUMBER`, `PLATFORM_CALLER_DECLARATION_REF`, `PUBLIC_API_URL` | Key | All six Sarvam ids set, or no calls are placed |
+| Calls | `SARVAM_AGENTS_API_KEY`, `SARVAM_ORG_ID`, `_WORKSPACE_ID`, `_APP_ID`, `_APP_VERSION`, `_CONNECTION_ID`, `PLATFORM_CALLER_NUMBER`, `PLATFORM_CALLER_DECLARATION_REF`, `PLATFORM_CALLER_ANY_SERIES`, `PUBLIC_API_URL` | Key | All six Sarvam ids set, or no calls are placed |
+| Inbound and test calls | `SARVAM_INBOUND_KEY`, `TEST_CALL_NUMBERS` | Inbound key | No inbound key: every incoming call is refused. Test-call numbers are refused in production |
+| Data sharing | `DATA_KEY_MAX_DAYS`, `MAX_DATA_KEYS`, `MAX_WEBHOOK_ENDPOINTS`, `DATA_EVENT_RETENTION_DAYS`, `WEBHOOK_TIMEOUT_SECONDS`, `WEBHOOK_DISABLE_AFTER_FAILURES`, `WEBHOOK_ALLOW_PRIVATE_URLS` | No | Private webhook URLs are refused in production |
 | Dialling | `DIAL_STARTS_PER_TICK`, `PLATFORM_MAX_CONCURRENT_CALLS`, `MIN_CREDIT_BALANCE_INR`, `DIALLER_POLL_SECONDS` | No | |
 | WhatsApp | `WHATSAPP_MODE`, `_PHONE_NUMBER_ID`, `_ACCESS_TOKEN`, `_BUSINESS_ACCOUNT_ID`, `_APP_SECRET`, `_VERIFY_TOKEN`, `_FLOWS`, `_ASSISTANT` | Token, secret | `recording` mode in tests |
 | Worker | `WORKER_POLL_SECONDS`, `WORKER_BATCH_SIZE`, `WORKER_CONCURRENCY`, `ASSISTANT_DEBOUNCE_SECONDS` | No | |
@@ -189,17 +196,19 @@ flowchart LR
 
 | Stage | Status |
 | --- | --- |
-| Lint, migration check, agent-tools import, pytest (310 tests), offline evaluations | Built (`.github/workflows/ci.yml`) |
-| Frontend checks in CI | **Planned** (scripts exist: `typecheck`, `test`, `format:check`, `build`) |
+| Lint, migration check, agent-tools import, pytest (386 tests), offline evaluations | Built (`.github/workflows/ci.yml`) |
+| Frontend checks in CI: formatting, types, lint, tests, production build | Built |
+| Data API contract check: a unit test fails while `data-api.openapi.json` is out of date | Built |
 | Dependency and image scanning, SBOM | **Planned** |
-| Container image, staging and production deploys | **Planned** |
+| Container images (`backend/Dockerfile`, `frontend/Dockerfile`) and the Compose `stack` profile | Built |
+| Staging and production deploys | **Planned** |
 | Live evaluation gate | Runnable by hand today (spends model credit); to be required in the release job for changes that touch prompts, models, templates or retrieval |
 
 **Principles:** build once and promote the same image; every change goes through review; configuration differs by environment, code does not; rollbacks are an image tag change, which is why migrations must stay backward compatible (next section).
 
 ## 6. Database migrations
 
-Alembic, numbered `0001`–`0010` today. Rules:
+Alembic, numbered `0001`–`0015` today. Rules:
 
 1. **Expand, then contract.** A release adds columns, tables or nullable fields that the previous release ignores. Removing or renaming happens in a later release, after no running code reads the old shape. This keeps rollback to the previous image safe.
 2. **Migrations run as a separate job** with the schema-owner role before the new processes start. The application role cannot alter the schema.
@@ -249,13 +258,13 @@ flowchart LR
 | 1. Foundations | Data model with RLS, imports, compliance checks, voice spike | Built; Gate 1 calls not run |
 | 2. MVP loop | Agent tools, dialler, analyser, playbook, knowledge, WhatsApp conversations and assistant, billing, analytics, evaluations, web console | Built; Gate 2 open |
 | 3. Pilots | Production environment, DND scrub adapter, KMS and object storage, embeddings server, observability, evaluation sets grown from reviewed pilot calls | **Planned** |
-| 4. Scale | Temporal workflows, dialler sharding, read replicas and partitioning, SMS and email channels, inbound calls, customer webhooks | **Planned** |
+| 4. Scale | Temporal workflows, dialler sharding, read replicas and partitioning, SMS and email channels, partner apps on the data API | **Planned**. Inbound calls, the data API with webhooks, the Redis cache and the platform admin console were brought forward and are built |
 
 ### What blocks Gate 1 and Gate 2
 
 These need accounts or people, not code:
 
-1. A declared **140-series (promotional) or 1600-series (service) calling number** on Sarvam. The current number, +91 80642 71393, is an 080 landline and fails the dial checks.
+1. **The calling number's declaration and legal advice.** The current number, +91 80642 71393, is an 080 landline that calls under the series waiver for the platform's number (12 December 2026). It needs its real DLT declaration reference and legal advice on the waiver, or a declared 140- or 1600-series number instead.
 2. The **agent app set up on Sarvam Voice Agents** and a public HTTPS address for the API.
 3. **Live evaluation runs** with a working Sarvam key and a BGE-M3 embeddings server; then the analyser baseline.
 4. The **platform WhatsApp Business number**, a system-user token, approved templates and published Flows.
@@ -268,12 +277,12 @@ These need accounts or people, not code:
 | --- | --- |
 | KMS key wrapper and managed object storage adapters | Production refuses to start without them |
 | Operator DND scrub adapter and daily re-scrub job | The local table treats unknown numbers as not registered |
-| Post-call figure check of transcripts against the knowledge pack | The hosted agent's replies are not checked before they are spoken |
-| WhatsApp assistant evaluation set and live gate | Required before its prompt or model changes |
+| Measure the post-call figure check's false-alarm rate on live calls | The check (built) reads Sarvam's English transcript |
+| Pass the WhatsApp assistant's live evaluation gate | The set and gate exist; no live run has passed |
 | OpenTelemetry SDK, collector and alerts in [architecture §13](01-system-architecture.md#13-observability) | Operate against SLOs |
 | Generic `Idempotency-Key` header on POST routes | Safe client retries beyond the flows already idempotent by design |
 | Task assignment to counsellors | Tasks are workspace-wide today |
-| Frontend in CI; container build; staging environment | Release pipeline |
+| Staging environment and deploy jobs | Release pipeline |
 
 ## 10. Production readiness checklist
 
@@ -309,6 +318,11 @@ Short forms; full runbooks live beside the alert that pages for them. **Planned.
 | Data-principal erasure request | Workspace request | Delete contact, transcripts and messages; keep only the opt-out hash |
 | Redis unreachable | `/readyz` shows `"cache": "unreachable"`; "cache read failed" warning | Nothing breaks: answers come from Postgres. Restore the cache service; entries rebuild themselves |
 | Workspace deleted | Workspace request | Also run `reachloop.cli cache purge --workspace <id>`; otherwise its cached passages expire within 24 hours |
+| A school's webhook endpoint paused | 50 failed deliveries in a row; endpoint shows disabled | The school fixes its receiver, presses **Resume**, then catches up from the event feed |
+| Data key may have leaked | Workspace report, or reads from unexpected addresses | Revoke it in Settings > Data sharing (immediate), issue a new one, and read the workspace's audit log for what it read |
+| Workspace must stop at once (non-payment, abuse, a school's request) | Platform admin decision | Suspend it with a reason in the Platform area: keys refused, no calls, jobs held. Reactivate to resume; nothing is lost |
+| Vendor incident needs every call or message stopped | Any | **Pause everywhere** on Platform > Controls for calls and/or WhatsApp, with a reason; resume when clear. Held work goes out after resume |
+| Platform key lost or leaked | Any | Revoke it from Platform admins or `reachloop.cli revoke-platform-admin --id <id>`; check the platform log for its actions |
 
 ## 12. Unit economics
 

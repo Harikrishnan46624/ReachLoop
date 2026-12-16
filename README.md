@@ -54,30 +54,34 @@ The blockers are accounts and people, not code. See [Path to production](#path-t
 
 ```mermaid
 flowchart LR
-    staff([Staff]) --> web["Console<br/>React, nginx"]
+    staff([Staff]) -->|rl_ key| web["Console<br/>React, nginx"]
+    admin([Platform admin]) -->|rlp_ key| web
     web -->|/v1, bearer key| api["API<br/>FastAPI"]
+    own(["A school's own systems<br/>CRM, ERP, warehouse"]) -->|/v1/data, scoped rld_ key| api
     api --> db[("PostgreSQL 16<br/>pgvector, row-level security")]
     worker["Journey worker"] --> db
     dialler["Dialler"] --> db
+    api & worker & dialler -.->|knowledge search| redis[("Redis cache<br/>optional, fail-open")]
     dialler -->|place call| sarvam["Sarvam Voice Agents"]
     sarvam -->|tool calls, per-call token| api
-    sarvam -->|call result| api
-    contact([Contact]) <-->|voice| sarvam
+    sarvam -->|call results, inbound on-start| api
+    contact([Contact]) <-->|"voice: we call, or they call in"| sarvam
     contact <-->|chat| wa["WhatsApp Cloud API"]
     wa -->|signed webhooks| api
     worker -->|templates, replies| wa
     worker -->|analysis, assistant| llm["Sarvam LLMs"]
+    worker -->|signed webhooks, ids only| own
     api -->|embeddings| emb["Embeddings server<br/>BGE-M3"]
 ```
 
-The backend is a single Python 3.12 package, deployed as one container image that runs as three processes. All three share PostgreSQL and hold no state between requests.
+The backend is a single Python 3.12 package, deployed as one container image that runs as three processes. All three share PostgreSQL and hold no state between requests. Redis is optional: it only caches knowledge searches, and without it every answer comes from PostgreSQL.
 
 | Process | Entry point | Responsibility |
 | --- | --- | --- |
-| API | `reachloop.api.app:create_app` | The v1 REST API; the per-call agent API that the voice agent's tools call; webhooks from WhatsApp and Sarvam |
-| Worker | `reachloop.worker` (`reachloop-worker`) | Leases jobs from `journey_jobs`: call analysis, playbook steps, WhatsApp sends, assistant turns |
-| Dialler | `reachloop.dialler` (`reachloop-dialler`) | Picks due contacts for running campaigns, checks eligibility and credit, asks Sarvam to place each call, and sweeps stale attempts |
-| Console | `frontend/` | The staff single-page app, served by nginx on the same origin as the API |
+| API | `reachloop.api.app:create_app` | The v1 REST API; the per-call agent API that the voice agent's tools call; webhooks from WhatsApp and Sarvam, including the inbound line's on-start call; the read-only data API; the platform admin API |
+| Worker | `reachloop.worker` (`reachloop-worker`) | Leases jobs from `journey_jobs`: call analysis, playbook steps, WhatsApp sends, assistant turns. Also delivers signed webhooks to workspaces' own systems and prunes old data events |
+| Dialler | `reachloop.dialler` (`reachloop-dialler`) | Picks due contacts for running campaigns, checks eligibility, credit and platform holds, asks Sarvam to place each call, and sweeps stale attempts |
+| Console | `frontend/` | The staff single-page app, and the Platform area for platform admins, served by nginx on the same origin as the API |
 
 Key design choices:
 
@@ -242,9 +246,11 @@ Production topology, release, migration and rollback procedures, disaster recove
 
 ## API
 
-Interactive OpenAPI documentation is served at `/docs`. Routes authenticate in one of three ways:
+Interactive OpenAPI documentation is served at `/docs`. Routes authenticate in one of five ways:
 
-- **Workspace routes** take `Authorization: Bearer <workspace key>`, and the key's role decides what each one may do.
+- **Workspace routes** take `Authorization: Bearer <workspace key>` (`rl_`), and the key's role decides what each one may do.
+- **Data routes** take a read-only data key (`rld_`), and the key's scopes decide what it may read.
+- **Platform routes** take a platform admin's key (`rlp_`).
 - **Agent routes** take the per-call token.
 - **Webhooks** are authenticated by the provider's signature, the call's token or the inbound key.
 
@@ -260,6 +266,9 @@ Interactive OpenAPI documentation is served at `/docs`. Routes authenticate in o
 | Reporting | `/v1/campaigns/{id}/analytics`, `/export.csv` (audited) |
 | Workspace | `/v1/workspace`, `/v1/caller-ids`, `/v1/platform-caller-id`, `/v1/whatsapp-number`, `/v1/whatsapp-account`, `/v1/whatsapp-templates`, `/sync`, `/v1/whatsapp-library`, `/v1/whatsapp-profile` |
 | Phone | `/v1/inbound-line`. Development only: `/v1/test-calls`, `/v1/campaigns/{id}/test-calls` |
+| Data sharing (workspace key) | `/v1/data-keys`, `/v1/webhook-endpoints` |
+| Data API (data key) | `/v1/data/contacts`, `/enrolments`, `/calls`, `/calls/{id}/transcript`, `/messages`, `/visits`, `/events`; [guide](DOCS/guides/data-api.md) |
+| Platform (platform key) | `/v1/platform/overview`, `/workspaces`, `/controls`, `/health`, `/admins`, `/audit`; [guide](DOCS/guides/platform-admin.md) |
 | Agent (per-call token) | `/v1/agent/attempts/{id}/context`, `/tools/{name}`, `/result` |
 | Webhooks | `/v1/webhooks/whatsapp`; `/v1/webhooks/sarvam/calls`; `/v1/webhooks/sarvam/inbound/start` (inbound key); `/v1/webhooks/sarvam/inbound` |
 | Health | `/healthz`, `/readyz` |
@@ -277,6 +286,7 @@ Interactive OpenAPI documentation is served at `/docs`. Routes authenticate in o
 | `set-dnd` | Record a number's DND categories (development only) |
 | `whatsapp library`, `submit-templates`, `publish-flows` | Manage the platform's WhatsApp templates and Flows |
 | `costs summary`, `journey`, `export` | [Cost to serve](DOCS/guides/cost-to-serve.md) reports |
+| `logs search`, `trace`, `summary` | Search the [logs](DOCS/guides/logging.md), follow one id, summarise errors, latency and model cost |
 
 ## Security and compliance
 
@@ -306,7 +316,7 @@ infra/postgres/init.sql     The restricted application role and the test databas
 DOCS/                       Architecture, guides, reference, original product and technical design
 frontend/                   The staff console (React, TypeScript, Vite), served by nginx
 backend/
-  migrations/               Alembic revisions 0001–0013
+  migrations/               Alembic revisions 0001–0015
   evals/                    Datasets and gates: call_analysis, retrieval, conversations, whatsapp_assistant
   tests/                    unit/ (no dependencies) and integration/ (PostgreSQL)
   src/reachloop/
@@ -330,15 +340,19 @@ backend/
 
 | Document | Covers |
 | --- | --- |
-| [Architecture](DOCS/architecture/README.md) | System architecture, 14 workflow diagrams, deployment and runbooks, the overview deck |
+| [Architecture](DOCS/architecture/README.md) | System architecture, 19 workflow diagrams, the one-page system and contact-journey diagrams, deployment and runbooks, the overview deck |
 | [Campaigns](DOCS/guides/campaigns.md) | A campaign end to end, own numbers or the platform's, analysis and the playbook |
 | [Voice calls](DOCS/guides/voice-calls.md) | Sarvam agent app setup, test calls, incoming calls, the agent's tools, results and billing |
 | [WhatsApp](DOCS/guides/whatsapp.md) | Routing, templates, conversations, Flows and the assistant |
 | [Evaluations](DOCS/guides/evaluations.md) | Suites, gates and how to run them |
 | [Cost to serve](DOCS/guides/cost-to-serve.md) | Usage lines, price lists, cost reports |
 | [Data API and webhooks](DOCS/guides/data-api.md) | Scoped data keys, the change feed and signed webhooks for a workspace's own systems |
+| [Caching](DOCS/guides/caching.md) | The prompt cache and the shared, fail-open Redis knowledge-search cache |
+| [Platform admin](DOCS/guides/platform-admin.md) | Platform keys, suspending workspaces, credit, support access, platform-wide pauses and health |
+| [Logs](DOCS/guides/logging.md) | Structured logs in the `app_logs` table and JSON files, tracing a client's question by one id, summaries and analysis |
 | [Rule enforcement](DOCS/reference/rule-enforcement.md) | Every rule and where it is enforced |
 | [Decisions and known gaps](DOCS/reference/decisions-and-known-gaps.md) | Decisions to review, and the gaps before real traffic |
+| [Gate 2 reviews](DOCS/reviews/README.md) | The WhatsApp number check, the native-speaker review pack and the legal review brief |
 | [Console](frontend/README.md) | Running and building the web console |
 
 ## Path to production
@@ -353,13 +367,19 @@ These steps need accounts or people, not code.
    - The number bought so far, +91 80642 71393, is an 080 landline. It may call under the series waiver, but it needs its real DLT declaration reference.
    - Then run the Gate 1 test calls in English, Hindi and Malayalam, measuring turn latency against the 900 ms p50 target.
 3. **The platform's WhatsApp Business number.** It needs a system-user token and the follow-up templates approved.
+   - `reachloop whatsapp check` reports what is still missing, and prints `READY` when nothing is.
+   - Its first run, on 16 December 2026, found the token in order: a system user's, never expiring. Two things were missing. The number configured is Meta's +1 555 test number, and the `visit_feedback` and `admissions_open` templates were never submitted.
 4. **Native-speaker review** of every Hindi and Malayalam text:
    - the Admissions template's opening lines;
    - `domain/replies.py`;
    - `agent/behaviour.py`;
    - the conversation scenarios and the analyser cases;
    - the voices in `agent/voices.yaml`, heard on narrowband calls.
-5. **Legal review.** It covers the AI disclosure wording, the calling-number series waiver, and whether a "call me back" reply on WhatsApp counts as consent for a call after the 7-day enquiry window.
+
+   `reachloop language-review export` writes the reviewers' workbook and 8 kHz voice samples. `language-review check` says what is still open.
+5. **Legal review.** It covers the AI disclosure wording, the calling-number series waiver, and whether a "call me back" reply on WhatsApp counts as consent for a call after the 7-day enquiry window. Send counsel the [legal review brief](DOCS/reviews/legal-review-brief.md).
+
+How to run steps 3 to 5, and how to tell when each is done: [Gate 2 reviews](DOCS/reviews/README.md).
 
 ### Engineering work after Gate 2
 
