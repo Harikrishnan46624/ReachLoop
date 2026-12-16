@@ -24,6 +24,7 @@ from reachloop.channels.whatsapp import (
     ListReply,
     PlaceReply,
     RecordingWhatsAppSender,
+    WhatsAppCredentials,
 )
 from reachloop.db.models import (
     CampaignContact,
@@ -75,6 +76,7 @@ class Chat:
             clock=self.clock,
         )
         self.last_out: dict[str, str] = {}
+        self.last_in: dict[str, str] = {}  # the provider's id of each person's last message
         self._n = 0
 
     def hashed(self, name: str) -> bytes:
@@ -110,6 +112,7 @@ class Chat:
         body = {"id": f"wamid.in.{uuid.uuid4().hex}.{self._n}", "from": PHONES[name], "timestamp": WHEN}
         if quote and name in self.last_out:
             body["context"] = {"id": self.last_out[name]}
+        self.last_in[name] = body["id"]
         raw, headers = signed(delivery(PLATFORM_NUMBER, messages=[{**body, **message}]))
         posted = await self.client.post("/v1/webhooks/whatsapp", content=raw, headers=headers)
         assert posted.json()["stored"] == 1, posted.text
@@ -441,3 +444,47 @@ async def test_replies_respect_the_service_window_opt_outs_and_not_interested(ch
         admin_db, chat.workspace_id, JourneyJob, JourneyJob.step["label"].astext == "courses"
     )
     assert blocked.result["skipped"] == "opted_out"
+
+
+async def test_answering_a_message_shows_the_person_blue_ticks(chat):
+    await chat.template_sent("Ramesh Nair", "call_me_back")
+    menu = await chat.taps("Ramesh Nair", "Menu", "menu")
+    assert menu, "the rules answer the tap"
+    # Read from the number they wrote to (the platform's), just before the answer went out.
+    assert [(r.message_id, r.typing, r.credentials) for r in chat.sender.reads] == [
+        (chat.last_in["Ramesh Nair"], False, None)
+    ]
+
+    # Turned off, the answer still goes out and their message stays grey.
+    chat.runner = build_runner(
+        chat.settings.model_copy(update={"whatsapp_read_receipts": False}),
+        db=chat.container.db,
+        gateway=scripted_gateway()[0],
+        whatsapp=chat.sender,
+        clock=chat.clock,
+    )
+    assert await chat.taps("Ramesh Nair", "Menu", "menu")
+    assert len(chat.sender.reads) == 1
+
+
+async def test_a_message_to_the_workspaces_own_number_is_read_from_that_number(chat, client):
+    # Numbers are unique across workspaces and the test database keeps them between runs.
+    number = f"30{uuid.uuid4().int % 10**10:010d}"
+    token = "EAAG-own-" + "r" * 32
+    account = {"phone_number_id": number, "waba_id": "2000003", "display_number": "+91 98470 00003"}
+    connected = await client.put(
+        "/v1/whatsapp-account", json={**account, "access_token": token}, headers=auth(chat.key)
+    )
+    assert connected.status_code == 200, connected.text
+
+    message_id = f"wamid.in.{uuid.uuid4().hex}"
+    body = {"id": message_id, "from": PHONES["Ramesh Nair"], "timestamp": WHEN, "type": "text"}
+    raw, headers = signed(delivery(number, messages=[{**body, "text": {"body": "Hi"}}]))
+    posted = await client.post("/v1/webhooks/whatsapp", content=raw, headers=headers)
+    assert posted.json()["stored"] == 1, posted.text
+    await chat.runner.run_until_idle()
+
+    [reply] = chat.sender.replies
+    [read] = chat.sender.reads
+    assert reply.credentials == read.credentials == WhatsAppCredentials(number, token)
+    assert (read.message_id, read.typing) == (message_id, False)

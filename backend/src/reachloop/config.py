@@ -214,6 +214,9 @@ class Settings(BaseSettings):
     # counsellor tasks, as before. Messages that arrive within the debounce get one answer.
     whatsapp_assistant: bool = True
     assistant_debounce_seconds: float = Field(4.0, ge=0, le=60)
+    # Blue ticks: when we answer a person's message, tell WhatsApp we read it, with "typing..." while
+    # the assistant writes. Off: their messages stay grey (delivered) however we answer.
+    whatsapp_read_receipts: bool = True
 
     # The shared cache (reachloop/cache.py): Redis or Valkey, e.g. redis://:password@127.0.0.1:6380/0.
     # Unset, nothing is cached. It holds only material derived from approved knowledge sets, never

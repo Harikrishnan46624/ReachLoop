@@ -13,7 +13,9 @@ database and cannot share its transaction:
 
 A whatsapp_reply job sends the conversation's answer to a person's own message (services/
 conversations.py): one or more session messages, each at most once in the same way, and only
-while the 24-hour service window that message opened is still open.
+while the 24-hour service window that message opened is still open. Before its first message goes
+out it marks the person's newest WhatsApp message read, so they see blue ticks; an assistant turn
+does so as it starts, with "typing..." while the model writes (REACHLOOP_WHATSAPP_READ_RECEIPTS).
 
 An assistant_turn job runs the WhatsApp assistant (services/assistant.py) in three steps: prepare
 in one transaction, ask the model outside any transaction, apply in a second one. Its model usage is
@@ -47,6 +49,7 @@ from reachloop.channels.whatsapp import (
     ChannelError,
     ListReply,
     ListRow,
+    ReadReceipt,
     ReplyButton,
     SessionContent,
     SessionMessage,
@@ -63,6 +66,7 @@ from reachloop.db.models import (
     ConsentRecord,
     Contact,
     ContactMemory,
+    ConversationTurn,
     JourneyJob,
     Message,
     OptOut,
@@ -110,6 +114,7 @@ def _since(started: float) -> int:
 
 # Free-form replies are allowed for 24 hours after the person's last message.
 SERVICE_WINDOW = timedelta(hours=24)
+INBOUND_REF = "wa-in:"  # a person's WhatsApp message on the timeline: "wa-in:<provider id>"
 # A playbook step goes out free only while the window has at least this long left, so a slow
 # send never lands just after it closed.
 FREE_SEND_MARGIN = timedelta(minutes=10)
@@ -158,6 +163,8 @@ class RunnerDeps:
     clock: Callable[[], datetime]
     # None: typed messages are not answered by the model, and calls queue no follow-up turn.
     assistant: WhatsAppAssistant | None = None
+    # Tell WhatsApp we read a person's message when we answer it: blue ticks on their phone.
+    read_receipts: bool = True
 
 
 class JourneyRunner:
@@ -467,6 +474,9 @@ class JourneyRunner:
             if isinstance(prepared, Settled):
                 self._finish(row, prepared.status, prepared.result)
                 return row.result, None
+        if prepared.trigger == "message":
+            # Blue ticks and "typing..." while the model writes the answer.
+            await self._mark_read(job.workspace_id, job.contact_id, prepared.talk.own_number, typing=True)
         # What the person said, or how the call went: the input a reviewer reads first.
         turn.update(
             input=tracing.content(prepared.event),
@@ -747,6 +757,39 @@ class JourneyRunner:
             )
             self._finish(await self._job(session, job), "done", {"message_id": str(message_id)})
 
+    # --- Read receipts ------------------------------------------------------------------------
+
+    async def _mark_read(
+        self, workspace_id: uuid.UUID, contact_id: uuid.UUID, own_number: str | None, *, typing: bool
+    ) -> None:
+        """Blue ticks on the person's newest WhatsApp message, and so on every earlier one, from the
+        number they wrote to. Best effort: nothing here stops the reply."""
+        if not self._d.read_receipts:
+            return
+        async with self._d.db.tenant(workspace_id) as session:
+            ref = await session.scalar(
+                select(ConversationTurn.source_ref)
+                .where(
+                    ConversationTurn.contact_id == contact_id,
+                    ConversationTurn.channel == "whatsapp",
+                    ConversationTurn.speaker == "person",
+                    ConversationTurn.source_ref.startswith(INBOUND_REF),
+                )
+                .order_by(ConversationTurn.at.desc(), ConversationTurn.created_at.desc())
+                .limit(1)
+            )
+            if ref is None:
+                return
+            credentials = None
+            if own_number is not None:
+                own = await own_credentials(session, self._d.keyring, workspace_id)
+                if own is None or own[0].phone_number_id != own_number:
+                    return  # the number they wrote to is no longer connected
+                credentials = own[1]
+        await self._d.whatsapp.mark_read(
+            ReadReceipt(ref.removeprefix(INBOUND_REF), typing=typing, credentials=credentials)
+        )
+
     # --- Conversation replies -----------------------------------------------------------------
 
     async def _whatsapp_reply(self, job: JourneyJob) -> None:
@@ -756,6 +799,7 @@ class JourneyRunner:
         window_ends = datetime.fromisoformat(step["received_at"]) + SERVICE_WINDOW
         own_number: str | None = step.get("own_number")
         sent = 0
+        marked = False  # read receipt sent for this run
         for index, content in enumerate(contents):
             key = f"{job.idempotency_key}:{index}"
             now = self._d.clock()
@@ -813,6 +857,9 @@ class JourneyRunner:
             outbound = SessionMessage(
                 to_e164=phone, content=content, idempotency_key=key, credentials=credentials
             )
+            if not marked:
+                marked = True
+                await self._mark_read(job.workspace_id, job.contact_id, own_number, typing=False)
             try:
                 receipt = await self._d.whatsapp.send_session(outbound)
             except ChannelError as exc:

@@ -71,6 +71,7 @@ def build_runner(
         whatsapp=whatsapp or build_whatsapp_sender(settings),
         clock=clock or (lambda: datetime.now(UTC)),
         assistant=build_assistant(settings, keyring, gateway, store, cache),
+        read_receipts=settings.whatsapp_read_receipts,
     )
     return JourneyRunner(deps, concurrency=settings.worker_concurrency)
 

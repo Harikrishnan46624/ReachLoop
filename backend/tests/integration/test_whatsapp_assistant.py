@@ -86,9 +86,9 @@ class Assisted(Chat):
     def prompt(self, index: int = -1) -> str:
         return "\n".join(m.content for m in self.provider.requests[index][1])
 
-    async def post(self, name: str, text: str, *, everywhere: bool = False) -> None:
+    async def post(self, name: str, text: str, *, everywhere: bool = False) -> str:
         """A typed message in, with no worker run: for bursts. STOP reaches `everywhere` the person
-        has had messages from, other tests' workspaces included."""
+        has had messages from, other tests' workspaces included. Returns the message's id."""
         body = {
             "id": f"wamid.in.{uuid.uuid4().hex}",
             "from": PHONES[name],
@@ -100,6 +100,7 @@ class Assisted(Chat):
         posted = await self.client.post("/v1/webhooks/whatsapp", content=raw, headers=headers)
         stored = posted.json()["stored"]
         assert stored >= 1 if everywhere else stored == 1, posted.text
+        return body["id"]
 
     async def conversation(self, name: str) -> dict:
         got = await self.client.get(
@@ -257,6 +258,18 @@ async def test_a_burst_of_messages_gets_one_answer(chat):
     assert "Is there a school bus?" in chat.prompt() and "And hostel?" in chat.prompt()
     jobs = await rows(chat, JourneyJob, JourneyJob.kind == "assistant_turn")
     assert sorted(j.status for j in jobs) == ["done", "skipped"]
+
+
+async def test_the_person_sees_typing_then_blue_ticks_on_their_newest_message(chat):
+    chat.model(said("Yes, we have a hostel for girls."))
+    await chat.post(RAMESH, "Is there a hostel?")
+    newest = await chat.post(RAMESH, "For girls?")
+    await chat.runner.run_until_idle()
+
+    assert [r.content.body for r in chat.sender.replies] == ["Yes, we have a hostel for girls."]
+    # "typing..." as the turn starts, then read as the answer goes out: both on the newest message,
+    # which marks the earlier one read too. The superseded turn sends nothing.
+    assert [(r.message_id, r.typing) for r in chat.sender.reads] == [(newest, True), (newest, False)]
 
 
 # --- Rules around the model ------------------------------------------------------------------
@@ -480,6 +493,7 @@ async def test_a_counsellor_message_answers_pending_messages_so_the_assistant_do
         f"/v1/contacts/{chat.contacts[RAMESH]}/assistant", json={"paused": True}, headers=auth(chat.key)
     )
     await chat.writes(RAMESH, "Can I bring my son's report card to the visit?")
+    assert chat.sender.reads == []  # paused: grey until a counsellor answers
     await client.put(
         f"/v1/contacts/{chat.contacts[RAMESH]}/assistant", json={"paused": False}, headers=auth(chat.key)
     )
@@ -491,6 +505,7 @@ async def test_a_counsellor_message_answers_pending_messages_so_the_assistant_do
     assert sent.status_code == 200, sent.text
     await chat.runner.run_until_idle()
     assert [r.content.body for r in chat.sender.replies] == ["Yes, please bring it along."]
+    assert [(r.message_id, r.typing) for r in chat.sender.reads] == [(chat.last_in[RAMESH], False)]
     assert provider.requests == []
     async with chat.admin_db.tenant(chat.workspace_id) as session:
         assert await _pending_messages(session, chat.contacts[RAMESH], NOW + timedelta(minutes=1)) == []

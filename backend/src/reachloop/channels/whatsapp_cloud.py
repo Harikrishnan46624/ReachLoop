@@ -1,5 +1,5 @@
-"""The WhatsApp Cloud API: template and interactive sends, template and Flow submission, template
-status sync and webhook parsing.
+"""The WhatsApp Cloud API: template and interactive sends, read receipts, template and Flow
+submission, template status sync and webhook parsing.
 
 Business Solution Providers either are the Cloud API or put it behind their own host, so the
 base URL and API version are settings. Sends follow the at-most-once rule of the journey
@@ -31,6 +31,7 @@ from reachloop.channels.whatsapp import (
     LinkReply,
     ListReply,
     PlaceReply,
+    ReadReceipt,
     SendReceipt,
     SessionContent,
     SessionMessage,
@@ -213,6 +214,37 @@ class CloudApiWhatsAppSender:
             },
         )
         return SendReceipt(message_id, SESSION_PRICE_INR)
+
+    async def mark_read(self, receipt: ReadReceipt) -> bool:
+        """Blue ticks on the person's message, and "typing..." when asked. Never raises."""
+        body: dict[str, Any] = {
+            "messaging_product": "whatsapp",
+            "status": "read",
+            "message_id": receipt.message_id,
+        }
+        if receipt.typing:
+            body["typing_indicator"] = {"type": "text"}
+        try:
+            number = self._number(receipt.credentials)
+            response = await self._client.post(
+                f"{self._base}/{number.phone_number_id}/messages", json=body, headers=self._auth(number)
+            )
+        except (ChannelError, httpx.TransportError) as exc:
+            reason = exc.code if isinstance(exc, ChannelError) else type(exc).__name__
+            logger.warning(
+                "whatsapp read receipt not sent: %s",
+                reason,
+                extra={"event": "whatsapp.read_receipt_failed", "reason": reason},
+            )
+            return False
+        if response.status_code >= 400:
+            logger.warning(
+                "whatsapp read receipt refused: HTTP %s",
+                response.status_code,
+                extra={"event": "whatsapp.read_receipt_failed", "reason": f"http_{response.status_code}"},
+            )
+            return False
+        return True
 
     async def create_template(self, waba_id: str, payload: dict[str, Any]) -> SubmitResult:
         """Submit a template for approval on the platform's business account."""

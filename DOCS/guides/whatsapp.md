@@ -34,6 +34,11 @@ How ReachLoop sends WhatsApp messages, routes replies and answers parents.
   - Messages go out only between 09:00 and 21:00 IST, at most 3 to a contact in 24 hours.
   - **Free inside the service window.** If the person wrote to us in the last 24 hours, a playbook step goes out as a free session message instead of the paid template: the same words, with the quick replies as reply buttons carrying the same ids (a list when there are more than three). This needs at least 10 minutes of the window left and the same number the person wrote to; otherwise the template goes out. The step still counts towards the 3-a-day limit and records no cost line. Only templates from the library are sent this way.
 - **At most once.** A message row is written before the provider is called. If the worker dies mid-send, the message is marked `delivery_unknown` rather than sent twice.
+- **Ticks both ways.** Our messages show sent, delivered and read ticks in the console, from WhatsApp's status webhooks. The person sees blue ticks on their own messages once we answer:
+  - When an answer goes out (from the rules, the assistant or a counsellor), their newest message is marked read just before it, from the number they wrote to. This also marks every earlier message read.
+  - While the assistant writes, they also see "typing...". It clears when the answer arrives, or after 25 seconds.
+  - Messages nobody has answered stay grey. This includes the time a counsellor has paused the assistant for that person, until the counsellor replies.
+  - A receipt that fails is logged as `whatsapp.read_receipt_failed` and never holds up the reply. `REACHLOOP_WHATSAPP_READ_RECEIPTS=false` turns read receipts off.
 
 ## Templates
 
