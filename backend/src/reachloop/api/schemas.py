@@ -271,6 +271,8 @@ class ReviewIn(BaseModel):
 class TaskOut(_Out):
     id: UUID
     contact_id: UUID
+    contact_name: str | None = Field(None, description="Who the task is about, if the list gave a name.")
+    contact_phone_masked: str | None = Field(None, description="Their phone, last 4 digits shown.")
     campaign_id: UUID | None
     outcome_id: UUID | None
     kind: str

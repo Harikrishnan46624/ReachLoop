@@ -272,6 +272,8 @@ async def test_a_hot_lead_gets_a_confirmation_a_counsellor_task_and_a_reminder(
 
     # The counsellor works the task.
     [open_task] = (await client.get("/v1/tasks", headers=h)).json()
+    # The task names the person it is about, with the phone masked.
+    assert open_task["contact_name"] and open_task["contact_phone_masked"].startswith("******")
     acked = await client.post(f"/v1/tasks/{open_task['id']}/acknowledge", headers=h)
     assert acked.status_code == 200 and acked.json()["status"] == "acknowledged"
     assert (await client.post(f"/v1/tasks/{open_task['id']}/acknowledge", headers=h)).status_code == 409
