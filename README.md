@@ -286,6 +286,7 @@ Interactive OpenAPI documentation is served at `/docs`. Routes authenticate in o
 | `set-dnd` | Record a number's DND categories (development only) |
 | `whatsapp library`, `submit-templates`, `publish-flows` | Manage the platform's WhatsApp templates and Flows |
 | `costs summary`, `journey`, `export` | [Cost to serve](DOCS/guides/cost-to-serve.md) reports |
+| `logs search`, `trace`, `summary` | Search the [logs](DOCS/guides/logging.md), follow one id, summarise errors, latency and model cost |
 
 ## Security and compliance
 
@@ -348,6 +349,7 @@ backend/
 | [Data API and webhooks](DOCS/guides/data-api.md) | Scoped data keys, the change feed and signed webhooks for a workspace's own systems |
 | [Caching](DOCS/guides/caching.md) | The prompt cache and the shared, fail-open Redis knowledge-search cache |
 | [Platform admin](DOCS/guides/platform-admin.md) | Platform keys, suspending workspaces, credit, support access, platform-wide pauses and health |
+| [Logs](DOCS/guides/logging.md) | Structured logs in the `app_logs` table and JSON files, tracing a client's question by one id, summaries and analysis |
 | [Rule enforcement](DOCS/reference/rule-enforcement.md) | Every rule and where it is enforced |
 | [Decisions and known gaps](DOCS/reference/decisions-and-known-gaps.md) | Decisions to review, and the gaps before real traffic |
 | [Gate 2 reviews](DOCS/reviews/README.md) | The WhatsApp number check, the native-speaker review pack and the legal review brief |

@@ -16,13 +16,14 @@ agent's tool calls and Sarvam's result always find it.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Protocol
+from typing import Any, Protocol
 
 from sqlalchemy import exists, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,6 +46,7 @@ from reachloop.domain.calls.results import SystemOutcome
 from reachloop.domain.campaigns.spec import CampaignSpec
 from reachloop.domain.compliance.eligibility import evaluate_dial
 from reachloop.domain.compliance.windows import band_at, next_band_start
+from reachloop.observability.logs import log_context
 from reachloop.services.agent_calls import AgentCallService
 from reachloop.services.billing import balance
 from reachloop.services.calls import CallReport, CallService
@@ -289,7 +291,11 @@ class RecordingDispatcher:
         if self.fail:
             raise DispatchError("dispatch refused")
         self.jobs.append(job)
-        logger.info("recorded dial job for attempt %s (no agent started)", job.attempt_id)
+        logger.info(
+            "recorded dial job for attempt %s (no agent started)",
+            job.attempt_id,
+            extra={"event": "call.recorded_only"},
+        )
 
 
 class SarvamDispatcher:
@@ -337,6 +343,10 @@ class TickReport:
     closed_contacts: int = 0
 
 
+def _run_context(run: RunRef) -> contextlib.AbstractContextManager[dict[str, Any]]:
+    return log_context(run_id=run.run_id, workspace_id=run.workspace_id, campaign_id=run.campaign_id)
+
+
 class Dialler:
     def __init__(
         self,
@@ -371,10 +381,13 @@ class Dialler:
         report.runs = len(runs)
         active_total = 0
         for run in runs:
-            try:
-                active_total += await self._sweep(run, report)
-            except Exception:  # noqa: BLE001  one broken campaign must not stop the others
-                logger.exception("sweeping run %s failed", run.run_id)
+            with _run_context(run):
+                try:
+                    active_total += await self._sweep(run, report)
+                except Exception:  # noqa: BLE001  one broken campaign must not stop the others
+                    logger.exception(
+                        "sweeping run %s failed", run.run_id, extra={"event": "dialler.sweep_error"}
+                    )
 
         budget = min(
             self._settings.dial_starts_per_tick, self._settings.platform_max_concurrent_calls - active_total
@@ -389,16 +402,19 @@ class Dialler:
             if budget <= 0:
                 break
             share = max(1, budget // (len(running) - index))
-            try:
-                jobs = await self._plan(run, share, report)
-            except Exception:  # noqa: BLE001
-                logger.exception("planning run %s failed", run.run_id)
-                continue
-            budget -= len(jobs)
-            for job in jobs:
-                await self._dispatch(job, report)
+            with _run_context(run):
+                try:
+                    jobs = await self._plan(run, share, report)
+                except Exception:  # noqa: BLE001
+                    logger.exception(
+                        "planning run %s failed", run.run_id, extra={"event": "dialler.plan_error"}
+                    )
+                    continue
+                budget -= len(jobs)
+                for job in jobs:
+                    await self._dispatch(job, report)
         if report.dispatched or report.stale or report.paused or report.completed:
-            logger.info("dialler tick: %s", report)
+            logger.info("dialler tick: %s", report, extra={"event": "dialler.tick", **asdict(report)})
         return report
 
     async def _sweep(self, run: RunRef, report: TickReport) -> int:
@@ -572,12 +588,22 @@ class Dialler:
         report.completed += 1
 
     async def _dispatch(self, job: DialJob, report: TickReport) -> None:
+        with log_context(attempt_id=job.attempt_id, workspace_id=job.workspace_id):
+            await self._dispatch_one(job, report)
+
+    async def _dispatch_one(self, job: DialJob, report: TickReport) -> None:
         try:
             await self._dispatcher.dispatch(job)
             report.dispatched += 1
+            logger.info("call placed for attempt %s", job.attempt_id, extra={"event": "call.dispatched"})
         except DispatchError as exc:
             report.dispatch_failures += 1
-            logger.error("dispatch failed for attempt %s: %s", job.attempt_id, exc)
+            logger.error(
+                "dispatch failed for attempt %s: %s",
+                job.attempt_id,
+                exc,
+                extra={"event": "call.dispatch_failed", "reason": str(exc)},
+            )
             now = self._clock()
             async with self._db.tenant(job.workspace_id) as session:
                 await self._calls.record_result(

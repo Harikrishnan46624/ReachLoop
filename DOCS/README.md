@@ -13,6 +13,8 @@
 | [Data API and webhooks](guides/data-api.md) | Sharing a workspace's data with its own CRM or warehouse: data keys and scopes, paging, the change feed, signed webhooks, and the rules for integrators |
 | [Caching](guides/caching.md) | The prompt cache, the shared Redis knowledge-search cache, failing open, and when a semantic cache would be worth it |
 | [Platform admin](guides/platform-admin.md) | Running every workspace: platform keys, suspending, credit, keys, support access to a workspace, platform-wide pause switches and health |
+| [Language-model traces](guides/llm-tracing.md) | Langfuse, self-hosted: turning it on locally, what each trace holds (steps, tokens, cost, prompt version), why what people said stays out by default, and production |
+| [Logs](guides/logging.md) | Where each process logs (the `app_logs` table, files, console), the line and its events, answering a client's question from one id, `reachloop logs`, analysis and what never goes in a log |
 | **Reference** | |
 | [Rule enforcement](reference/rule-enforcement.md) | Every compliance, safety and data rule, and the code that enforces it |
 | [Decisions and known gaps](reference/decisions-and-known-gaps.md) | Design decisions to revisit, and what must close before real traffic |

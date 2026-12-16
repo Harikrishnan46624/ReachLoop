@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { ApiError, toApiError } from "../api/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, request, toApiError } from "../api/client";
+import { errorMessage } from "../components/feedback";
 
 describe("toApiError", () => {
   it("reads a service error with check codes", () => {
@@ -62,5 +63,26 @@ describe("toApiError", () => {
   it("falls back to a message for an unreadable body", () => {
     expect(toApiError(502, null).message).toMatch(/server had a problem/);
     expect(toApiError(401, "<html>").message).toMatch(/API key/);
+  });
+});
+
+describe("request ids", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps the server's request id on an error, and quotes it for a server fault", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: "boom" }), {
+            status: 500,
+            headers: { "Content-Type": "application/json", "X-Request-ID": "3f2a9c0d11aa4b7e9d3c5e6f7a8b9c0d" },
+          }),
+      ),
+    );
+    const error = await request("/v1/campaigns").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).requestId).toBe("3f2a9c0d11aa4b7e9d3c5e6f7a8b9c0d");
+    expect(errorMessage(error)).toMatch(/Reference: 3f2a9c0d11aa4b7e9d3c5e6f7a8b9c0d$/);
   });
 });

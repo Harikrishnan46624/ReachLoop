@@ -20,6 +20,9 @@ python -m reachloop.cli import-transcripts [--dry-run]
 python -m reachloop.cli cache ping
 python -m reachloop.cli cache stats [--days 7] [--workspace <id>]
 python -m reachloop.cli cache purge --workspace <id>
+python -m reachloop.cli logs search [--since 24h] [--level warning] [--event "llm.*"] [--contact <id>]
+python -m reachloop.cli logs trace <request, call attempt, contact, job or any other id> [--since 30d]
+python -m reachloop.cli logs summary [--since 24h] [--workspace <id>]
 
 Credits are added here, by the platform operator after payment, and never through the API: a
 workspace's own key must not be able to grant itself credit. Cost to serve is read here too: vendor
@@ -32,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import collections
 import csv
 import json
 import sys
@@ -51,6 +55,8 @@ from reachloop.config import get_settings
 from reachloop.db.models import ROLES, DndEntry, PlatformAdmin, PlatformAuditEvent
 from reachloop.db.session import Database
 from reachloop.domain.phone import normalize_phone
+from reachloop.observability import log_query
+from reachloop.observability.db_logs import asyncpg_dsn
 from reachloop.runtime import build_whatsapp_cloud
 from reachloop.security.crypto import LocalKeyWrapper, keyed_hash
 from reachloop.services import cost_analysis, language_review, platform, whatsapp_readiness
@@ -665,6 +671,149 @@ def _add_cache(commands: Any) -> None:
     purge.set_defaults(run=_cache_purge)
 
 
+# --- Logs ----------------------------------------------------------------------------------------
+
+
+def _log_query(args: argparse.Namespace, *, default_since: str) -> tuple[str | Path, log_query.Query]:
+    """Where to read (the database's address, or a log folder) and what to match."""
+    equals = {}
+    for flag, key in _LOG_ID_FLAGS.items():
+        value = getattr(args, flag, None)
+        if value:
+            equals[key] = value
+    for pair in getattr(args, "field", None) or []:
+        key, sep, value = pair.partition("=")
+        if not sep:
+            raise ValueError(f"--field takes key=value, not {pair!r}")
+        equals[key] = value
+    since = args.since or default_since
+    query = log_query.Query(
+        since=None if since == "all" else log_query.parse_time(since),
+        until=log_query.parse_time(args.until) if getattr(args, "until", None) else None,
+        min_level=getattr(args, "level", None),
+        events=getattr(args, "event", None) or [],
+        equals=equals,
+        any_id=getattr(args, "id", None),
+        text=getattr(args, "text", None),
+        processes=args.process or [],
+    )
+    settings = get_settings()
+    source = args.source or ("files" if args.dir or not settings.log_to_db else "db")
+    if source == "db":
+        # The schema owner: the application role cannot read app_logs.
+        return asyncpg_dsn(settings.admin_database_url), query
+    log_dir = args.dir or settings.log_dir
+    if not log_dir.is_dir():
+        raise SystemExit(f"No logs in {log_dir}: start a process, or give --dir.")
+    return log_dir, query
+
+
+async def _matching(args: argparse.Namespace, default_since: str) -> tuple[Any, log_query.ReadStats | None]:
+    where, query = _log_query(args, default_since=default_since)
+    if isinstance(where, str):
+        return await log_query.search_db(where, query, latest=args.limit or None), None
+    stats = log_query.ReadStats()
+    return log_query.search(where, query, stats), stats
+
+
+def _print_entries(entries: Any, args: argparse.Namespace, stats: log_query.ReadStats | None) -> None:
+    kept: collections.deque[dict[str, Any]] = collections.deque(maxlen=args.limit or None)
+    total = 0
+    for entry in entries:
+        total += 1
+        kept.append(entry)
+    for entry in kept:
+        print(json.dumps(entry, ensure_ascii=False) if args.json else log_query.format_line(entry))
+    if not args.json:
+        shown = f"the latest {len(kept)} of {total}" if len(kept) < total else f"{total}"
+        if stats is None:
+            print(f"-- {shown} matching lines, from app_logs", file=sys.stderr)
+        else:
+            note = f"; {stats.unreadable} unreadable lines skipped" if stats.unreadable else ""
+            print(f"-- {shown} matching lines, from {stats.files} files{note}", file=sys.stderr)
+
+
+async def _logs_search(args: argparse.Namespace) -> None:
+    entries, stats = await _matching(args, "24h")
+    _print_entries(entries, args, stats)
+
+
+async def _logs_trace(args: argparse.Namespace) -> None:
+    entries, stats = await _matching(args, "30d")
+    _print_entries(entries, args, stats)
+
+
+async def _logs_summary(args: argparse.Namespace) -> None:
+    where, query = _log_query(args, default_since="24h")
+    if isinstance(where, str):
+        summary = await log_query.summarise_db(where, query)
+    else:
+        summary = log_query.summarise(log_query.search(where, query))
+    print(summary.render(top=args.top))
+
+
+_LOG_ID_FLAGS = {
+    "workspace": "workspace_id",
+    "campaign": "campaign_id",
+    "contact": "contact_id",
+    "attempt": "attempt_id",
+    "request": "request_id",
+    "job": "job_id",
+}
+
+
+def _add_logs(commands: Any) -> None:
+    logs = commands.add_parser(
+        "logs", help="Search, trace and summarise the JSON Lines logs (REACHLOOP_LOG_DIR)"
+    )
+    which = logs.add_subparsers(dest="logs_command", required=True)
+
+    def common(p: argparse.ArgumentParser, since_help: str) -> None:
+        p.add_argument("--since", help=f"30m, 2h, 7d, a date or a time (UTC), or all; default {since_help}")
+        p.add_argument("--until", help="Same forms as --since")
+        p.add_argument("--process", action="append", choices=("api", "worker", "dialler"))
+        p.add_argument(
+            "--source",
+            choices=("db", "files"),
+            help="The app_logs table (the default when REACHLOOP_LOG_TO_DB is on) or the log files",
+        )
+        p.add_argument("--dir", type=Path, help="A log folder, such as a copy of a server's; reads files")
+
+    def ids(p: argparse.ArgumentParser) -> None:
+        for flag in _LOG_ID_FLAGS:
+            p.add_argument(f"--{flag}", metavar="ID")
+        p.add_argument("--field", action="append", metavar="KEY=VALUE", help="Any other field; repeat")
+
+    def output(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--json", action="store_true", help="The lines as stored, one JSON object each")
+        p.add_argument("--limit", type=int, default=200, help="Show the latest N; 0 shows all (default 200)")
+
+    search = which.add_parser("search", help="Lines matching every filter given, oldest first")
+    common(search, "24h")
+    ids(search)
+    search.add_argument("--level", choices=tuple(log_query.LEVELS), help="This level and above")
+    search.add_argument("--event", action="append", help="An event name or pattern, e.g. llm.* ; repeat")
+    search.add_argument("--text", help="Words in the message or the error")
+    output(search)
+    search.set_defaults(run=_logs_search)
+
+    trace = which.add_parser(
+        "trace", help="Everything logged about one id: a request, call attempt, contact, job, run..."
+    )
+    trace.add_argument("id")
+    common(trace, "30d")
+    output(trace)
+    trace.set_defaults(run=_logs_trace)
+
+    summary = which.add_parser(
+        "summary", help="Errors grouped, slow routes, model cost and latency, jobs, calls, WhatsApp"
+    )
+    common(summary, "24h")
+    ids(summary)
+    summary.add_argument("--top", type=int, default=15, help="Rows per table (default 15)")
+    summary.set_defaults(run=_logs_summary)
+
+
 def main(argv: list[str] | None = None) -> None:
     # Template bodies hold emoji, which a Windows console's code page cannot print.
     for stream in (sys.stdout, sys.stderr):
@@ -739,6 +888,7 @@ def main(argv: list[str] | None = None) -> None:
     _add_whatsapp(commands)
     _add_language_review(commands)
     _add_cache(commands)
+    _add_logs(commands)
 
     args = parser.parse_args(argv)
     try:

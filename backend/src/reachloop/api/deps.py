@@ -19,6 +19,7 @@ from reachloop.config import Settings
 from reachloop.db.models import ApiKey
 from reachloop.db.session import Database
 from reachloop.domain.campaigns.templates import TemplateRegistry
+from reachloop.observability.logs import bind
 from reachloop.security.agent_tokens import AgentClaims, InvalidAgentToken, verify_agent_token
 from reachloop.security.crypto import API_KEY_PREFIX, DATA_KEY_PREFIX, PLATFORM_KEY_PREFIX, hash_api_key
 from reachloop.services.agent_calls import AgentCallService
@@ -114,6 +115,8 @@ async def authenticate(
     # A suspended workspace stays readable to platform support, and to no one else.
     if row.suspended and not row.support:
         raise _SUSPENDED
+    # Every line logged for the rest of this request names the workspace and the key.
+    bind(workspace_id=row.workspace_id, api_key_id=row.api_key_id, role=row.role, support=row.support or None)
     return Principal(
         workspace_id=row.workspace_id, role=row.role, api_key_id=row.api_key_id, support=row.support
     )
@@ -199,6 +202,7 @@ async def authenticate_agent(
         raise _AGENT_UNAUTHORIZED from None
     if claims.attempt_id != attempt_id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This token is for another call attempt.")
+    bind(workspace_id=claims.workspace_id, attempt_id=claims.attempt_id, actor="agent")
     return AgentRequest(claims, c)
 
 
@@ -273,6 +277,7 @@ async def authenticate_data(
     address = request.client.host if request.client else None
     if not ip_allowed(address, list(row.allowed_cidrs or [])):
         raise ServiceError("ip_not_allowed", "This key may not be used from this address.", status=403)
+    bind(workspace_id=row.workspace_id, api_key_id=row.api_key_id, actor="data_key")
     now = c.clock()
     if row.last_used_at is None or now - row.last_used_at >= TOUCH_EVERY:
         async with c.db.tenant(row.workspace_id) as session:
@@ -343,6 +348,7 @@ async def authenticate_platform(
     address = request.client.host if request.client else None
     if not ip_allowed(address, list(row.allowed_cidrs or [])):
         raise ServiceError("ip_not_allowed", "This key may not be used from this address.", status=403)
+    bind(platform_admin_id=row.admin_id, actor="platform_admin")
     now = c.clock()
     if row.last_used_at is None or now - row.last_used_at >= TOUCH_EVERY:
         async with c.db.platform() as session:

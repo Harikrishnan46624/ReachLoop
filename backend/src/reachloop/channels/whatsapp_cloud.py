@@ -184,7 +184,11 @@ class CloudApiWhatsAppSender:
     async def send_template(self, message: TemplateMessage) -> SendReceipt:
         message_id = await self._post_message(self._number(message.credentials), self._body(message))
         logger.info(
-            "whatsapp sent to=%s template=%s id=%s", mask_e164(message.to_e164), message.template, message_id
+            "whatsapp sent to=%s template=%s id=%s",
+            mask_e164(message.to_e164),
+            message.template,
+            message_id,
+            extra={"event": "whatsapp.sent", "template": message.template, "provider_message_id": message_id},
         )
         return SendReceipt(message_id, price_inr(message.category))
 
@@ -198,7 +202,15 @@ class CloudApiWhatsAppSender:
         }
         message_id = await self._post_message(self._number(message.credentials), body)
         logger.info(
-            "whatsapp reply to=%s type=%s id=%s", mask_e164(message.to_e164), message.content.type, message_id
+            "whatsapp reply to=%s type=%s id=%s",
+            mask_e164(message.to_e164),
+            message.content.type,
+            message_id,
+            extra={
+                "event": "whatsapp.sent",
+                "message_type": message.content.type,
+                "provider_message_id": message_id,
+            },
         )
         return SendReceipt(message_id, SESSION_PRICE_INR)
 

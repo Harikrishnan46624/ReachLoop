@@ -9,6 +9,7 @@ result webhook is not signed: it carries the same token, echoed from the call's 
 from __future__ import annotations
 
 import json
+import logging
 from typing import Annotated
 from uuid import UUID
 
@@ -19,8 +20,10 @@ from reachloop.agent.contract import AgentContext, CallResult, ToolRequest, Tool
 from reachloop.api.deps import AgentRequest, Container, authenticate_agent, container
 from reachloop.channels.sarvam_voice import WEBHOOK_PATH, SarvamCallResult
 from reachloop.domain.text import strip_nul
+from reachloop.observability.logs import bind
 from reachloop.security.agent_tokens import InvalidAgentToken, verify_agent_token
 
+logger = logging.getLogger("reachloop.agent")
 router = APIRouter(prefix="/v1/agent", tags=["agent"])
 webhooks = APIRouter(tags=["webhooks"])
 
@@ -47,10 +50,20 @@ async def get_context(attempt_id: UUID, agent: Agent) -> AgentContext:
 async def call_tool(attempt_id: UUID, name: str, body: ToolRequest, agent: Agent) -> ToolResponse:
     if len(json.dumps(body.arguments, ensure_ascii=False).encode()) > MAX_ARGUMENT_BYTES:
         return ToolResponse(ok=False, error="The arguments are too long.")
+    tool = strip_nul(name)[:40]
     async with agent.session() as session:
-        return await agent.container.agent_calls.run_tool(
-            session, attempt_id, strip_nul(name)[:40], body.arguments, now=agent.now()
+        response = await agent.container.agent_calls.run_tool(
+            session, attempt_id, tool, body.arguments, now=agent.now()
         )
+    # The tool's name and whether it worked; its arguments hold what the caller said, so they stay
+    # in tool_invocations, not in the logs.
+    logger.info(
+        "agent tool %s: %s",
+        tool,
+        "ok" if response.ok else response.error,
+        extra={"event": "agent.tool", "tool": tool, "ok": response.ok, "reason": response.error},
+    )
+    return response
 
 
 @router.post("/attempts/{attempt_id}/result", response_model=ResultAccepted)
@@ -82,6 +95,18 @@ async def receive_sarvam_call_result(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "The call token is not valid.") from None
     if claims.attempt_id != attempt_id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This token is for another call attempt.")
+    bind(workspace_id=claims.workspace_id, attempt_id=attempt_id, actor="sarvam")
     async with c.db.tenant(claims.workspace_id) as session:
         attempt = await c.agent_calls.sarvam_result(session, attempt_id, payload, now=c.clock())
+        bind(campaign_id=attempt.campaign_id, contact_id=attempt.contact_id)
+        logger.info(
+            "call result for attempt %s: %s",
+            attempt.id,
+            attempt.system_outcome or "pending",
+            extra={
+                "event": "call.result",
+                "system_outcome": attempt.system_outcome,
+                "duration_s": payload.duration,
+            },
+        )
         return ResultAccepted(attempt_id=attempt.id, system_outcome=attempt.system_outcome or "")

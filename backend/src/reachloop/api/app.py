@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -30,11 +30,14 @@ from reachloop.api.phone_routes import router as phone_router
 from reachloop.api.phone_routes import webhooks as phone_webhooks
 from reachloop.api.platform_routes import router as platform_router
 from reachloop.api.post_call_routes import router as post_call_router
+from reachloop.api.request_log import RequestLog, bind_path_ids
 from reachloop.api.routes import router
 from reachloop.channels.sarvam_voice import SarvamVoiceClient
 from reachloop.config import Settings, get_settings
 from reachloop.db.session import Database
 from reachloop.domain.campaigns.templates import template_registry
+from reachloop.observability.logs import configure_logging
+from reachloop.observability.tracing import configure_tracing, shutdown_tracing
 from reachloop.runtime import (
     build_cache,
     build_embedder,
@@ -52,6 +55,7 @@ from reachloop.services.contact_imports import ContactImportService
 from reachloop.services.conversations import Conversation
 from reachloop.services.dial_facts import platform_number
 from reachloop.services.dialler import RunService, SarvamDispatcher
+from reachloop.services.holds import follow_tracing_switch
 from reachloop.services.inbound import WhatsAppInbox
 from reachloop.services.inbound_calls import InboundCallService
 from reachloop.services.knowledge import KnowledgeService
@@ -131,7 +135,13 @@ WRITE_CONFLICT = "The change conflicts with what is already stored. Reload and t
 
 def _refused(request: Request, exc: DBAPIError, status: int, code: str, message: str) -> JSONResponse:
     # The error's type only: its message quotes the values, which may be personal data.
-    logger.warning("database refused %s %s: %s", request.method, request.url.path, type(exc.orig).__name__)
+    logger.warning(
+        "database refused %s %s: %s",
+        request.method,
+        request.url.path,
+        type(exc.orig).__name__,
+        extra={"event": "db.refused", "reason": type(exc.orig).__name__, "status": status, "code": code},
+    )
     return JSONResponse(
         status_code=status, content={"error": {"code": code, "message": message, "details": []}}
     )
@@ -139,23 +149,48 @@ def _refused(request: Request, exc: DBAPIError, status: int, code: str, message:
 
 def create_app(settings: Settings | None = None, container: Container | None = None) -> FastAPI:
     resolved = container.settings if container is not None else settings or get_settings()
+    if container is None:
+        # A real process (uvicorn's factory call), not a test with its own container: its records
+        # go to the console and to var/logs/api.jsonl.
+        configure_logging(resolved, process="api")
+        configure_tracing(resolved, process="api")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.container = container or build_container(resolved)
+        # A real process follows the platform admin's tracing switch; a test's container does not.
+        stop_switch = asyncio.Event()
+        switch = (
+            asyncio.create_task(follow_tracing_switch(app.state.container.db, stop_switch))
+            if container is None
+            else None
+        )
         try:
             yield
         finally:
+            stop_switch.set()
+            if switch is not None:
+                await switch
             if app.state.container.dispatcher is not None:
                 await app.state.container.dispatcher.close()
             await app.state.container.cache.aclose()
             await app.state.container.db.dispose()
+            if container is None:
+                shutdown_tracing()
 
-    app = FastAPI(title="ReachLoop API", version=__version__, lifespan=lifespan)
-    # The last added runs first: the rate is checked before any of the body is read.
+    app = FastAPI(
+        title="ReachLoop API",
+        version=__version__,
+        lifespan=lifespan,
+        # Lines logged inside a route carry the ids in its path.
+        dependencies=[Depends(bind_path_ids)],
+    )
+    # The last added runs first: the rate is checked before any of the body is read, and the
+    # request log, outermost, gives every request its id and logs refused ones too.
     app.add_middleware(NoStore)
     app.add_middleware(BodySizeLimit, max_bytes=resolved.max_request_bytes)
     app.add_middleware(RateLimit, per_minute=resolved.rate_limit_per_minute, burst=resolved.rate_limit_burst)
+    app.add_middleware(RequestLog, slow_ms=resolved.log_slow_request_ms)
 
     @app.exception_handler(ServiceError)
     async def _service_error(_: Request, exc: ServiceError) -> JSONResponse:
@@ -227,7 +262,11 @@ def create_app(settings: Settings | None = None, container: Container | None = N
                 async with db.engine.connect() as connection:
                     await connection.execute(text("SELECT 1"))
         except (TimeoutError, OSError, DBAPIError) as exc:
-            logger.warning("readiness check failed: %s", type(exc).__name__)
+            logger.warning(
+                "readiness check failed: %s",
+                type(exc).__name__,
+                extra={"event": "health.not_ready", "reason": type(exc).__name__},
+            )
             return JSONResponse(
                 status_code=503,
                 content={

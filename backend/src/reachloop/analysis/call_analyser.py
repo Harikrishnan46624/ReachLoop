@@ -32,6 +32,7 @@ from reachloop.llm.types import (
     ModelCall,
     ModelError,
 )
+from reachloop.observability import tracing
 from reachloop.prompts import Prompt
 
 PURPOSE = "call_analysis"
@@ -162,6 +163,52 @@ class CallAnalyser:
         return Analysis(status=status, prompt_ref=self.prompt.ref, prompt_sha256=self.prompt.sha256, **values)
 
     async def analyse(
+        self,
+        spec: CampaignSpec,
+        transcript: Transcript,
+        contact: Mapping[str, Any],
+        attribution: Attribution,
+    ) -> Analysis:
+        with tracing.observe(
+            "analyse-call",
+            as_type="chain",
+            input=tracing.content({"transcript": _transcript(transcript)}),
+            version=self.prompt.ref,
+            metadata={
+                "prompt": self.prompt.ref,
+                "prompt_sha256": self.prompt.sha256,
+                "call_attempt_id": str(attribution.source_id) if attribution.source_id else None,
+                "duration_seconds": transcript.duration_seconds,
+                "opening_language": transcript.opening_language,
+                "end_reason": transcript.end_reason,
+            },
+        ) as step:
+            analysis = await self._analyse(spec, transcript, contact, attribution)
+            outcome = analysis.payload.get("outcome") if analysis.payload else None
+            step.update(
+                output={
+                    "status": analysis.status,
+                    "outcome": outcome if isinstance(outcome, str) else None,
+                    "confidence": analysis.confidence,
+                    "summary": tracing.content(analysis.payload.get("summary") if analysis.payload else None),
+                },
+                metadata={
+                    "rounds": analysis.rounds,
+                    "model": analysis.model,
+                    "schema_valid": analysis.schema_valid,
+                    "errors": len(analysis.errors),
+                    "conflicts": len(analysis.conflicts),
+                    "retryable": analysis.retryable,
+                },
+                level="ERROR"
+                if analysis.status == "failed"
+                else ("WARNING" if analysis.status == "needs_review" else None),
+                status_message=analysis.failure
+                or (f"{len(analysis.errors)} rule errors" if analysis.errors else None),
+            )
+            return analysis
+
+    async def _analyse(
         self,
         spec: CampaignSpec,
         transcript: Transcript,

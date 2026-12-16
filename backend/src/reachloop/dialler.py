@@ -22,6 +22,8 @@ from reachloop.channels.sarvam_voice import SarvamVoiceClient
 from reachloop.config import Settings, get_settings
 from reachloop.db.session import Database
 from reachloop.domain.campaigns.templates import template_registry
+from reachloop.observability.logs import configure_logging
+from reachloop.observability.tracing import configure_tracing, shutdown_tracing
 from reachloop.runtime import (
     build_cache,
     build_embedder,
@@ -35,6 +37,7 @@ from reachloop.services.agent_calls import AgentCallService
 from reachloop.services.calls import CallService
 from reachloop.services.common import KeyRing
 from reachloop.services.dialler import Dialler, Dispatcher, RecordingDispatcher, SarvamDispatcher
+from reachloop.services.holds import follow_tracing_switch
 from reachloop.services.knowledge import KnowledgeService
 from reachloop.storage.objects import LocalObjectStore
 
@@ -92,6 +95,7 @@ async def serve(settings: Settings, stop: asyncio.Event) -> None:
     cache = build_cache(settings, process="dialler")
     dialler = build_dialler(settings, db=db, dispatcher=dispatcher, cache=cache)
     logger.info("dialler started")
+    switch = asyncio.create_task(follow_tracing_switch(db, stop))
     try:
         while not stop.is_set():
             try:
@@ -101,6 +105,9 @@ async def serve(settings: Settings, stop: asyncio.Event) -> None:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), settings.dialler_poll_seconds)
     finally:
+        switch.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await switch
         if isinstance(dispatcher, SarvamDispatcher):
             await dispatcher.close()
         await cache.aclose()
@@ -109,9 +116,14 @@ async def serve(settings: Settings, stop: asyncio.Event) -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    with contextlib.suppress(KeyboardInterrupt):
-        asyncio.run(_run())
+    settings = get_settings()
+    configure_logging(settings, process="dialler")
+    configure_tracing(settings, process="dialler")
+    try:
+        with contextlib.suppress(KeyboardInterrupt):
+            asyncio.run(_run())
+    finally:
+        shutdown_tracing()
 
 
 async def _run() -> None:

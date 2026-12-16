@@ -1299,6 +1299,8 @@ class PlatformControls(Base):
     )
     calls_paused: Mapped[bool] = mapped_column(server_default=text("false"))
     whatsapp_paused: Mapped[bool] = mapped_column(server_default=text("false"))
+    # Language-model traces to Langfuse, when the environment allows them (migration 0017).
+    llm_tracing: Mapped[bool] = mapped_column(server_default=text("true"))
     reason: Mapped[str | None] = mapped_column(String(300))
     updated_at: Mapped[datetime] = _created()
     updated_by: Mapped[str | None] = mapped_column(String(100))

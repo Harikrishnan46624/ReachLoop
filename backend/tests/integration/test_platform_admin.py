@@ -11,8 +11,9 @@ from sqlalchemy.exc import DBAPIError
 
 from reachloop.db.models import JourneyJob, PlatformAdmin, PlatformAuditEvent, Workspace
 from reachloop.db.session import Database
+from reachloop.observability import tracing
 from reachloop.services import platform
-from reachloop.services.holds import RECHECK_AFTER, Holds, holds
+from reachloop.services.holds import RECHECK_AFTER, Holds, holds, tracing_switch
 from reachloop.services.journeys import _sends_whatsapp
 from tests.factories import NOW, answer
 from tests.integration import test_post_call_loop
@@ -52,8 +53,11 @@ async def controls_reset(admin_db: Database):
     yield
     async with admin_db.platform() as session:
         await session.execute(
-            text("UPDATE platform_controls SET calls_paused = false, whatsapp_paused = false")
+            text(
+                "UPDATE platform_controls SET calls_paused = false, whatsapp_paused = false, llm_tracing = true"
+            )
         )
+    tracing.set_switch(True)
 
 
 # --- Keys keep to their own routes ------------------------------------------------------------
@@ -219,6 +223,30 @@ async def test_pausing_needs_a_reason_and_is_logged(client, platform_key):
     log = (await client.get(f"{P}/audit", headers=auth(platform_key))).json()
     assert log[0]["action"] == "controls_changed"
     assert log[0]["data"]["after"] == {"calls_paused": False, "whatsapp_paused": True}
+
+
+async def test_the_tracing_switch_reaches_every_process_and_is_logged(
+    client, app_db, platform_key, new_workspace
+):
+    _, owner = await new_workspace()
+    assert (await client.get(f"{P}/tracing", headers=auth(owner))).status_code in (401, 403)
+    shown = (await client.get(f"{P}/tracing", headers=auth(platform_key))).json()
+    assert shown["switch_on"] is True
+
+    off = await client.put(f"{P}/tracing", json={"enabled": False}, headers=auth(platform_key))
+    assert off.status_code == 200
+    assert off.json()["switch_on"] is False and off.json()["active"] is False
+    # The API follows at once; the worker and dialler read it as the app role, as here.
+    assert tracing.status().switch_on is False
+    async with app_db.unscoped() as session:
+        assert await tracing_switch(session) is False
+    log = (await client.get(f"{P}/audit", headers=auth(platform_key))).json()
+    assert log[0]["action"] == "tracing_changed"
+    assert log[0]["data"] == {"before": True, "after": False}
+
+    await client.put(f"{P}/tracing", json={"enabled": True}, headers=auth(platform_key))
+    async with app_db.unscoped() as session:
+        assert await tracing_switch(session) is True
 
 
 async def test_a_suspended_workspace_s_jobs_wait_without_using_an_attempt(

@@ -237,6 +237,7 @@ class RecordingWhatsAppSender:
             mask_e164(message.to_e164),
             message.template,
             message.language,
+            extra={"event": "whatsapp.recorded", "template": message.template, "language": message.language},
         )
         return SendReceipt(f"dev-{uuid.uuid4()}", price_inr(message.category))
 
@@ -248,5 +249,6 @@ class RecordingWhatsAppSender:
             "whatsapp reply (not sent, development) to=%s type=%s",
             mask_e164(message.to_e164),
             message.content.type,
+            extra={"event": "whatsapp.recorded", "message_type": message.content.type},
         )
         return SendReceipt(f"dev-{uuid.uuid4()}", SESSION_PRICE_INR)

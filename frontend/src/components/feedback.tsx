@@ -25,6 +25,11 @@ export function ErrorBox({ error, title, className }: { error: unknown; title?: 
             ))}
           </ul>
         )}
+        {error.requestId && (
+          <p className="mt-2 text-xs opacity-75">
+            Reference <span className="font-mono select-all">{error.requestId}</span>
+          </p>
+        )}
       </Notice>
     );
   }
@@ -36,6 +41,10 @@ export function ErrorBox({ error, title, className }: { error: unknown; title?: 
 }
 
 export function errorMessage(error: unknown): string {
+  // A server fault: the reference lets support find exactly what went wrong.
+  if (error instanceof ApiError && error.status >= 500 && error.requestId) {
+    return `${error.message} Reference: ${error.requestId}`;
+  }
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
   return "An unexpected error happened.";

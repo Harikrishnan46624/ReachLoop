@@ -199,7 +199,12 @@ class SarvamVoiceClient:
             provider_attempt = str(response.json()["attempt_id"])
         except (ValueError, KeyError, TypeError) as exc:
             raise SarvamCallError("Sarvam accepted the call but returned no attempt_id") from exc
-        logger.info("Sarvam placing attempt %s as %s", context.attempt_id, provider_attempt)
+        logger.info(
+            "Sarvam placing attempt %s as %s",
+            context.attempt_id,
+            provider_attempt,
+            extra={"event": "call.provider_accepted", "provider_attempt_id": provider_attempt},
+        )
         return provider_attempt
 
 

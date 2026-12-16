@@ -11,13 +11,16 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly issues: Issue[];
+  /** The API's X-Request-ID for this request: quoted to support, it finds the request in the logs. */
+  requestId?: string;
 
-  constructor(status: number, code: string, message: string, issues: Issue[] = []) {
+  constructor(status: number, code: string, message: string, issues: Issue[] = [], requestId?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.issues = issues;
+    this.requestId = requestId;
   }
 }
 
@@ -157,7 +160,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     } catch {
       // A proxy or crash page; fall back to the status text.
     }
-    throw toApiError(response.status, parsed);
+    const error = toApiError(response.status, parsed);
+    error.requestId = response.headers.get("x-request-id") ?? undefined;
+    throw error;
   }
   if (response.status === 204) return undefined as T;
   if (options.text) return (await response.text()) as T;

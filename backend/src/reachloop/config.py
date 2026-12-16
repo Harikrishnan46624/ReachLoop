@@ -6,12 +6,13 @@ import base64
 import binascii
 import hashlib
 import hmac
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Settings files, later ones overriding earlier ones: the repository root, backend/, then the
@@ -44,6 +45,8 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         env_ignore_empty=True,
         extra="ignore",
+        # A field with an alias (the Langfuse keys) can still be set by name, as tests do.
+        validate_by_name=True,
     )
 
     env: Literal["dev", "test", "prod"] = "dev"
@@ -68,6 +71,45 @@ class Settings(BaseSettings):
     rate_limit_burst: int = Field(default=60, gt=0)
     max_import_rows: int = 50_000
     default_phone_region: str = "IN"
+
+    # Logs (reachloop.observability.logs). Each process writes JSON Lines to <log_dir>/<process>.jsonl,
+    # rolled over at midnight UTC, keeping log_retention_days older files. The console shows text,
+    # or JSON for a log platform that collects stdout. `reachloop logs` searches the files.
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_format: Literal["text", "json"] = "text"
+    log_to_file: bool = True
+    log_dir: Path = Path("var/logs")
+    log_retention_days: int = Field(default=30, ge=1, le=400)
+    # The same lines in the database table app_logs (migration 0016), written in the background
+    # through the process's own database URL. Daily partitions older than log_db_retention_days are
+    # dropped by the worker. `reachloop logs` reads the table when this is on.
+    log_to_db: bool = True
+    log_db_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_db_retention_days: int = Field(default=30, ge=1, le=400)
+    # An API request slower than this is logged as a warning, to find what made the console slow.
+    log_slow_request_ms: int = Field(default=2_000, ge=1)
+
+    # Traces of the language-model work in Langfuse (reachloop.observability.tracing). On only when
+    # langfuse_enabled is true and the base URL and both keys are set; a platform admin can then
+    # still switch it off and on again from the console (Platform > Controls & health). The keys
+    # may also be given under Langfuse's own names (LANGFUSE_PUBLIC_KEY, ...); REACHLOOP_ wins.
+    langfuse_enabled: bool = True
+    langfuse_base_url: str | None = Field(
+        default=None, validation_alias=AliasChoices("REACHLOOP_LANGFUSE_BASE_URL", "LANGFUSE_BASE_URL")
+    )
+    langfuse_public_key: str | None = Field(
+        default=None, validation_alias=AliasChoices("REACHLOOP_LANGFUSE_PUBLIC_KEY", "LANGFUSE_PUBLIC_KEY")
+    )
+    langfuse_secret_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("REACHLOOP_LANGFUSE_SECRET_KEY", "LANGFUSE_SECRET_KEY")
+    )
+    # Off: traces carry ids, models, tokens, cost, latency and status only. On: also prompts,
+    # replies, transcripts and search queries (phone numbers and emails still masked). Turn it on
+    # only where Langfuse is cleared to hold what people said.
+    langfuse_capture_content: bool = False
+    langfuse_sample_rate: float = Field(default=1.0, ge=0.0, le=1.0)
+    # Langfuse shows cost in US dollars; usage rows keep the exact rupee figure. Approximate.
+    langfuse_inr_per_usd: Decimal = Field(default=Decimal("88"), gt=0)
 
     # Language models. Without a key the analyser has no provider: each connected call is retried
     # a few times, then waits in the human review queue.

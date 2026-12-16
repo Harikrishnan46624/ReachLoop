@@ -16,11 +16,15 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import text
+
 from reachloop.cache import Cache
 from reachloop.channels.whatsapp import WhatsAppSender
 from reachloop.config import Settings, get_settings
 from reachloop.db.session import Database
 from reachloop.llm.gateway import ModelGateway
+from reachloop.observability.logs import configure_logging
+from reachloop.observability.tracing import configure_tracing, shutdown_tracing
 from reachloop.runtime import (
     build_analyser,
     build_assistant,
@@ -32,6 +36,7 @@ from reachloop.runtime import (
 from reachloop.security.crypto import LocalKeyWrapper
 from reachloop.services.calls import CallService
 from reachloop.services.common import KeyRing
+from reachloop.services.holds import follow_tracing_switch
 from reachloop.services.journeys import JourneyRunner, RunnerDeps
 from reachloop.services.webhooks import DeliveryRunner, WebhookSender
 from reachloop.storage.objects import LocalObjectStore
@@ -39,6 +44,8 @@ from reachloop.storage.objects import LocalObjectStore
 logger = logging.getLogger("reachloop.worker")
 # How often old data events (and their deliveries) are removed.
 PRUNE_EVERY_SECONDS = 3600
+# Daily log partitions created ahead of time, so a stopped worker does not stop log writing.
+LOG_DAYS_AHEAD = 7
 
 
 def build_runner(
@@ -81,13 +88,31 @@ def build_deliveries(settings: Settings, db: Database) -> DeliveryRunner:
     )
 
 
+async def maintain_app_logs(db: Database, retention_days: int) -> None:
+    """Create the coming days' log partitions and drop those past the retention."""
+    try:
+        async with db.unscoped() as session:
+            done = (
+                await session.execute(
+                    text("SELECT maintain_app_logs(:days, :ahead)"),
+                    {"days": retention_days, "ahead": LOG_DAYS_AHEAD},
+                )
+            ).scalar_one()
+    except Exception:  # noqa: BLE001  log upkeep must never stop the journeys
+        logger.exception("log partition upkeep failed", extra={"event": "logs.maintain_error"})
+        return
+    if done.get("created") or done.get("dropped") or done.get("pruned_default_rows"):
+        logger.info("log partitions: %s", done, extra={"event": "logs.maintained", **done})
+
+
 async def serve(settings: Settings, stop: asyncio.Event) -> None:
     db = Database(settings.database_url)
     cache = build_cache(settings, process="worker")
     runner = build_runner(settings, db=db, cache=cache)
     deliveries = build_deliveries(settings, db)
-    next_prune = 0.0
+    next_prune = next_log_upkeep = 0.0
     logger.info("journey worker started")
+    switch = asyncio.create_task(follow_tracing_switch(db, stop))
     try:
         while not stop.is_set():
             ran = 0
@@ -104,19 +129,30 @@ async def serve(settings: Settings, stop: asyncio.Event) -> None:
                     next_prune = time.monotonic() + PRUNE_EVERY_SECONDS
             except Exception:  # noqa: BLE001  webhooks must not stop the journeys
                 logger.exception("webhook deliveries failed; retrying")
+            if settings.log_to_db and time.monotonic() >= next_log_upkeep:
+                await maintain_app_logs(db, settings.log_db_retention_days)
+                next_log_upkeep = time.monotonic() + PRUNE_EVERY_SECONDS
             if ran == 0:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), settings.worker_poll_seconds)
     finally:
+        switch.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await switch
         await cache.aclose()
         await db.dispose()
         logger.info("journey worker stopped")
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    with contextlib.suppress(KeyboardInterrupt):
-        asyncio.run(_run())
+    settings = get_settings()
+    configure_logging(settings, process="worker")
+    configure_tracing(settings, process="worker")
+    try:
+        with contextlib.suppress(KeyboardInterrupt):
+            asyncio.run(_run())
+    finally:
+        shutdown_tracing()
 
 
 async def _run() -> None:

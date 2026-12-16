@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { request, setApiKey, setPlatformKey } from "../api/client";
-import type { PlatformOverview, PlatformWorkspaceDetail, SupportAccess } from "../api/platform";
+import type { PlatformOverview, PlatformWorkspaceDetail, SupportAccess, Tracing } from "../api/platform";
 import { SessionProvider } from "../auth/session";
 import { ToastProvider } from "../components/feedback";
 import { routes } from "../router";
@@ -185,5 +185,64 @@ describe("Platform admin", () => {
     expect(await screen.findByRole("button", { name: "Open as owner" })).toBeInTheDocument();
     expect(calls.some((c) => c.key === "POST /v1/platform/workspaces/w1/keys/k9/revoke")).toBe(true);
     expect(sessionStorage.getItem("reachloop.api_key")).toBeNull();
+  });
+
+  it("switches language-model tracing off and on from Controls & health", async () => {
+    sessionStorage.setItem("reachloop.platform_key", PLATFORM_KEY);
+    let tracing: Tracing = {
+      enabled_in_env: true,
+      configured: true,
+      host: "us.cloud.langfuse.com",
+      capture_content: false,
+      switch_on: true,
+      active: true,
+      updated_at: "2026-12-16T10:00:00Z",
+      updated_by: null,
+    };
+    const calls = serve({
+      "GET /v1/platform/me": () => ({ id: "a1", name: "Asha" }),
+      "GET /v1/platform/overview": () => OVERVIEW,
+      "GET /v1/platform/health": () => OVERVIEW.health,
+      "GET /v1/platform/tracing": () => tracing,
+      "PUT /v1/platform/tracing": (init) => {
+        const enabled = (JSON.parse(init?.body as string) as { enabled: boolean }).enabled;
+        tracing = { ...tracing, switch_on: enabled, active: enabled };
+        return tracing;
+      },
+    });
+    const user = userEvent.setup();
+    renderApp("/platform/controls");
+
+    expect(
+      await screen.findByText(/Sending to us\.cloud\.langfuse\.com: .*Never what people said\./),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Switch off" }));
+    expect(await screen.findByRole("button", { name: "Switch on" })).toBeInTheDocument();
+    expect(screen.getByText(/Switched off here/)).toBeInTheDocument();
+    expect(calls.find((c) => c.key === "PUT /v1/platform/tracing")?.body).toEqual({ enabled: false });
+  });
+
+  it("offers no tracing switch when the servers' settings turn Langfuse off", async () => {
+    sessionStorage.setItem("reachloop.platform_key", PLATFORM_KEY);
+    serve({
+      "GET /v1/platform/me": () => ({ id: "a1", name: "Asha" }),
+      "GET /v1/platform/overview": () => OVERVIEW,
+      "GET /v1/platform/health": () => OVERVIEW.health,
+      "GET /v1/platform/tracing": (): Tracing => ({
+        enabled_in_env: false,
+        configured: true,
+        host: "us.cloud.langfuse.com",
+        capture_content: false,
+        switch_on: true,
+        active: false,
+        updated_at: "2026-12-16T10:00:00Z",
+        updated_by: null,
+      }),
+    });
+    renderApp("/platform/controls");
+
+    expect(await screen.findByText(/REACHLOOP_LANGFUSE_ENABLED=false/)).toBeInTheDocument();
+    expect(screen.getByText("Not available")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Switch (on|off)/ })).not.toBeInTheDocument();
   });
 });

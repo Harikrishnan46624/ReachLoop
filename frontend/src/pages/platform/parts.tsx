@@ -2,10 +2,10 @@
 // dialog that opens a workspace as its owner for a limited time.
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { MessageCircle, PhoneCall, ShieldAlert } from "lucide-react";
+import { Activity, MessageCircle, PhoneCall, ShieldAlert } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { platformApi, platformKeys, type Controls, type Health } from "../../api/platform";
+import { platformApi, platformKeys, type Controls, type Health, type Tracing } from "../../api/platform";
 import type { UUID } from "../../api/types";
 import { useSession } from "../../auth/session";
 import { ErrorBox, useToast } from "../../components/feedback";
@@ -44,6 +44,77 @@ export function platformActor(ref: string, adminName?: string | null): string {
   if (adminName) return adminName;
   if (ref === "system:operator-cli") return "Command line";
   return actorName(ref);
+}
+
+// --- Language-model tracing --------------------------------------------------------------------
+
+/** Why traces are or are not being sent, in words. */
+function tracingText(tracing: Tracing): string {
+  if (!tracing.enabled_in_env)
+    return "Off in the servers' settings (REACHLOOP_LANGFUSE_ENABLED=false). Change it there.";
+  if (!tracing.configured) return "Not set up: the servers have no Langfuse address and keys.";
+  if (!tracing.switch_on) return "Switched off here. Calls and chats run as usual; nothing goes to Langfuse.";
+  const what = tracing.capture_content
+    ? "every model request, with its prompt and reply."
+    : "every model request's model, tokens, cost, time and errors. Never what people said.";
+  return `Sending to ${tracing.host ?? "Langfuse"}: ${what}`;
+}
+
+export function TracingPanel({ tracing }: { tracing: Tracing }) {
+  const refresh = useRefreshPlatform();
+  const toast = useToast();
+  const change = useMutation({
+    mutationFn: (enabled: boolean) => platformApi.setTracing(enabled),
+    onSuccess: (_, enabled) => {
+      void refresh();
+      toast(enabled ? "Tracing switched on." : "Tracing switched off.");
+    },
+  });
+  const allowed = tracing.enabled_in_env && tracing.configured;
+
+  return (
+    <Card>
+      <CardHeader
+        title="Language-model tracing"
+        description="Traces of the AI's work in Langfuse, for debugging prompts and watching model cost. The worker follows a change within half a minute; no restart."
+      />
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="mt-0.5 text-muted [&>svg]:size-5" aria-hidden>
+            <Activity />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-sm font-medium text-ink">
+              Langfuse
+              {tracing.active ? (
+                <Badge tone="green">On</Badge>
+              ) : allowed ? (
+                <Badge tone="amber">Off</Badge>
+              ) : (
+                <Badge tone="gray">Not available</Badge>
+              )}
+            </div>
+            <p className="mt-0.5 text-sm text-muted">{tracingText(tracing)}</p>
+          </div>
+        </div>
+        {allowed &&
+          (tracing.switch_on ? (
+            <Button onClick={() => change.mutate(false)} loading={change.isPending}>
+              Switch off
+            </Button>
+          ) : (
+            <Button variant="primary" onClick={() => change.mutate(true)} loading={change.isPending}>
+              Switch on
+            </Button>
+          ))}
+      </div>
+      {change.error ? (
+        <CardBody>
+          <ErrorBox error={change.error} />
+        </CardBody>
+      ) : null}
+    </Card>
+  );
 }
 
 // --- Platform-wide switches ---------------------------------------------------------------------
