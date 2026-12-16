@@ -18,10 +18,13 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Select, and_, case, false, func, literal, or_, select
+from sqlalchemy import ColumnElement, Select, Subquery, and_, case, false, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.db.models import (
@@ -37,6 +40,8 @@ from reachloop.db.models import (
     VisitBooking,
     VisitSlot,
 )
+from reachloop.domain.heavy_use import WINDOWS, Activity, over_limits
+from reachloop.services.billing import PAISA
 from reachloop.services.calls import masked_from_last4
 from reachloop.services.common import not_found
 
@@ -72,7 +77,54 @@ def _escape_like(text: str) -> str:
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _journeys(campaign_id: uuid.UUID | None, q: str | None) -> Select[Any]:
+def _activity(now: datetime) -> tuple[Subquery, Subquery]:
+    """Per contact, the calls they made to the line and the WhatsApp messages they wrote, counted
+    in each heavy-use window (see domain/heavy_use.py)."""
+    longest = now - timedelta(hours=max(w.hours for w in WINDOWS))
+    started = func.coalesce(CallAttempt.started_at, CallAttempt.created_at)
+    call_columns: list[Any] = []
+    message_columns: list[Any] = []
+    for w in WINDOWS:
+        since = now - timedelta(hours=w.hours)
+        call_columns += [
+            func.count().filter(started >= since).label(f"calls_in_{w.key}"),
+            func.coalesce(func.sum(CallAttempt.duration_seconds).filter(started >= since), 0).label(
+                f"call_seconds_{w.key}"
+            ),
+        ]
+        message_columns.append(func.count().filter(ConversationTurn.at >= since).label(f"messages_{w.key}"))
+    calls_in = (
+        select(CallAttempt.contact_id, *call_columns)
+        .where(CallAttempt.direction == "inbound", started >= longest)
+        .group_by(CallAttempt.contact_id)
+        .subquery("calls_in")
+    )
+    wrote = (
+        select(ConversationTurn.contact_id, *message_columns)
+        .where(
+            ConversationTurn.speaker == "person",
+            ConversationTurn.channel == "whatsapp",
+            ConversationTurn.at >= longest,
+        )
+        .group_by(ConversationTurn.contact_id)
+        .subquery("wrote")
+    )
+    return calls_in, wrote
+
+
+def _heavy(calls_in: Subquery, wrote: Subquery) -> ColumnElement[bool]:
+    """True when any measure reached its limit in any window."""
+    clauses = []
+    for w in WINDOWS:
+        clauses += [
+            func.coalesce(calls_in.c[f"calls_in_{w.key}"], 0) >= w.calls_in,
+            func.coalesce(calls_in.c[f"call_seconds_{w.key}"], 0) >= w.call_minutes * 60,
+            func.coalesce(wrote.c[f"messages_{w.key}"], 0) >= w.messages,
+        ]
+    return or_(*clauses)
+
+
+def _journeys(campaign_id: uuid.UUID | None, q: str | None, now: datetime) -> Select[Any]:
     """One row per contact in a campaign, with the counts its stage is worked out from."""
     call_scope = [CallAttempt.campaign_id == campaign_id] if campaign_id else []
     calls = (
@@ -164,6 +216,7 @@ def _journeys(campaign_id: uuid.UUID | None, q: str | None) -> Select[Any]:
     last_activity = func.greatest(
         CampaignContact.created_at, calls.c.last_call_at, messages.c.last_message_at, turns.c.last_turn_at
     )
+    calls_in, wrote = _activity(now)
     on_link = lambda sub: and_(  # noqa: E731
         sub.c.contact_id == CampaignContact.contact_id, sub.c.campaign_id == CampaignContact.campaign_id
     )
@@ -192,6 +245,7 @@ def _journeys(campaign_id: uuid.UUID | None, q: str | None) -> Select[Any]:
             func.coalesce(tasks.c.open_tasks, 0).label("open_tasks"),
             stage.label("stage"),
             last_activity.label("last_activity_at"),
+            _heavy(calls_in, wrote).label("heavy_use"),
         )
         .select_from(CampaignContact)
         .join(Contact, Contact.id == CampaignContact.contact_id)
@@ -201,6 +255,8 @@ def _journeys(campaign_id: uuid.UUID | None, q: str | None) -> Select[Any]:
         .outerjoin(messages, on_link(messages))
         .outerjoin(turns, turns.c.contact_id == CampaignContact.contact_id)
         .outerjoin(tasks, tasks.c.contact_id == CampaignContact.contact_id)
+        .outerjoin(calls_in, calls_in.c.contact_id == CampaignContact.contact_id)
+        .outerjoin(wrote, wrote.c.contact_id == CampaignContact.contact_id)
     )
     if campaign_id:
         query = query.where(CampaignContact.campaign_id == campaign_id)
@@ -222,22 +278,28 @@ async def list_journeys(
     *,
     campaign_id: uuid.UUID | None,
     stage: str | None,
+    heavy_use: bool = False,
     q: str | None,
     limit: int,
     offset: int,
-) -> tuple[Page, dict[str, int]]:
-    """A page of journeys, most recent activity first, and how many sit at each stage.
+    now: datetime,
+) -> tuple[Page, dict[str, int], int]:
+    """A page of journeys, most recent activity first, how many sit at each stage, and how many
+    are heavy users.
 
-    The stage counts follow the campaign and search filters but not the stage filter, so they can
-    be shown as the choices that filter offers.
+    The counts follow the campaign and search filters but not the stage or heavy-use filters, so
+    they can be shown as the choices those filters offer.
     """
-    journeys = _journeys(campaign_id, q).subquery("journeys")
+    journeys = _journeys(campaign_id, q, now).subquery("journeys")
     counts = {key: 0 for key in STAGES}
     for key, n in (
         await session.execute(select(journeys.c.stage, func.count()).group_by(journeys.c.stage))
     ).all():
         counts[key] = int(n)
-    where = [journeys.c.stage == stage] if stage else []
+    heavy_count = await session.scalar(select(func.count()).select_from(journeys).where(journeys.c.heavy_use))
+    where: list[Any] = [journeys.c.stage == stage] if stage else []
+    if heavy_use:
+        where.append(journeys.c.heavy_use)
     total = await session.scalar(select(func.count()).select_from(journeys).where(*where))
     rows = (
         await session.execute(
@@ -248,13 +310,13 @@ async def list_journeys(
             .offset(offset)
         )
     ).all()
-    return Page([_journey_row(r) for r in rows], int(total or 0)), counts
+    return Page([_journey_row(r) for r in rows], int(total or 0)), counts, int(heavy_count or 0)
 
 
 # --- One person ------------------------------------------------------------------------------
 
 
-async def contact_journey(session: AsyncSession, contact_id: uuid.UUID) -> dict[str, Any]:
+async def contact_journey(session: AsyncSession, contact_id: uuid.UUID, *, now: datetime) -> dict[str, Any]:
     """Everything that happened to one contact, across campaigns: no message text, only facts."""
     contact = await session.get(Contact, contact_id)
     if contact is None:
@@ -264,7 +326,7 @@ async def contact_journey(session: AsyncSession, contact_id: uuid.UUID) -> dict[
         _journey_row(r)
         for r in (
             await session.execute(
-                _journeys(None, None)
+                _journeys(None, None, now)
                 .where(CampaignContact.contact_id == contact_id)
                 .order_by(CampaignContact.created_at)
             )
@@ -298,6 +360,8 @@ async def contact_journey(session: AsyncSession, contact_id: uuid.UUID) -> dict[
     ).all()
 
     return {
+        "costs": _costs([attempt for attempt, *_ in calls], messages),
+        "usage": await _usage(session, contact_id, now),
         "contact": {
             "id": contact.id,
             "name": contact.name,
@@ -324,6 +388,7 @@ async def contact_journey(session: AsyncSession, contact_id: uuid.UUID) -> dict[
                 "answered_at": attempt.answered_at,
                 "ended_at": attempt.ended_at,
                 "duration_seconds": attempt.duration_seconds,
+                "cost_inr": attempt.cost_inr,
                 "has_transcript": turn_count is not None,
                 "turn_count": turn_count,
                 "opening_language": language,
@@ -340,6 +405,7 @@ async def contact_journey(session: AsyncSession, contact_id: uuid.UUID) -> dict[
                 "language": m.template_language,
                 "status": m.status,
                 "error": m.error,
+                "cost_inr": m.cost_inr,
                 "created_at": m.created_at,
                 "sent_at": m.sent_at,
                 "delivered_at": m.delivered_at,
@@ -375,6 +441,60 @@ async def contact_journey(session: AsyncSession, contact_id: uuid.UUID) -> dict[
             }
             for booking, slot in visits
         ],
+    }
+
+
+async def _usage(session: AsyncSession, contact_id: uuid.UUID, now: datetime) -> dict[str, Any]:
+    """The calls and messages this person started in each window, and whether any is heavy."""
+    calls_in, wrote = _activity(now)
+    called = (
+        (await session.execute(select(calls_in).where(calls_in.c.contact_id == contact_id)))
+        .mappings()
+        .first()
+    )
+    written = (
+        (await session.execute(select(wrote).where(wrote.c.contact_id == contact_id))).mappings().first()
+    )
+    out: dict[str, Any] = {"heavy": False}
+    for w in WINDOWS:
+        activity = Activity(
+            calls_in=int(called[f"calls_in_{w.key}"]) if called else 0,
+            call_seconds=int(called[f"call_seconds_{w.key}"]) if called else 0,
+            messages=int(written[f"messages_{w.key}"]) if written else 0,
+        )
+        over = over_limits(w, activity)
+        out["heavy"] = out["heavy"] or bool(over)
+        out[w.key] = {
+            "hours": w.hours,
+            "calls_in": activity.calls_in,
+            "call_seconds": activity.call_seconds,
+            "messages": activity.messages,
+            "over": over,
+            "limits": {"calls_in": w.calls_in, "call_minutes": w.call_minutes, "messages": w.messages},
+        }
+    return out
+
+
+def _costs(attempts: Sequence[CallAttempt], messages: Sequence[Message]) -> dict[str, Any]:
+    """What the workspace was charged for this person, the same figures as a campaign's spend.
+
+    A call is charged for its connected time and a template message at its category's price; an
+    unanswered call, a failed message and a reply inside the service window cost nothing.
+    """
+    charged_calls = [a for a in attempts if a.cost_inr]
+    sent = [m for m in messages if m.status != "failed"]
+    paid = [m for m in sent if m.cost_inr]
+    calls_inr = sum((a.cost_inr for a in charged_calls if a.cost_inr), Decimal(0)).quantize(PAISA)
+    whatsapp_inr = sum((m.cost_inr for m in paid if m.cost_inr), Decimal(0)).quantize(PAISA)
+    return {
+        "total_inr": calls_inr + whatsapp_inr,
+        "calls_inr": calls_inr,
+        "whatsapp_inr": whatsapp_inr,
+        "calls": len(attempts),
+        "calls_charged": len(charged_calls),
+        "connected_seconds": sum(a.duration_seconds or 0 for a in charged_calls),
+        "messages": len(sent),
+        "messages_charged": len(paid),
     }
 
 

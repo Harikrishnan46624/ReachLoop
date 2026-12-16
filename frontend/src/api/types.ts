@@ -560,12 +560,16 @@ export interface JourneyRow {
   open_tasks: number;
   stage: JourneyStage;
   last_activity_at: Timestamp;
+  /** Their own calls to the line or WhatsApp messages reached a heavy-use limit. */
+  heavy_use: boolean;
 }
 
 export interface JourneyPage {
   items: JourneyRow[];
   total: number;
   stage_counts: Record<JourneyStage, number>;
+  /** Rows marked heavy use, under the campaign and search filters only. */
+  heavy_use_count: number;
 }
 
 export interface ContactInfo {
@@ -603,6 +607,8 @@ export interface JourneyCall {
   answered_at: Timestamp | null;
   ended_at: Timestamp | null;
   duration_seconds: number | null;
+  /** What the workspace was charged: null until the call ends, unanswered calls are free. */
+  cost_inr: Money | null;
   has_transcript: boolean;
   turn_count: number | null;
   opening_language: string | null;
@@ -619,11 +625,25 @@ export interface JourneyMessage {
   language: string | null;
   status: MessageStatus;
   error: string | null;
+  /** What the workspace was charged; replies inside the service window are free. */
+  cost_inr: Money | null;
   created_at: Timestamp;
   sent_at: Timestamp | null;
   delivered_at: Timestamp | null;
   read_at: Timestamp | null;
   replied_at: Timestamp | null;
+}
+
+/** What the workspace was charged for one person, across all their campaigns. */
+export interface JourneyCosts {
+  total_inr: Money;
+  calls_inr: Money;
+  whatsapp_inr: Money;
+  calls: number;
+  calls_charged: number;
+  connected_seconds: number;
+  messages: number;
+  messages_charged: number;
 }
 
 export interface JourneyTask {
@@ -650,8 +670,28 @@ export interface JourneyVisit {
 }
 
 /** Everything that happened to one contact: facts only, no message text. */
+export type UsageMeasure = "calls_in" | "call_minutes" | "messages";
+
+/** What a person started in one window: calls to the line and WhatsApp messages they wrote. */
+export interface UsageWindow {
+  hours: number;
+  calls_in: number;
+  call_seconds: number;
+  messages: number;
+  over: UsageMeasure[];
+  limits: { calls_in: number; call_minutes: number; messages: number };
+}
+
+export interface HeavyUse {
+  heavy: boolean;
+  last_24h: UsageWindow;
+  last_7d: UsageWindow;
+}
+
 export interface ContactJourney {
   contact: ContactInfo;
+  costs: JourneyCosts;
+  usage: HeavyUse;
   journeys: JourneyRow[];
   calls: JourneyCall[];
   messages: JourneyMessage[];
@@ -725,6 +765,7 @@ export interface CallPage {
 export interface ContactFilters {
   campaign_id?: UUID;
   stage?: JourneyStage;
+  heavy_use?: boolean;
   q?: string;
   limit?: number;
   offset?: number;

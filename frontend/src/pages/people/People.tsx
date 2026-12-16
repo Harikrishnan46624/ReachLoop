@@ -1,7 +1,7 @@
 // People: everyone in a campaign and the step each has reached, beside one person's whole journey.
 // The list's filters live in the address, so a view can be shared and Back returns to it.
 
-import { ChevronLeft, ChevronRight, Search, Users } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, TriangleAlert, Users } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
 import { isForbidden, useCampaigns, useContacts } from "../../api/queries";
@@ -69,6 +69,7 @@ function PersonRow({ row, selected, search }: { row: JourneyRow; selected: boole
             <span className="text-xs font-medium text-ink-2">{stage.label}</span>
           </span>
           <span className="flex items-center gap-1">
+            {row.heavy_use && <Badge tone="red">Heavy use</Badge>}
             {row.opted_out && <Badge tone="red">Opted out</Badge>}
             {row.latest_outcome && <Badge tone="gray">{humanize(row.latest_outcome)}</Badge>}
           </span>
@@ -97,6 +98,7 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
   const stageParam = params.get("stage");
   const stage = isStage(stageParam) ? stageParam : undefined;
   const campaignId = params.get("campaign") ?? undefined;
+  const heavy = params.get("heavy") === "1";
   const offset = Math.max(0, Number(params.get("from") ?? 0) || 0);
   const q = params.get("q") ?? "";
   const [typed, setTyped] = useState(q);
@@ -125,7 +127,15 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
     return () => clearTimeout(timer);
   }, [typed, q]);
 
-  const people = useContacts({ campaign_id: campaignId, stage, q: q || undefined, limit: PAGE, offset });
+  const people = useContacts({
+    campaign_id: campaignId,
+    stage,
+    heavy_use: heavy || undefined,
+    q: q || undefined,
+    limit: PAGE,
+    offset,
+  });
+  const heavyCount = people.data?.heavy_use_count ?? 0;
   const data = people.data;
   const total = data ? Object.values(data.stage_counts).reduce((a, b) => a + b, 0) : 0;
 
@@ -184,6 +194,18 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
             />
           ))}
         </div>
+        {(heavyCount > 0 || heavy) && (
+          <div role="group" aria-label="Warnings">
+            <StageChip
+              label="Heavy use"
+              title="People whose own calls to your line or WhatsApp messages to the assistant reached a limit"
+              count={heavyCount}
+              active={heavy}
+              warn
+              onClick={() => set({ heavy: heavy ? undefined : "1", from: undefined })}
+            />
+          </div>
+        )}
       </div>
 
       <div className={cn("min-h-0 flex-1 overflow-y-auto", people.isPlaceholderData && "opacity-60")}>
@@ -207,8 +229,8 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
             ))}
           </ul>
         ) : (
-          <EmptyState icon={<Users />} title={q || stage ? "Nobody matches" : "No people yet"}>
-            {q || stage
+          <EmptyState icon={<Users />} title={q || stage || heavy ? "Nobody matches" : "No people yet"}>
+            {q || stage || heavy
               ? "Try another name, the last four digits of the number, or a different step."
               : "People appear here when a contact list is imported into a campaign."}
           </EmptyState>
@@ -271,14 +293,18 @@ function StageChip({
   title,
   count,
   active,
+  warn = false,
   onClick,
 }: {
   label: string;
   title?: string;
   count: number;
   active: boolean;
+  /** A warning rather than a step: tinted red while it has people in it. */
+  warn?: boolean;
   onClick: () => void;
 }) {
+  const alarm = warn && count > 0 && !active;
   return (
     <button
       type="button"
@@ -290,11 +316,16 @@ function StageChip({
         "ring-1 ring-inset transition-colors duration-(--dur-micro)",
         active
           ? "bg-accent text-accent-ink ring-accent"
-          : "bg-paper text-ink-2 ring-rule hover:bg-paper-2 hover:text-ink active:bg-paper-3",
+          : alarm
+            ? "bg-error-soft text-error ring-error/30 hover:ring-error/60"
+            : "bg-paper text-ink-2 ring-rule hover:bg-paper-2 hover:text-ink active:bg-paper-3",
       )}
     >
+      {warn && <TriangleAlert className="size-3" aria-hidden />}
       {label}
-      <span className={cn("tabular-nums", active ? "text-accent-ink/80" : "text-muted")}>{formatCount(count)}</span>
+      <span className={cn("tabular-nums", active ? "text-accent-ink/80" : alarm ? "text-error" : "text-muted")}>
+        {formatCount(count)}
+      </span>
     </button>
   );
 }

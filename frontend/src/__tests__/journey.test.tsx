@@ -33,7 +33,10 @@ const ROW: JourneyRow = {
   open_tasks: 1,
   stage: "replied",
   last_activity_at: "2026-12-08T06:00:00Z",
+  heavy_use: false,
 };
+
+const QUIET = { calls_in: 0, call_seconds: 0, messages: 0, over: [] };
 
 const JOURNEY: ContactJourney = {
   contact: {
@@ -49,6 +52,21 @@ const JOURNEY: ContactJourney = {
     invalid_reason: null,
     created_at: "2026-12-07T04:00:00Z",
   },
+  costs: {
+    total_inr: "12.62",
+    calls_inr: "12.50",
+    whatsapp_inr: "0.12",
+    calls: 2,
+    calls_charged: 1,
+    connected_seconds: 150,
+    messages: 1,
+    messages_charged: 1,
+  },
+  usage: {
+    heavy: false,
+    last_24h: { ...QUIET, hours: 24, limits: { calls_in: 3, call_minutes: 15, messages: 30 } },
+    last_7d: { ...QUIET, hours: 168, limits: { calls_in: 10, call_minutes: 45, messages: 100 } },
+  },
   journeys: [ROW],
   calls: [
     {
@@ -62,6 +80,7 @@ const JOURNEY: ContactJourney = {
       answered_at: null,
       ended_at: "2026-12-07T05:00:40Z",
       duration_seconds: null,
+      cost_inr: null,
       has_transcript: false,
       turn_count: null,
       opening_language: null,
@@ -78,6 +97,7 @@ const JOURNEY: ContactJourney = {
       answered_at: "2026-12-08T05:30:05Z",
       ended_at: "2026-12-08T05:32:35Z",
       duration_seconds: 150,
+      cost_inr: "12.50",
       has_transcript: true,
       turn_count: 2,
       opening_language: "en-IN",
@@ -101,6 +121,7 @@ const JOURNEY: ContactJourney = {
       language: "en-IN",
       status: "read",
       error: null,
+      cost_inr: "0.115",
       created_at: "2026-12-08T05:35:00Z",
       sent_at: "2026-12-08T05:35:00Z",
       delivered_at: "2026-12-08T05:35:02Z",
@@ -115,6 +136,7 @@ const JOURNEY: ContactJourney = {
       language: "en-IN",
       status: "failed",
       error: "template_paused",
+      cost_inr: null,
       created_at: "2026-12-08T05:36:00Z",
       sent_at: null,
       delivered_at: null,
@@ -290,6 +312,7 @@ const PAGE: JourneyPage = {
   items: [ROW, { ...ROW, contact_id: "p2", name: "Leela Menon", phone_masked: "******0002", stage: "called" }],
   total: 2,
   stage_counts: { new: 3, called: 1, reached: 0, messaged: 0, replied: 1, visit_booked: 0 },
+  heavy_use_count: 0,
 };
 
 function renderPeople(path: string) {
@@ -355,6 +378,14 @@ describe("People screen", () => {
     expect(screen.getByText("Wants to visit on Saturday with his wife.")).toBeTruthy();
     expect(screen.getByText("Remind them the day before")).toBeTruthy();
 
+    // What this person cost: calls, WhatsApp and the total, with what was charged.
+    const cost = screen.getByRole("heading", { name: "Cost" }).closest("section")!;
+    expect(within(cost).getByText("₹12.50")).toBeTruthy();
+    expect(within(cost).getByText("₹0.12")).toBeTruthy();
+    expect(within(cost).getByText("₹12.62")).toBeTruthy();
+    expect(within(cost).getByText("1 of 2 calls charged · 2 min 30 s")).toBeTruthy();
+    expect(within(cost).getByText("1 of 1 message charged")).toBeTruthy();
+
     // Transcripts are audited, so one loads only when asked for.
     expect(requested.some((r) => r.includes("/transcript"))).toBe(false);
     await user.click(screen.getByRole("button", { name: /Show transcript/ }));
@@ -369,6 +400,53 @@ describe("People screen", () => {
     await user.click(within(steps).getByRole("button", { name: /Replied\s*done/ }));
     expect(screen.getByText("Thank you, is there parking?")).toBeTruthy();
     expect(scrolled).toHaveBeenCalled();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("warns about heavy use, filters to it, and pauses the assistant from the warning", async () => {
+    const user = userEvent.setup();
+    const heavyJourney: ContactJourney = {
+      ...JOURNEY,
+      usage: {
+        heavy: true,
+        last_24h: { ...JOURNEY.usage.last_24h, calls_in: 1, messages: 42, over: ["messages"] },
+        last_7d: { ...JOURNEY.usage.last_7d, calls_in: 1, messages: 42 },
+      },
+    };
+    let paused = false;
+    const requested = serve({
+      "GET /v1/contacts": () => ({
+        ...PAGE,
+        items: [{ ...ROW, heavy_use: true }, PAGE.items[1]],
+        heavy_use_count: 1,
+      }),
+      "GET /v1/campaigns": () => [],
+      "GET /v1/contacts/p1": () => heavyJourney,
+      "GET /v1/contacts/p1/conversation": () => ({ ...CONVERSATION, assistant_paused: paused }),
+      "PUT /v1/contacts/p1/assistant": () => {
+        paused = true;
+        return { ...CONVERSATION, assistant_paused: true, assistant_paused_by: "user:me" };
+      },
+    });
+    const { container } = renderPeople("/people/p1");
+
+    const warning = await screen.findByRole("region", { name: "Heavy use warning" });
+    expect(within(warning).getByText("42 WhatsApp messages sent")).toBeTruthy();
+    expect(within(warning).getByText("(limit 30)", { exact: false })).toBeTruthy();
+    expect(within(warning).queryByText(/Last 7 days/)).toBeNull(); // under the week's limits
+
+    // The list marks the person and offers the warning as a filter.
+    const list = screen.getByRole("list", { name: "People" });
+    expect(within(list).getByText("Heavy use")).toBeTruthy();
+    const filter = within(screen.getByRole("group", { name: "Warnings" })).getByRole("button", {
+      name: /Heavy use\s*1/,
+    });
+    await user.click(filter);
+    expect(requested.some((r) => r.includes("heavy_use=true"))).toBe(true);
+
+    await user.click(within(warning).getByRole("button", { name: "Pause the assistant" }));
+    expect(await within(warning).findByText("Assistant paused")).toBeTruthy();
+    expect(requested).toContain("PUT /v1/contacts/p1/assistant");
     expect(await axeViolations(container)).toEqual([]);
   });
 });

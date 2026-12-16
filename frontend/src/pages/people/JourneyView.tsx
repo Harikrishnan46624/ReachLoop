@@ -26,9 +26,12 @@ import type {
   ContactJourney,
   Conversation,
   ConversationTurn,
+  HeavyUse,
   JourneyCall,
+  JourneyCosts,
   JourneyMessage,
   MessageStatus,
+  UsageMeasure,
 } from "../../api/types";
 import { ErrorBox, useToast } from "../../components/feedback";
 import { TranscriptLoader } from "../../components/Transcript";
@@ -40,6 +43,7 @@ import {
   formatDateTime,
   formatDayMonth,
   formatDuration,
+  formatInr,
   formatRelative,
   formatTime,
   humanize,
@@ -180,6 +184,7 @@ function CallEntry({
             {formatDateTime(call.started_at)}
             {call.duration_seconds ? ` · ${formatDuration(call.duration_seconds)}` : ""}
             {call.band ? ` · ${humanize(call.band)}` : ""}
+            {Number(call.cost_inr) > 0 ? ` · ${formatInr(call.cost_inr)}` : ""}
           </span>
         </div>
         <div className="px-4 pt-2 pb-3">
@@ -333,7 +338,10 @@ function MessageEntry({ message, focused }: { message: JourneyMessage; focused: 
         <Badge tone={failed ? "red" : message.status === "read" || message.status === "replied" ? "blue" : "gray"}>
           {humanize(message.status)}
         </Badge>
-        <span className="text-xs text-muted">{formatDateTime(message.created_at)}</span>
+        <span className="text-xs text-muted">
+          {formatDateTime(message.created_at)}
+          {Number(message.cost_inr) > 0 ? ` · ${formatInr(message.cost_inr)}` : ""}
+        </span>
       </div>
       {message.error && <p className="mt-1 text-xs text-error">{humanize(message.error)}</p>}
     </Rail>
@@ -427,6 +435,53 @@ function Timeline({
 
 // --- Side panel ------------------------------------------------------------------------------
 
+function CostPanel({ costs }: { costs: JourneyCosts }) {
+  const lines = [
+    {
+      label: "Calls",
+      amount: costs.calls_inr,
+      detail:
+        costs.calls === 0
+          ? "No calls yet"
+          : `${costs.calls_charged} of ${costs.calls} ${costs.calls === 1 ? "call" : "calls"} charged` +
+            (costs.connected_seconds ? ` · ${formatDuration(costs.connected_seconds)}` : ""),
+    },
+    {
+      label: "WhatsApp",
+      amount: costs.whatsapp_inr,
+      detail:
+        costs.messages === 0
+          ? "No messages yet"
+          : `${costs.messages_charged} of ${costs.messages} ${costs.messages === 1 ? "message" : "messages"} charged`,
+    },
+  ];
+  return (
+    <Card>
+      <CardHeader title="Cost" />
+      <CardBody className="space-y-3 text-sm">
+        <dl className="space-y-3">
+          {lines.map((line) => (
+            <div key={line.label} className="flex items-baseline justify-between gap-3">
+              <dt className="text-ink-2">
+                {line.label}
+                <span className="block text-xs text-muted">{line.detail}</span>
+              </dt>
+              <dd className="font-medium text-ink tabular-nums">{formatInr(line.amount)}</dd>
+            </div>
+          ))}
+          <div className="flex items-baseline justify-between gap-3 border-t border-rule pt-3">
+            <dt className="font-medium text-ink">Total</dt>
+            <dd className="text-base font-semibold text-ink tabular-nums">{formatInr(costs.total_inr)}</dd>
+          </div>
+        </dl>
+        <p className="text-xs text-muted">
+          Charged to your credits. Unanswered calls, failed messages and replies inside the 24-hour window are free.
+        </p>
+      </CardBody>
+    </Card>
+  );
+}
+
 function About({ journey }: { journey: ContactJourney }) {
   const c = journey.contact;
   const fields = Object.entries(c.fields).filter(([, v]) => v !== null && v !== "");
@@ -477,10 +532,10 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function AssistantPanel({ contactId, conversation }: { contactId: string; conversation: Conversation }) {
+function useAssistantToggle(contactId: string) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const toggle = useMutation({
+  return useMutation({
     mutationFn: (paused: boolean) => api.setAssistant(contactId, paused),
     onSuccess: (updated) => {
       queryClient.setQueryData(keys.conversation(contactId), updated);
@@ -488,6 +543,94 @@ function AssistantPanel({ contactId, conversation }: { contactId: string; conver
     },
     onError: (error) => toast(isForbidden(error) ? "Your role cannot pause the assistant." : error.message, "error"),
   });
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Warns when the person's own calls to the line or messages to the assistant reach a limit. */
+function HeavyUseWarning({
+  usage,
+  contactId,
+  conversation,
+}: {
+  usage: HeavyUse;
+  contactId: string;
+  conversation: Conversation | undefined;
+}) {
+  const toggle = useAssistantToggle(contactId);
+  const windows = [
+    { label: "Last 24 hours", w: usage.last_24h },
+    { label: "Last 7 days", w: usage.last_7d },
+  ].filter(({ w }) => w.over.length > 0);
+  return (
+    <section
+      aria-label="Heavy use warning"
+      className="flex flex-wrap items-start justify-between gap-4 rounded-card bg-error-soft px-5 py-4"
+    >
+      <div className="min-w-0 space-y-2 text-sm">
+        <h3 className="flex items-center gap-2 font-semibold text-error">
+          <TriangleAlert className="size-4" aria-hidden /> Heavy use: check this person
+        </h3>
+        <ul className="space-y-1 text-ink">
+          {windows.map(({ label, w }) => {
+            const measures: { key: UsageMeasure; text: string; limit: string }[] = [
+              { key: "calls_in", text: `${plural(w.calls_in, "call")} to your line`, limit: `${w.limits.calls_in}` },
+              {
+                key: "call_minutes",
+                text: `${formatDuration(w.call_seconds)} on calls`,
+                limit: `${w.limits.call_minutes} min`,
+              },
+              {
+                key: "messages",
+                text: `${plural(w.messages, "WhatsApp message")} sent`,
+                limit: `${w.limits.messages}`,
+              },
+            ];
+            return (
+              <li key={label}>
+                <span className="font-medium">{label}: </span>
+                {measures.map((m, i) => (
+                  <span key={m.key}>
+                    {i > 0 && " · "}
+                    {w.over.includes(m.key) ? (
+                      <>
+                        <strong className="font-semibold text-error">{m.text}</strong>
+                        <span className="text-muted"> (limit {m.limit})</span>
+                      </>
+                    ) : (
+                      <span className="text-ink-2">{m.text}</span>
+                    )}
+                  </span>
+                ))}
+              </li>
+            );
+          })}
+        </ul>
+        <p className="max-w-[72ch] text-ink-2">
+          Calls they make are charged by the minute, and the assistant answers every message they send. If this is not a
+          real enquiry, pause the assistant: their messages then become tasks instead of replies. Calls to your line are
+          still answered.
+        </p>
+      </div>
+      {conversation &&
+        (conversation.assistant_paused ? (
+          <Badge tone="amber">Assistant paused</Badge>
+        ) : (
+          <Button
+            size="sm"
+            icon={<Pause className="size-3.5" />}
+            loading={toggle.isPending}
+            onClick={() => toggle.mutate(true)}
+          >
+            Pause the assistant
+          </Button>
+        ))}
+    </section>
+  );
+}
+
+function AssistantPanel({ contactId, conversation }: { contactId: string; conversation: Conversation }) {
+  const toggle = useAssistantToggle(contactId);
   const notes = conversation.memory;
   const empty = !notes.summary && !notes.facts.length && !notes.open_items.length && !notes.next_step;
   return (
@@ -661,6 +804,8 @@ export function JourneyView({ contactId }: { contactId: string }) {
         </Button>
       </header>
 
+      {data.usage.heavy && <HeavyUseWarning usage={data.usage} contactId={contactId} conversation={convo} />}
+
       <section aria-label="Journey steps">
         <Steps steps={steps} onPick={pick} />
         <p className="mt-2 text-xs text-muted">Select a step to jump to it below.</p>
@@ -719,6 +864,7 @@ export function JourneyView({ contactId }: { contactId: string }) {
         </section>
 
         <aside className="space-y-6">
+          <CostPanel costs={data.costs} />
           {convo && <AssistantPanel contactId={contactId} conversation={convo} />}
           <About journey={data} />
         </aside>
