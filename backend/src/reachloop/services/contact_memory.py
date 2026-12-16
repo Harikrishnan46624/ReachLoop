@@ -149,7 +149,7 @@ def read_memory(row: ContactMemory | None, cipher: FieldCipher) -> Memory:
     try:
         data = json.loads(cipher.decrypt_text(row.memory_ciphertext, _memory_context(row.contact_id)))
         return Memory.model_validate(data)
-    except (ValueError, ValidationError):
+    except ValueError, ValidationError:
         logger.warning("memory of contact %s does not validate; starting from empty notes", row.contact_id)
         return Memory()
 

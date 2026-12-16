@@ -195,7 +195,7 @@ flowchart TB
 | Container | Responsibility | Technology | State | Scales by | Status |
 | --- | --- | --- | --- | --- | --- |
 | Web console | Staff UI: campaigns, imports, people and their journeys (calls with transcripts and WhatsApp messages in one timeline), every call, knowledge, review queue, tasks, visits, data sharing, settings. With a platform key, the Platform area: overview, workspaces, controls and health, admins, platform log | React 19, TypeScript, Vite, Tailwind, TanStack Query, React Router | API key in session storage | Static files on a CDN | Built |
-| API | v1 REST API, data API (`/v1/data`), platform API (`/v1/platform`), agent API (`/v1/agent/attempts/{id}/...`), WhatsApp and Sarvam webhooks including the inbound on-start call | Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2 async, asyncpg | None | Replicas behind a load balancer | Built |
+| API | v1 REST API, data API (`/v1/data`), platform API (`/v1/platform`), agent API (`/v1/agent/attempts/{id}/...`), WhatsApp and Sarvam webhooks including the inbound on-start call | Python 3.14, FastAPI, Pydantic v2, SQLAlchemy 2 async, asyncpg | None | Replicas behind a load balancer | Built |
 | Dialler | Picks due contacts for running campaigns, checks eligibility and platform holds, places calls, sweeps stale attempts, pauses runs on low credit or an opt-out spike | Python asyncio loop, 2 s tick | None; all state in Postgres | One active instance per region today; partition by campaign later | Built, not live |
 | Journey worker | Runs `analyse_call`, `playbook_step`, `whatsapp_reply` and `assistant_turn` jobs; delivers signed webhooks; prunes data events hourly | Python asyncio, `FOR UPDATE SKIP LOCKED` leasing, concurrency 5 per process | None | Add processes | Built |
 | PostgreSQL | All workspace data, knowledge chunks and embeddings, jobs, data events, ledger, audit, platform admin tables | PostgreSQL 16, pgvector, row-level security | System of record | Vertical, then read replica and partitioning | Built |
@@ -539,7 +539,7 @@ Under the DPDP Act the institution is the data fiduciary and ReachLoop its proce
 
 | Layer | Choice | Why |
 | --- | --- | --- |
-| Language and runtime | Python 3.12, asyncio | One language for API, workers, evaluations and the agent's tools; strong AI ecosystem |
+| Language and runtime | Python 3.14, asyncio | One language for API, workers, evaluations and the agent's tools; strong AI ecosystem |
 | Web framework | FastAPI, Pydantic v2, Uvicorn | Typed schemas double as validation and OpenAPI docs |
 | Data access | SQLAlchemy 2 (async), asyncpg, Alembic | Async I/O; migrations checked against models in CI (`alembic check`) |
 | Database | PostgreSQL 16 with pgvector | One store for relational data, vectors and full text; RLS for tenancy |

@@ -739,7 +739,7 @@ def _rate_limit_wait(response: httpx.Response, attempt: int) -> float:
     """Sarvam's retry-after when it gives one, else 2, 4, 8 ... seconds, at most 30."""
     try:
         return min(max(float(response.headers["retry-after"]), 1.0), 30.0)
-    except (KeyError, ValueError):
+    except KeyError, ValueError:
         return min(2.0 ** (attempt + 1), 30.0)
 
 

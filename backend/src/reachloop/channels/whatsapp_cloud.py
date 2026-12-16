@@ -413,7 +413,7 @@ class InboundMessage:
 def _when(value: Any) -> datetime:
     try:
         return datetime.fromtimestamp(int(value), UTC)
-    except (TypeError, ValueError, OverflowError, OSError):
+    except TypeError, ValueError, OverflowError, OSError:
         return datetime.now(UTC)
 
 

@@ -64,7 +64,7 @@ class ListCursor:
             raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
             data = json.loads(raw)
             cursor = cls(datetime.fromisoformat(data["t"]), uuid.UUID(data["i"]))
-        except (binascii.Error, ValueError, KeyError, TypeError, UnicodeDecodeError):
+        except binascii.Error, ValueError, KeyError, TypeError, UnicodeDecodeError:
             raise invalid("cursor_invalid", "The cursor is not one this API issued.") from None
         if cursor.created_at.tzinfo is None:
             raise invalid("cursor_invalid", "The cursor is not one this API issued.")

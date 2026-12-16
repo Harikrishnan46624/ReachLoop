@@ -58,7 +58,7 @@ def parse_time(value: str, *, now: datetime | None = None) -> datetime:
 def _entry_time(entry: dict[str, Any]) -> datetime | None:
     try:
         return datetime.fromisoformat(str(entry["ts"]).replace("Z", "+00:00"))
-    except (KeyError, ValueError):
+    except KeyError, ValueError:
         return None
 
 

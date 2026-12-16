@@ -74,7 +74,7 @@ flowchart LR
     api -->|embeddings| emb["Embeddings server<br/>BGE-M3"]
 ```
 
-The backend is a single Python 3.12 package, deployed as one container image that runs as three processes. All three share PostgreSQL and hold no state between requests. Redis is optional: it only caches knowledge searches, and without it every answer comes from PostgreSQL.
+The backend is a single Python 3.14 package, deployed as one container image that runs as three processes. All three share PostgreSQL and hold no state between requests. Redis is optional: it only caches knowledge searches, and without it every answer comes from PostgreSQL.
 
 | Process | Entry point | Responsibility |
 | --- | --- | --- |
@@ -97,7 +97,7 @@ The [architecture documents](DOCS/architecture/README.md) cover these choices in
 ### Prerequisites
 
 - Docker
-- Python 3.12
+- Python 3.14 (3.14.7 or later)
 - Node 20.19+ or 22.12+, for the console only
 
 The commands below are for Windows PowerShell. On macOS or Linux, use `.venv/bin/<tool>` in place of `.venv\Scripts\<tool>`.
@@ -119,7 +119,7 @@ python -c "import secrets,base64;print(base64.b64encode(secrets.token_bytes(32))
 
 ```powershell
 cd backend
-py -3.12 -m venv .venv
+py -3.14 -m venv .venv
 .venv\Scripts\pip install -e ".[dev,agent]"   # "agent" adds the Sarvam SDK, for the agent's tools and their tests
 .venv\Scripts\alembic upgrade head
 .venv\Scripts\python -m reachloop.cli create-workspace --name "Greenfield Academy"
