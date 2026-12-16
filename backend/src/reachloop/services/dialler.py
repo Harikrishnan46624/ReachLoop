@@ -4,7 +4,8 @@ A run is started by a person: that is the approval step before any call is place
 then works through running campaigns in every workspace. Each tick it
 
 * marks attempts whose agent never reported as platform failures, so no contact stays stuck;
-* pauses a run when credits run low or when people ask not to be called more than usual;
+* pauses a run when credits run low, when people ask not to be called more than usual, or when
+  the calling provider refuses the platform's account;
 * picks contacts due now, newest enquiries and requested callbacks first, runs the full dial
   check on each, opens an attempt for the ones allowed, builds the agent's context for it, and
   asks Sarvam Voice Agents to place the call.
@@ -271,7 +272,9 @@ class DialJob:
 
 
 class DispatchError(Exception):
-    pass
+    def __init__(self, message: str, *, account_refused: bool = False) -> None:
+        super().__init__(message)
+        self.account_refused = account_refused
 
 
 class Dispatcher(Protocol):
@@ -286,10 +289,11 @@ class RecordingDispatcher:
 
     jobs: list[DialJob] = field(default_factory=list)
     fail: bool = False
+    account_refused: bool = False
 
     async def dispatch(self, job: DialJob) -> None:
         if self.fail:
-            raise DispatchError("dispatch refused")
+            raise DispatchError("dispatch refused", account_refused=self.account_refused)
         self.jobs.append(job)
         logger.info(
             "recorded dial job for attempt %s (no agent started)",
@@ -313,7 +317,7 @@ class SarvamDispatcher:
         try:
             await self._client.place_call(job.context, job.token)
         except SarvamCallError as exc:
-            raise DispatchError(str(exc)) from exc
+            raise DispatchError(str(exc), account_refused=exc.account_refused) from exc
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -411,8 +415,10 @@ class Dialler:
                     )
                     continue
                 budget -= len(jobs)
-                for job in jobs:
-                    await self._dispatch(job, report)
+                for position, job in enumerate(jobs):
+                    if await self._dispatch(job, report):
+                        await self._hold(run, jobs[position + 1 :], report)
+                        break
         if report.dispatched or report.stale or report.paused or report.completed:
             logger.info("dialler tick: %s", report, extra={"event": "dialler.tick", **asdict(report)})
         return report
@@ -587,11 +593,45 @@ class Dialler:
         )
         report.completed += 1
 
-    async def _dispatch(self, job: DialJob, report: TickReport) -> None:
-        with log_context(attempt_id=job.attempt_id, workspace_id=job.workspace_id):
-            await self._dispatch_one(job, report)
+    async def _hold(self, ref: RunRef, unsent: list[DialJob], report: TickReport) -> None:
+        """Pause a run the provider will not place calls for; a person resumes it once that is fixed."""
+        for job in unsent:
+            await self._not_placed(job)
+        now = self._clock()
+        async with self._db.tenant(ref.workspace_id) as session:
+            run = await session.scalar(
+                select(CampaignRun).where(CampaignRun.id == ref.run_id).with_for_update()
+            )
+            if run is None or run.status != "running":
+                return
+            # The workspace sees this reason: it names neither the provider nor its own credits.
+            await pause_run(session, DIALLER, run, reason="calling_service_unavailable", now=now)
+        report.paused.append("calling_service_unavailable")
+        logger.error(
+            "run %s paused: the calling provider refused the account",
+            ref.run_id,
+            extra={"event": "dialler.account_refused"},
+        )
 
-    async def _dispatch_one(self, job: DialJob, report: TickReport) -> None:
+    async def _not_placed(self, job: DialJob) -> None:
+        """Close an attempt no call was placed for, without using one of the contact's attempts."""
+        now = self._clock()
+        async with self._db.tenant(job.workspace_id) as session:
+            await self._calls.record_result(
+                session,
+                DIALLER,
+                job.workspace_id,
+                job.attempt_id,
+                CallReport(system_outcome=SystemOutcome.PLATFORM_FAILURE, ended_at=now),
+                now=now,
+            )
+
+    async def _dispatch(self, job: DialJob, report: TickReport) -> bool:
+        """Place the call. True when the provider refused the account."""
+        with log_context(attempt_id=job.attempt_id, workspace_id=job.workspace_id):
+            return await self._dispatch_one(job, report)
+
+    async def _dispatch_one(self, job: DialJob, report: TickReport) -> bool:
         try:
             await self._dispatcher.dispatch(job)
             report.dispatched += 1
@@ -604,13 +644,6 @@ class Dialler:
                 exc,
                 extra={"event": "call.dispatch_failed", "reason": str(exc)},
             )
-            now = self._clock()
-            async with self._db.tenant(job.workspace_id) as session:
-                await self._calls.record_result(
-                    session,
-                    DIALLER,
-                    job.workspace_id,
-                    job.attempt_id,
-                    CallReport(system_outcome=SystemOutcome.PLATFORM_FAILURE, ended_at=now),
-                    now=now,
-                )
+            await self._not_placed(job)
+            return exc.account_refused
+        return False

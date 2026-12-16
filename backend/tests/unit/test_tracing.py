@@ -243,6 +243,22 @@ def test_disabled_in_the_environment_tracing_never_starts():
     assert not tracing.tracing_enabled()
 
 
+def test_starting_and_declining_tracing_log_at_info_without_clashing_with_log_record_fields(caplog):
+    # The process name comes from the log formatter; putting it in `extra` raised KeyError at startup.
+    with caplog.at_level("INFO", logger="reachloop.tracing"):
+        off = tracing.configure_tracing(langfuse_settings(langfuse_enabled=False), process="api")
+        on = tracing.configure_tracing(
+            langfuse_settings(),
+            process="api",
+            span_exporter=InMemorySpanExporter(),
+            tracer_provider=TracerProvider(),
+        )
+        tracing.shutdown_tracing()
+    assert off is False and on is True
+    events = [getattr(r, "event", None) for r in caplog.records]
+    assert "tracing.off" in events and "tracing.on" in events
+
+
 async def test_the_admin_switch_stops_new_traces_without_a_restart(traces):
     gateway, _ = scripted_gateway({"label": "a"}, {"label": "b"}, {"label": "c"})
     await gateway.structured("call_analysis", ASK, FORMAT, WHO)

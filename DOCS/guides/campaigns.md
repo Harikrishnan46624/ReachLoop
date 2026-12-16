@@ -66,15 +66,15 @@ A workspace can bring its own numbers or use the platform's. Calls and WhatsApp 
 3. **Playbook.** Each playbook step is a row in `journey_jobs` with its own idempotency key. A step can send a WhatsApp template, create a counsellor task, schedule a recall or stop calling.
    - **Delays and conditions.** A step can wait after the call (`offset_minutes`) and can depend on what the person said (`only_if`, tested on the fields the analyser extracted with `is_set`, `equals` or `includes`).
    - **Skipped steps.** A step whose test fails is kept as `skipped` with `condition_not_met`.
-4. **The Admissions template (1.5.0).**
+4. **The Admissions template (1.6.0).**
 
    | Outcome | Follow-up |
    | --- | --- |
-   | Visit booked | Confirmation, 5 minutes after the call |
-   | Hot lead who asked for the application without booking | The brochure |
-   | Warm lead | A message after 30 minutes |
-   | Parent who declined | A message after 2 hours |
-   | Not reached | A message after 30 minutes |
+   | Visit booked | Confirmation, 10 minutes after the call |
+   | Hot lead without a booked visit | The brochure, after 10 minutes |
+   | Warm lead | A message after 10 minutes |
+   | Parent who declined | A message after 10 minutes |
+   | Not reached | A message after 10 minutes |
 
    Every send still waits for message hours.
 5. **WhatsApp.** Follow-ups are sent from the workspace's own number, or from the platform's. See [WhatsApp](whatsapp.md) for routing, replies and the assistant.

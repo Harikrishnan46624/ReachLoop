@@ -212,7 +212,7 @@ def oracle_answer(case: Case) -> dict[str, Any]:
     call_at = None
     if case.expect.call_at:
         moment = _moment(case.expect.call_at)
-        call_at = {"date": f"{moment:%Y-%m-%d}", "time": f"{moment:%H:%M}"}
+        call_at = f"{moment:%Y-%m-%d %H:%M}"
     return {
         "reply": " ".join(case.oracle_reply.split()),
         "language": case.expect.language,

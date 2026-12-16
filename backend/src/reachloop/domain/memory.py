@@ -38,7 +38,8 @@ OPEN_MAX = 8
 TURN_TEXT_MAX = 1000  # what one timeline line keeps of a long message or call summary
 
 # A memory carries no contact details: the model is told so, and these are removed if it does not.
-_PHONE = re.compile(r"(?<!\d)(?:\+?\d[\s-]?){10,13}(?!\d)")
+# A date written YYYY-MM-DD is not a number: "2026-12-09 18:00", a requested call time, has 12 digits.
+_PHONE = re.compile(r"(?<!\d)(?!\d{4}-\d{2}-\d{2}(?!\d))(?:\+?\d[\s-]?){10,13}(?!\d)")
 _TAG = re.compile(r"</?\s*(timeline|messages|memory)\s*>", re.IGNORECASE)
 
 

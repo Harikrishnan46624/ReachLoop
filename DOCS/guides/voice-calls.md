@@ -120,7 +120,7 @@ Sarvam's docs do not describe the on-start API's request and response, so check 
 - **No overlapping calls.** A person in several running campaigns is never rung twice at once. While a call to them may still be in progress, the dialler passes them over.
 - **Sweeping stale attempts.** An attempt with no result 10 minutes after its hard stop is swept as a platform failure, and its `swept_at` is set.
 - **Late results.** If Sarvam's result arrives later, while the call's token is still valid, it replaces the placeholder, so the transcript, the charge, the analysis and any do-not-call request are kept. If another call to the person was placed in between, that later call decides what happens next.
-- **Automatic pauses.** The dialler pauses a run when credit runs out, or when more than 2% of at least 50 answered calls opt out.
+- **Automatic pauses.** The dialler pauses a run when credit runs out, or when more than 2% of at least 50 answered calls opt out. It also pauses a run when the calling provider refuses the platform's key or credit (HTTP 401, 402 or 403), shown as "Calling service unavailable"; resume the run once the provider account is fixed.
 
 ## Agent tools
 

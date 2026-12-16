@@ -120,16 +120,20 @@ class Settings(BaseSettings):
     fact_sheet_prompt_version: str = "1.0.0"
     # 1.1.0 carries on from the person's earlier WhatsApp chats and calls; 1.2.0 talks like a
     # person on the phone and answers plainly when asked whether it is an AI; 1.3.0 keeps calls
-    # brief, since every minute is billed. 1.4.0 (same rules, each stated once, ~13% fewer tokens)
-    # is a candidate until it passes the live conversation evaluation.
-    agent_prompt_version: str = "1.3.0"
+    # brief, since every minute is billed. 1.4.0 states each rule once (~13% fewer tokens); in the
+    # live conversation evaluation of 16 December 2026 it passed the gate where 1.3.0 did not, with
+    # no stock phrases (1.3.0: 2-7% of replies).
+    agent_prompt_version: str = "1.4.0"
     # The agent that answers a call someone makes to an inbound line (services/inbound_calls.py).
     # 1.2.0 is as brief as voice_agent 1.3.0; 1.3.0 is its candidate rewrite, as voice_agent 1.4.0.
+    # No evaluation covers inbound calls yet, so the candidate stays unused.
     agent_inbound_prompt_version: str = "1.2.0"
     # 1.2.0 is 1.0.0 with shorter replies and a compact memory. 1.1.0 (more natural replies) scored
-    # lower than 1.0.0 on the live evaluation and is not used. 1.2.0 has not had a live run yet.
-    # 1.3.0 (1.2.0 in fewer words) is a candidate; run it live beside 1.2.0 and keep the better one.
-    assistant_prompt_version: str = "1.2.0"
+    # lower than 1.0.0 on the live evaluation and is not used. On 16 December 2026 neither 1.2.0
+    # (pass 0.63-0.89) nor 1.3.0 (0.74-0.79) passed the 0.85 gate. 1.4.0 (the call script as
+    # background, the language rule first, the actions as an ordered decision) scored 1.0, 0.89 and
+    # 0.89 at temperature 0.1, passing the gate in two of three runs; 1.2.0 scored 0.74 alongside it.
+    assistant_prompt_version: str = "1.4.0"
 
     # Embeddings for knowledge search. "hashing" is a development stand-in that the app refuses in
     # production; "openai_compatible" calls {embedding_base_url}/embeddings, for example a BGE-M3

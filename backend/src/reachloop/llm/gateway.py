@@ -226,7 +226,9 @@ class ModelGateway:
                     error = ProviderError("timeout", f"no reply in {route.timeout_seconds}s", retryable=True)
 
                 data: dict[str, Any] | None = None
-                usage = reply.usage if reply else TokenUsage()
+                # A reply that was cut off or empty is still billed.
+                billed = reply.usage if reply else error.usage if error else None
+                usage = billed or TokenUsage()
                 if reply is not None:
                     data = _parse_object(reply.content)
                     if data is None:
@@ -238,12 +240,12 @@ class ModelGateway:
                     attempt=attempt,
                     latency_ms=int((self._clock() - started) * 1000),
                     usage=usage,
-                    cost_inr=self.registry.cost(model_key, usage) if reply else Decimal(0),
+                    cost_inr=self.registry.cost(model_key, usage) if billed else Decimal(0),
                     error=error.code if error else None,
                 )
                 generation.update(
                     output=tracing.content(data if data is not None else reply.content if reply else None),
-                    usage_details=tracing.usage_details(usage) if reply else None,
+                    usage_details=tracing.usage_details(usage) if billed else None,
                     cost_details=tracing.cost_details(call.cost_inr),
                     metadata={
                         "cost_inr": str(call.cost_inr),

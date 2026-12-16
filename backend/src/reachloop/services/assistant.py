@@ -500,7 +500,13 @@ class WhatsAppAssistant:
                     )
                 calls.extend(result.calls)
                 payload, model = result.data, result.model
-                checked = check_answer(payload, languages, trigger=prepared.trigger, now=now)
+                checked = check_answer(
+                    payload,
+                    languages,
+                    trigger=prepared.trigger,
+                    now=now,
+                    written=" ".join(entry.text for entry in prepared.pending),
+                )
                 answer, errors = checked.answer, checked.errors
                 if not errors:
                     break

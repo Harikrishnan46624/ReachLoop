@@ -217,9 +217,9 @@ async def test_a_hot_lead_gets_a_confirmation_a_counsellor_task_and_a_reminder(
         outcome.id,
     )
 
-    # The confirmation waits five minutes after the call.
+    # The confirmation waits ten minutes after the call.
     assert sender.sent == []
-    clock.now = recorded_at + timedelta(minutes=5)
+    clock.now = recorded_at + timedelta(minutes=10)
     assert await runner.run_until_idle() == 1
     [sent] = sender.sent
     assert (sent.to_e164, sent.template, sent.language) == ("+919810000001", "visit_confirmation", "en-IN")

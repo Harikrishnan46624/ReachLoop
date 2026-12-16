@@ -44,7 +44,7 @@ When asked "Are you a real person?", the assistant is told to answer, for exampl
 
 The Hindi and Malayalam versions are being checked by native speakers in a separate review. They are meant to say exactly what the English says.
 
-Sources: `backend/src/reachloop/templates/admissions/v1.5.0.yaml` (`disclosure`), `backend/src/reachloop/agent/behaviour.py` (`INBOUND_OPENING`), `backend/src/reachloop/prompts/voice_agent/1.3.0.yaml`, `backend/src/reachloop/prompts/whatsapp_assistant/1.2.0.yaml`.
+Sources: `backend/src/reachloop/templates/admissions/v1.6.0.yaml` (`disclosure`), `backend/src/reachloop/agent/behaviour.py` (`INBOUND_OPENING`), `backend/src/reachloop/prompts/voice_agent/1.3.0.yaml`, `backend/src/reachloop/prompts/whatsapp_assistant/1.2.0.yaml`.
 
 ### Questions
 

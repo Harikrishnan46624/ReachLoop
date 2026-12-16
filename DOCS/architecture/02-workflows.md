@@ -406,16 +406,16 @@ flowchart TD
     ACT --> A4["stop_calling, mark_invalid,<br/>block_contact"]
 ```
 
-The Admissions template (`templates/admissions/v1.5.0.yaml`):
+The Admissions template (`templates/admissions/v1.6.0.yaml`):
 
 | Outcome | Steps |
 | --- | --- |
-| Hot lead | `visit_confirmation` after 5 min *only if* a visit was booked; `brochure_and_fees` after 5 min *only if* no visit and the application was requested; counsellor task due in 15 min; `visit_reminder` the day before the visit (anchored to the slot) |
-| Warm lead | `brochure_and_fees` after 30 min; recall in 3 days |
+| Hot lead | `visit_confirmation` after 10 min *only if* a visit was booked; `brochure_and_fees` after 10 min *only if* no visit was booked; counsellor task due in 15 min; `visit_reminder` the day before the visit (anchored to the slot) |
+| Warm lead | `brochure_and_fees` after 10 min; recall in 3 days |
 | Unclear | Retry the call in an unused band |
-| Not interested | `thank_you` after 2 hours; stop calling |
+| Not interested | `thank_you` after 10 min; stop calling |
 | Not a lead | Marked invalid |
-| Not reached after the last attempt | `call_me_back` after 30 min |
+| Not reached after the last attempt | `call_me_back` after 10 min |
 | Do not call | Number blocked on every channel |
 
 Every send still waits for message hours, so a delay never puts a message outside 09:00–21:00 IST.

@@ -92,6 +92,15 @@ _PROVIDER_FAILURE = re.compile(
 class SarvamCallError(Exception):
     """Sarvam did not accept the call. The message names the cause, never the phone numbers."""
 
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status  # the HTTP status of a refusal, when Sarvam answered
+
+    @property
+    def account_refused(self) -> bool:
+        """The key or the credit was turned away, so every other call would be refused too."""
+        return self.status in (401, 402, 403)
+
 
 def outbound_request(
     context: AgentContext, token: str, *, app_id: str, app_version: int, api_url: str
@@ -193,7 +202,8 @@ class SarvamVoiceClient:
             raise SarvamCallError("Sarvam unreachable: the connection was refused")
         if response.status_code != 200:
             raise SarvamCallError(
-                f"Sarvam refused the call: HTTP {response.status_code}{_problems(response)}"
+                f"Sarvam refused the call: HTTP {response.status_code}{_problems(response)}",
+                status=response.status_code,
             )
         try:
             provider_attempt = str(response.json()["attempt_id"])
@@ -208,16 +218,40 @@ class SarvamVoiceClient:
         return provider_attempt
 
 
+_DIGIT_RUN = re.compile(r"\d[\d\s-]{4,}\d")
+
+
 def _problems(response: httpx.Response) -> str:
-    """The fields a refused request got wrong, without their values (which may hold a number)."""
+    """Why a request was refused, never a phone number.
+
+    A field-list refusal names the fields only (their values may hold a number). Sarvam's own
+    refusals ({"error": {"message", "data": {"details"}}}) are kept as text, with every run of
+    digits that could be a number masked: "agent variables ... not found" is only readable there.
+    """
     try:
-        detail = response.json().get("detail")
-    except (ValueError, AttributeError):
+        body = response.json()
+    except ValueError:
         return ""
-    if not isinstance(detail, list):
+    if not isinstance(body, dict):
         return ""
-    fields = [".".join(str(p) for p in d.get("loc", [])) for d in detail if isinstance(d, dict)]
-    return f" ({', '.join(f for f in fields if f)[:300]})" if fields else ""
+    detail = body.get("detail")
+    if isinstance(detail, list):
+        fields = [".".join(str(p) for p in d.get("loc", [])) for d in detail if isinstance(d, dict)]
+        return f" ({', '.join(f for f in fields if f)[:300]})" if fields else ""
+    error = body.get("error")
+    parts: list[str] = []
+    if isinstance(error, dict):
+        data = error.get("data")
+        parts = [
+            str(text)
+            for text in (error.get("message"), data.get("details") if isinstance(data, dict) else None)
+            if text
+        ]
+    elif isinstance(detail, str):
+        parts = [detail]
+    if not parts:
+        return ""
+    return f" ({_DIGIT_RUN.sub('<number>', ': '.join(parts))[:300]})"
 
 
 # --- The result webhook ----------------------------------------------------------------------
