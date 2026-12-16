@@ -12,6 +12,9 @@ python -m reachloop.cli costs export --level steps --out steps.csv [--workspace 
 python -m reachloop.cli whatsapp library
 python -m reachloop.cli whatsapp submit-templates [--only visit_reminder] [--dry-run]
 python -m reachloop.cli whatsapp publish-flows [--dry-run]
+python -m reachloop.cli whatsapp check [--json]
+python -m reachloop.cli language-review export --out review.xlsx [--voices samples/]
+python -m reachloop.cli language-review check --file review.xlsx
 python -m reachloop.cli test-call --workspace <id> --campaign <id> --to 98XXXXXXXX [--name "Your name"]
 python -m reachloop.cli import-transcripts [--dry-run]
 python -m reachloop.cli cache ping
@@ -50,7 +53,7 @@ from reachloop.db.session import Database
 from reachloop.domain.phone import normalize_phone
 from reachloop.runtime import build_whatsapp_cloud
 from reachloop.security.crypto import LocalKeyWrapper, keyed_hash
-from reachloop.services import cost_analysis, platform
+from reachloop.services import cost_analysis, language_review, platform, whatsapp_readiness
 from reachloop.services.billing import PAISA, balance, top_up
 from reachloop.services.common import Actor, ServiceError
 from reachloop.services.workspaces import create_workspace, issue_api_key
@@ -423,6 +426,29 @@ async def _submit_templates(args: argparse.Namespace) -> None:
         print(f"{template.name}: {state}" + (f" ({result.error})" if result.error else ""))
 
 
+async def _check_whatsapp(args: argparse.Namespace) -> None:
+    settings = get_settings()
+    cloud, waba_id = _platform_account()
+    facts = await whatsapp_readiness.gather(cloud, waba_id)
+    checks = whatsapp_readiness.readiness(
+        facts,
+        message_library(),
+        waba_id=waba_id,
+        display_number=settings.whatsapp_display_number,
+        app_secret=bool(settings.whatsapp_app_secret and settings.whatsapp_app_secret.get_secret_value()),
+        verify_token=bool(
+            settings.whatsapp_verify_token and settings.whatsapp_verify_token.get_secret_value()
+        ),
+        flows_enabled=settings.whatsapp_flows,
+    )
+    if args.json:
+        _print_json([{**c.__dict__, "level": c.level.value} for c in checks])
+    else:
+        print(whatsapp_readiness.report(checks))
+    if not whatsapp_readiness.ready(checks):
+        raise SystemExit(1)
+
+
 async def _publish_flows(args: argparse.Namespace) -> None:
     library = message_library()
     if args.dry_run:
@@ -453,6 +479,60 @@ def _add_whatsapp(commands: Any) -> None:
     flows = which.add_parser("publish-flows", help="Create and publish the Flows on the platform number")
     flows.add_argument("--dry-run", action="store_true", help="Print the Flow JSON instead of sending it")
     flows.set_defaults(run=_publish_flows)
+
+    check = which.add_parser(
+        "check",
+        help="Is the platform number ready: system-user token, number, webhook, templates, Flows",
+    )
+    check.add_argument("--json", action="store_true", help="One object per check")
+    check.set_defaults(run=_check_whatsapp)
+
+
+async def _language_review_export(args: argparse.Namespace) -> None:
+    items, voices = language_review.collect_items(), language_review.collect_voices()
+    files: dict[str, list[str]] = {}
+    if args.voices:
+        settings = get_settings()
+        key = settings.sarvam_api_key.get_secret_value().strip() if settings.sarvam_api_key else ""
+        if not key:
+            raise SystemExit("voice samples need REACHLOOP_SARVAM_API_KEY")
+        samples = await language_review.write_voice_samples(voices, items, Path(args.voices), key)
+        files = samples.files
+        for problem in samples.problems:
+            print(f"sample skipped: {problem}", file=sys.stderr)
+        print(f"{sum(len(f) for f in files.values())} voice samples in {args.voices}")
+    language_review.write_workbook(items, voices, Path(args.out), files)
+    for language in language_review.REVIEWED:
+        count = sum(1 for i in items if i.language is language)
+        heard = sum(1 for v in voices if v.language is language)
+        print(f"{language_review.SHEET[language]}: {count} texts, {heard} voice(s)")
+    print(f"Wrote {args.out}")
+
+
+async def _language_review_check(args: argparse.Namespace) -> None:
+    answers, voice_answers, signed = language_review.read_workbook(Path(args.file))
+    findings = language_review.check_answers(
+        language_review.collect_items(), language_review.collect_voices(), answers, voice_answers, signed
+    )
+    print(language_review.report(findings))
+    if not all(f.done for f in findings):
+        raise SystemExit(1)
+
+
+def _add_language_review(commands: Any) -> None:
+    review = commands.add_parser(
+        "language-review", help="The native-speaker review of every Hindi and Malayalam text"
+    )
+    which = review.add_subparsers(dest="language_review_command", required=True)
+
+    export = which.add_parser("export", help="Write the review workbook, and voice samples with --voices")
+    export.add_argument("--out", required=True, help="The .xlsx file to write")
+    export.add_argument("--voices", help="A folder for 8 kHz voice samples; needs a Sarvam API key")
+    export.set_defaults(run=_language_review_export)
+
+    check = which.add_parser("check", help="Read a returned workbook against the code as it is now")
+    check.add_argument("--file", required=True, help="The returned .xlsx file")
+    check.set_defaults(run=_language_review_check)
 
 
 async def _whatsapp_library_async(args: argparse.Namespace) -> None:
@@ -657,6 +737,7 @@ def main(argv: list[str] | None = None) -> None:
 
     _add_costs(commands)
     _add_whatsapp(commands)
+    _add_language_review(commands)
     _add_cache(commands)
 
     args = parser.parse_args(argv)

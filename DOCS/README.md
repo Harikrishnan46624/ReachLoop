@@ -18,6 +18,9 @@
 | [Decisions and known gaps](reference/decisions-and-known-gaps.md) | Design decisions to revisit, and what must close before real traffic |
 | [Data API contract](reference/data-api.openapi.json) | The OpenAPI document integrators build against; regenerate it with `reachloop data-api-spec` |
 | [Web console](../frontend/README.md) | Running, building and the behaviour of the staff console |
+| **Gate 2 reviews** | |
+| [Gate 2 reviews](reviews/README.md) | The steps that need people or accounts: the WhatsApp number check, the native-speaker review pack, the legal review |
+| [Legal review brief](reviews/legal-review-brief.md) | For counsel: AI disclosure wording, the calling-number waiver, WhatsApp call-back consent |
 | **Specs** | |
 | [Visit-to-admission tracking](specs/visit-to-admission-tracking.md) | Draft: attendance, admission stages, admissions upload and cost per enrolment |
 | **Original design** | |

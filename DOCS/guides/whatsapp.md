@@ -51,7 +51,16 @@ The operator submits the library to the business account of the platform's numbe
 .venv\Scripts\python -m reachloop.cli whatsapp submit-templates --dry-run                 # the requests, without sending them
 .venv\Scripts\python -m reachloop.cli whatsapp submit-templates [--only visit_reminder]   # submit for approval
 .venv\Scripts\python -m reachloop.cli whatsapp publish-flows                              # create and publish the Flows
+.venv\Scripts\python -m reachloop.cli whatsapp check                                      # is the platform number ready?
 ```
+
+`whatsapp check` asks Meta about the platform's number and prints one line per check. Each line is `OK`, `WARN`, `WAIT` (Meta has not decided) or `FAIL`. It exits with 1 until the number is ready. Every call is a read; nothing is changed. It checks:
+
+- **The token.** It must be a system-user token that never expires. It needs `whatsapp_business_messaging` and `whatsapp_business_management` on this business account.
+- **The number.** It must be connected and verified, with an approved display name and a quality rating that is not red. It must not be one of Meta's +1 555 test numbers. It must match `REACHLOOP_WHATSAPP_DISPLAY_NUMBER`.
+- **The webhook.** An app must be subscribed to the business account, and the app secret and verify token must be set.
+- **The templates.** Every template in the library must be approved in each of its languages. If Meta files one under a different category, it is a warning: the price per message changes.
+- **The Flows.** They must be published, but only when `REACHLOOP_WHATSAPP_FLOWS` is on.
 
 A workspace with its own number submits the same templates on its own business account in WhatsApp Manager; `templates.yaml` has the exact wording.
 
