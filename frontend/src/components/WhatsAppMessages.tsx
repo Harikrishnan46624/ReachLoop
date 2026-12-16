@@ -1,11 +1,11 @@
 // The WhatsApp message library and the details its replies share, shown on the Settings page.
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { FileText, Globe, List, MapPin, Reply } from "lucide-react";
+import { FileText, Globe, List, MapPin, Plus, Reply, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { api } from "../api/endpoints";
 import { keys, useWhatsappLibrary, useWhatsappProfile } from "../api/queries";
-import type { LibraryTemplate, WhatsAppProfile } from "../api/types";
+import type { LibraryTemplate, SharedDocument, WhatsAppProfile } from "../api/types";
 import { humanize } from "../lib/format";
 import { ErrorBox, useToast } from "./feedback";
 import { Badge, Button, Card, CardBody, CardHeader, Field, Input, Notice, Spinner, StatusBadge } from "./ui";
@@ -170,11 +170,97 @@ export function readDetails(form: DetailsForm): { profile?: WhatsAppProfile; err
   return Object.keys(errors).length ? { errors } : { profile, errors };
 }
 
+export const MAX_DOCUMENTS = 20;
+
+/** The documents counsellors can send, or the problem with each row that stops them being saved. */
+export function readDocuments(rows: SharedDocument[]): {
+  documents?: SharedDocument[];
+  errors: Record<number, string>;
+} {
+  const errors: Record<number, string> = {};
+  const seen = new Set<string>();
+  const documents: SharedDocument[] = [];
+  rows.forEach((row, i) => {
+    const name = row.name.trim();
+    const url = row.url.trim();
+    if (!name && !url) return; // an empty row is ignored
+    if (!name) errors[i] = "Give the document a name";
+    else if (name.length > 60) errors[i] = "Keep the name to 60 characters";
+    else if (!HTTPS.test(url)) errors[i] = "Use a full link that starts with https://";
+    else if (seen.has(name.toLowerCase())) errors[i] = "Another document has this name";
+    seen.add(name.toLowerCase());
+    documents.push({ name, url });
+  });
+  return Object.keys(errors).length ? { errors } : { documents, errors };
+}
+
+function DocumentsEditor({
+  rows,
+  errors,
+  onChange,
+}: {
+  rows: SharedDocument[];
+  errors: Record<number, string>;
+  onChange: (rows: SharedDocument[]) => void;
+}) {
+  const update = (i: number, change: Partial<SharedDocument>) =>
+    onChange(rows.map((row, j) => (j === i ? { ...row, ...change } : row)));
+  return (
+    <fieldset className="space-y-2 sm:col-span-2">
+      <legend className="mb-1.5 flex items-center gap-1.5 text-sm font-medium text-ink">
+        <FileText className="size-3.5 text-muted" aria-hidden /> Documents counsellors can send
+      </legend>
+      <p className="text-xs text-muted">
+        Fee sheets, hostel guides, forms: public links to PDFs. A counsellor sends them from a person&apos;s page when
+        the assistant cannot answer, and the assistant remembers what was sent.
+      </p>
+      {rows.map((row, i) => (
+        <div key={i}>
+          <div className="grid gap-2 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto]">
+            <Input
+              aria-label={`Document ${i + 1} name`}
+              value={row.name}
+              maxLength={60}
+              placeholder="Fee structure 2027"
+              onChange={(e) => update(i, { name: e.target.value })}
+              aria-invalid={errors[i] ? true : undefined}
+            />
+            <Input
+              aria-label={`Document ${i + 1} link`}
+              value={row.url}
+              placeholder="https://"
+              onChange={(e) => update(i, { url: e.target.value })}
+              aria-invalid={errors[i] ? true : undefined}
+            />
+            <Button
+              variant="ghost"
+              icon={<Trash2 />}
+              aria-label={`Remove document ${i + 1}`}
+              onClick={() => onChange(rows.filter((_, j) => j !== i))}
+            />
+          </div>
+          {errors[i] && <p className="mt-1 text-xs text-error">{errors[i]}</p>}
+        </div>
+      ))}
+      <Button
+        size="sm"
+        icon={<Plus />}
+        disabled={rows.length >= MAX_DOCUMENTS}
+        onClick={() => onChange([...rows, { name: "", url: "" }])}
+      >
+        Add a document
+      </Button>
+    </fieldset>
+  );
+}
+
 function DetailsEditor({ initial }: { initial: WhatsAppProfile }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [form, setForm] = useState<DetailsForm>(() => toForm(initial));
   const [errors, setErrors] = useState<Partial<DetailsForm>>({});
+  const [docs, setDocs] = useState<SharedDocument[]>(() => initial.documents ?? []);
+  const [docErrors, setDocErrors] = useState<Record<number, string>>({});
   const save = useMutation({
     mutationFn: api.putWhatsappProfile,
     onSuccess: (saved) => {
@@ -187,8 +273,10 @@ function DetailsEditor({ initial }: { initial: WhatsAppProfile }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const { profile, errors: found } = readDetails(form);
+    const { documents, errors: docsFound } = readDocuments(docs);
     setErrors(found);
-    if (profile) save.mutate(profile);
+    setDocErrors(docsFound);
+    if (profile && documents) save.mutate({ ...profile, documents });
   };
   return (
     <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
@@ -246,6 +334,7 @@ function DetailsEditor({ initial }: { initial: WhatsAppProfile }) {
           placeholder="76.3419"
         />
       </Field>
+      <DocumentsEditor rows={docs} errors={docErrors} onChange={setDocs} />
       {save.error ? (
         <div className="sm:col-span-2">
           <ErrorBox error={save.error} title="Not saved" />

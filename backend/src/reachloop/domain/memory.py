@@ -201,6 +201,15 @@ def render_timeline(entries: Sequence[TimelineEntry], *, max_chars: int) -> str:
 
 
 @dataclass(frozen=True)
+class SentDocument:
+    """A document the person was sent on WhatsApp, by the assistant or by a counsellor."""
+
+    at: datetime
+    name: str
+    by: Literal["assistant", "counsellor"]
+
+
+@dataclass(frozen=True)
 class OnRecord:
     """Facts from the database, true whatever the notes say."""
 
@@ -209,6 +218,7 @@ class OnRecord:
     call_at: datetime | None = None  # a call the person asked for, still to happen
     calls_stopped: bool = False
     whatsapp_window_open: bool = False
+    documents_sent: tuple[SentDocument, ...] = ()  # oldest first
 
 
 def long_moment(moment: datetime) -> str:
@@ -226,6 +236,12 @@ def render_on_record(record: OnRecord) -> str:
         lines.append(f"- A call to this person is scheduled for {long_moment(record.call_at)}.")
     if record.calls_stopped:
         lines.append("- Calls to this person have stopped.")
+    if record.documents_sent:
+        sent = "; ".join(
+            f"{d.name} ({short_moment(d.at)}, by {'a counsellor' if d.by == 'counsellor' else 'us'})"
+            for d in record.documents_sent
+        )
+        lines.append(f"- Already sent to them on WhatsApp: {sent}. Send one again only if they ask for it.")
     lines.append(
         "- The person messaged us on WhatsApp in the last 24 hours."
         if record.whatsapp_window_open

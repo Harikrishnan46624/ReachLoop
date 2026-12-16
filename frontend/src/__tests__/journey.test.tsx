@@ -175,6 +175,7 @@ const CONVERSATION: Conversation = {
     next_step: "Remind them the day before",
   },
   memory_version: 3,
+  documents_sent: [],
   turns: [
     {
       at: "2026-12-08T05:32:35Z",
@@ -293,7 +294,7 @@ describe("journey timeline", () => {
 
 // --- The screen ------------------------------------------------------------------------------
 
-function serve(routes: Record<string, () => unknown>) {
+function serve(routes: Record<string, (init?: RequestInit) => unknown>) {
   const requested: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -302,7 +303,7 @@ function serve(routes: Record<string, () => unknown>) {
       requested.push(`${init?.method ?? "GET"} ${url}`);
       const route = routes[path];
       if (!route) return new Response(JSON.stringify({ error: { code: "not_found", message: path } }), { status: 404 });
-      return new Response(JSON.stringify(route()), { status: 200 });
+      return new Response(JSON.stringify(route(init)), { status: 200 });
     }),
   );
   return requested;
@@ -448,5 +449,63 @@ describe("People screen", () => {
     expect(await within(warning).findByText("Assistant paused")).toBeTruthy();
     expect(requested).toContain("PUT /v1/contacts/p1/assistant");
     expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("lets a counsellor reply on WhatsApp with a document, and shows what was sent", async () => {
+    const user = userEvent.setup();
+    const replyTask = { ...JOURNEY.tasks[0]!, id: "t9", kind: "reply" as const, reason: "WhatsApp: fee concession" };
+    let sentBody: Record<string, unknown> | null = null;
+    const requested = serve({
+      "GET /v1/contacts": () => PAGE,
+      "GET /v1/campaigns": () => [],
+      "GET /v1/contacts/p1": () => ({ ...JOURNEY, tasks: [...JOURNEY.tasks, replyTask] }),
+      "GET /v1/contacts/p1/conversation": () => CONVERSATION,
+      "GET /v1/whatsapp-profile": () => ({
+        website_url: null,
+        brochure_url: "https://school.example.edu/brochure.pdf",
+        campus: { name: null, address: null, latitude: null, longitude: null },
+        documents: [{ name: "Fee structure 2027", url: "https://school.example.edu/fees.pdf" }],
+      }),
+      "POST /v1/contacts/p1/whatsapp": (init) => {
+        sentBody = JSON.parse(init?.body as string) as Record<string, unknown>;
+        return {
+          ...CONVERSATION,
+          documents_sent: [{ at: "2026-12-08T06:10:00Z", name: "Fee structure 2027.pdf", by: "counsellor" }],
+        };
+      },
+    });
+    const { container } = renderPeople("/people/p1");
+
+    const box = await screen.findByRole("region", { name: "Reply on WhatsApp as a counsellor" });
+    const send = within(box).getByRole("button", { name: "Send" });
+    expect(send).toBeDisabled();
+    await user.type(within(box).getByLabelText("Message"), "Yes, 10% off for the second child.");
+    await within(box).findByRole("option", { name: "Fee structure 2027" });
+    await user.selectOptions(within(box).getByLabelText("Attach a document"), "doc:Fee structure 2027");
+    expect(within(box).getByLabelText("Mark their open reply task done")).toBeChecked();
+    await user.click(send);
+
+    expect(await screen.findByText("Fee structure 2027.pdf")).toBeTruthy();
+    expect(requested).toContain("POST /v1/contacts/p1/whatsapp");
+    expect(sentBody).toMatchObject({
+      text: "Yes, 10% off for the second child.",
+      document: "doc:Fee structure 2027",
+      done_tasks: true,
+    });
+    expect(typeof sentBody!["client_ref"]).toBe("string");
+    expect(within(box).getByLabelText("Message")).toHaveValue("");
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("explains why it cannot reply once the 24-hour window has closed", async () => {
+    serve({
+      "GET /v1/contacts": () => PAGE,
+      "GET /v1/campaigns": () => [],
+      "GET /v1/contacts/p1": () => JOURNEY,
+      "GET /v1/contacts/p1/conversation": () => ({ ...CONVERSATION, whatsapp_window_open: false }),
+    });
+    renderPeople("/people/p1");
+    expect(await screen.findByText("You can reply on WhatsApp once they write to you.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Reply on WhatsApp as a counsellor" })).toBeNull();
   });
 });

@@ -8,6 +8,7 @@ import {
   CheckCheck,
   ChevronDown,
   Clock,
+  FileText,
   ListTodo,
   MessageCircle,
   Pause,
@@ -15,13 +16,14 @@ import {
   PhoneIncoming,
   Play,
   RefreshCw,
+  Send,
   TriangleAlert,
   UserPlus,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { api } from "../../api/endpoints";
-import { isForbidden, keys, useContactJourney, useConversation } from "../../api/queries";
+import { isForbidden, keys, useContactJourney, useConversation, useWhatsappProfile } from "../../api/queries";
 import type {
   ContactJourney,
   Conversation,
@@ -35,7 +37,20 @@ import type {
 } from "../../api/types";
 import { ErrorBox, useToast } from "../../components/feedback";
 import { TranscriptLoader } from "../../components/Transcript";
-import { Badge, Button, Card, CardBody, CardHeader, Notice, Spinner, StatusBadge } from "../../components/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  Checkbox,
+  Field,
+  Notice,
+  Select,
+  Spinner,
+  StatusBadge,
+  Textarea,
+} from "../../components/ui";
 import { cn } from "../../lib/cn";
 import {
   actorName,
@@ -662,6 +677,25 @@ function AssistantPanel({ contactId, conversation }: { contactId: string; conver
         {conversation.last_inbound_at && (
           <p className="text-xs text-muted">Last wrote {formatRelative(conversation.last_inbound_at)}</p>
         )}
+        {conversation.documents_sent.length > 0 && (
+          <div>
+            <h3 className="mb-1 text-xs font-medium text-muted">Sent to them</h3>
+            <ul className="space-y-1">
+              {conversation.documents_sent.map((d) => (
+                <li key={`${d.at}-${d.name}`} className="flex items-start gap-1.5 text-ink-2">
+                  <FileText className="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden />
+                  <span className="min-w-0 break-words">
+                    {d.name}{" "}
+                    <span className="text-xs text-muted">
+                      {formatDayMonth(d.at)} · {d.by === "counsellor" ? "counsellor" : "assistant"}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1 text-xs text-muted">The assistant and the call agent know these were sent.</p>
+          </div>
+        )}
         {empty ? (
           <p className="text-muted">No notes yet. They are written after a call or a WhatsApp exchange.</p>
         ) : (
@@ -700,6 +734,155 @@ function AssistantPanel({ contactId, conversation }: { contactId: string; conver
         )}
       </CardBody>
     </Card>
+  );
+}
+
+// --- Replying as a counsellor ----------------------------------------------------------------
+
+const BROCHURE = "brochure";
+const TEXT_MAX = 4096;
+
+const newRef = () => crypto.randomUUID();
+
+/** Send the person a WhatsApp message by hand: what the assistant could not answer, or a document. */
+function ReplyBox({ journey, conversation }: { journey: ContactJourney; conversation: Conversation }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const profile = useWhatsappProfile();
+  const contactId = journey.contact.id;
+  const [text, setText] = useState("");
+  const [document, setDocument] = useState("");
+  const openReplies = journey.tasks.filter(
+    (t) => t.kind === "reply" && (t.status === "open" || t.status === "acknowledged"),
+  ).length;
+  const [doneTasks, setDoneTasks] = useState(true);
+  // One id per message written, so a second click or a retry after a lost answer sends it once.
+  const ref = useRef(newRef());
+
+  const library = useMemo(() => {
+    const p = profile.data;
+    const options: { key: string; label: string }[] = [];
+    if (p?.brochure_url) options.push({ key: BROCHURE, label: "Brochure" });
+    for (const d of p?.documents ?? []) options.push({ key: `doc:${d.name}`, label: d.name });
+    return options;
+  }, [profile.data]);
+  const sentNames = new Set(conversation.documents_sent.map((d) => d.name.toLowerCase()));
+  const wasSent = (label: string) =>
+    [...sentNames].some((n) => n === `${label.toLowerCase()}.pdf` || n.endsWith(`${label.toLowerCase()}.pdf`));
+
+  const send = useMutation({
+    mutationFn: () =>
+      api.sendWhatsapp(contactId, {
+        text: text.trim() || null,
+        document: document || null,
+        client_ref: ref.current,
+        done_tasks: openReplies > 0 && doneTasks,
+      }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(keys.conversation(contactId), updated);
+      void queryClient.invalidateQueries({ queryKey: keys.contact(contactId), exact: true });
+      setText("");
+      setDocument("");
+      ref.current = newRef();
+      toast("Sent. The assistant and the call agent will know about it.");
+      // The worker sends within seconds: refresh once to show the delivery ticks.
+      window.setTimeout(() => void queryClient.invalidateQueries({ queryKey: keys.conversation(contactId) }), 5000);
+    },
+    onError: (error) => toast(isForbidden(error) ? "Your role cannot send WhatsApp messages." : error.message, "error"),
+  });
+
+  if (journey.contact.opted_out_at) {
+    return (
+      <Notice tone="red" className="mt-6">
+        They opted out, so no WhatsApp messages can be sent.
+      </Notice>
+    );
+  }
+  if (!conversation.whatsapp_window_open) {
+    return (
+      <Notice tone="amber" className="mt-6">
+        <span className="font-medium">You can reply on WhatsApp once they write to you.</span> They have not written in
+        the last 24 hours, and until they do WhatsApp allows only approved templates. Call them instead, or wait for
+        their message.
+      </Notice>
+    );
+  }
+  const empty = !text.trim() && !document;
+  return (
+    <section aria-labelledby="reply-title" className="mt-6 rounded-card border border-rule bg-paper p-4">
+      <h3 id="reply-title" className="flex items-center gap-2 text-sm font-semibold text-ink">
+        <MessageCircle className="size-4 text-success" aria-hidden /> Reply on WhatsApp as a counsellor
+      </h3>
+      <p className="mt-1 text-xs text-muted">
+        For questions the assistant could not answer. It goes from the number they wrote to, and the assistant and the
+        call agent read it before their next reply or call.
+        {conversation.assistant_paused ? "" : " The assistant stays on: pause it if you want to take over."}
+      </p>
+      <form
+        className="mt-3 space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!empty) send.mutate();
+        }}
+      >
+        <Field label="Message" htmlFor="reply-text" hint={`${text.length} / ${TEXT_MAX}`}>
+          <Textarea
+            id="reply-text"
+            value={text}
+            maxLength={TEXT_MAX}
+            rows={3}
+            placeholder="Type your answer…"
+            onChange={(e) => setText(e.target.value)}
+          />
+        </Field>
+        <Field
+          label="Attach a document"
+          htmlFor="reply-document"
+          hint={
+            library.length === 0 ? (
+              <>
+                No documents yet. An admin can add the brochure and others in{" "}
+                <Link to="/settings" className="font-medium text-accent-strong hover:underline">
+                  Settings
+                </Link>
+                .
+              </>
+            ) : document && text.trim().length > 0 && text.trim().length <= 1024 ? (
+              "Your message goes as the document's caption."
+            ) : undefined
+          }
+        >
+          <Select
+            id="reply-document"
+            value={document}
+            disabled={library.length === 0}
+            onChange={(e) => setDocument(e.target.value)}
+          >
+            <option value="">No document</option>
+            {library.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
+                {wasSent(o.label) || (o.key === BROCHURE && [...sentNames].some((n) => n.endsWith("brochure.pdf")))
+                  ? " (sent before)"
+                  : ""}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {openReplies > 0 && (
+          <Checkbox
+            checked={doneTasks}
+            onChange={(e) => setDoneTasks(e.target.checked)}
+            label={`Mark their ${openReplies === 1 ? "open reply task" : `${openReplies} open reply tasks`} done`}
+          />
+        )}
+        <div className="flex justify-end">
+          <Button type="submit" variant="primary" icon={<Send />} loading={send.isPending} disabled={empty}>
+            Send
+          </Button>
+        </div>
+      </form>
+    </section>
   );
 }
 
@@ -858,6 +1041,7 @@ export function JourneyView({ contactId }: { contactId: string }) {
           ) : null}
 
           <Timeline events={events} openCalls={openCalls} toggleCall={toggleCall} focusedId={focusedId} />
+          {convo && <ReplyBox journey={data} conversation={convo} />}
           <p className="mt-6 text-xs text-muted">
             Opening a person, their messages or a transcript is recorded in the audit log.
           </p>

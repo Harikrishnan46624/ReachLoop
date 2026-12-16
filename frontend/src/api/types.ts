@@ -444,6 +444,13 @@ export interface WhatsAppProfile {
   website_url: string | null;
   brochure_url: string | null;
   campus: WhatsAppCampus;
+  /** More documents counsellors can send by hand from a person's journey. */
+  documents?: SharedDocument[];
+}
+
+export interface SharedDocument {
+  name: string;
+  url: string;
 }
 
 export interface OptOutIn {
@@ -720,6 +727,24 @@ export interface AssistantNotes {
   next_step: string;
 }
 
+/** A document the person was sent on WhatsApp. The assistant and the voice agent are told about it. */
+export interface SentDocument {
+  at: Timestamp;
+  name: string;
+  by: "assistant" | "counsellor";
+}
+
+/** A counsellor's own WhatsApp message: text, a document from the library, or both. */
+export interface CounsellorMessageIn {
+  text?: string | null;
+  /** "brochure", or "doc:<name>" for a document in the WhatsApp details. */
+  document?: string | null;
+  /** A new id per message written: sending the same one twice sends it once. */
+  client_ref: UUID;
+  /** Mark the person's open reply tasks done. */
+  done_tasks?: boolean;
+}
+
 export interface Conversation {
   contact_id: UUID;
   assistant_paused: boolean;
@@ -729,6 +754,7 @@ export interface Conversation {
   last_inbound_at: Timestamp | null;
   memory: AssistantNotes;
   memory_version: number;
+  documents_sent: SentDocument[];
   turns: ConversationTurn[];
 }
 
