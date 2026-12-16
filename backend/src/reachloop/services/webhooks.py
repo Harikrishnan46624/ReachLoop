@@ -97,7 +97,7 @@ def verify_signature(secret: str, header: str, body: bytes, *, now: int, toleran
     signatures = [p.split("=", 1)[1] for p in header.split(",") if p.startswith("v1=")]
     try:
         timestamp = int(parts["t"])
-    except (KeyError, ValueError):
+    except KeyError, ValueError:
         return False
     if abs(now - timestamp) > tolerance:
         return False

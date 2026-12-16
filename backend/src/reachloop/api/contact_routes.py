@@ -5,6 +5,7 @@ wrote and said is read through the conversation and transcript routes, which are
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -49,12 +50,14 @@ class JourneyOut(BaseModel):
     open_tasks: int
     stage: Stage
     last_activity_at: datetime
+    heavy_use: bool
 
 
 class JourneyPage(BaseModel):
     items: list[JourneyOut]
     total: int
     stage_counts: dict[str, int]
+    heavy_use_count: int
 
 
 class ContactOut(BaseModel):
@@ -92,6 +95,7 @@ class JourneyCall(BaseModel):
     answered_at: datetime | None
     ended_at: datetime | None
     duration_seconds: int | None
+    cost_inr: Decimal | None
     has_transcript: bool
     turn_count: int | None
     opening_language: str | None
@@ -106,6 +110,7 @@ class JourneyMessage(BaseModel):
     language: str | None
     status: str
     error: str | None
+    cost_inr: Decimal | None
     created_at: datetime
     sent_at: datetime | None
     delivered_at: datetime | None
@@ -136,8 +141,49 @@ class JourneyVisit(BaseModel):
     created_at: datetime
 
 
+class JourneyCosts(BaseModel):
+    """What the workspace was charged for this person: calls by connected time, paid WhatsApp
+    templates at their price. Unanswered calls, failed messages and replies in the window are free."""
+
+    total_inr: Decimal
+    calls_inr: Decimal
+    whatsapp_inr: Decimal
+    calls: int
+    calls_charged: int
+    connected_seconds: int
+    messages: int
+    messages_charged: int
+
+
+class UsageLimits(BaseModel):
+    calls_in: int
+    call_minutes: int
+    messages: int
+
+
+class UsageWindow(BaseModel):
+    """What the person started in the window: calls to the line and WhatsApp messages they wrote."""
+
+    hours: int
+    calls_in: int
+    call_seconds: int
+    messages: int
+    over: list[Literal["calls_in", "call_minutes", "messages"]]
+    limits: UsageLimits
+
+
+class HeavyUse(BaseModel):
+    """Whether this person's own calls and messages reached a heavy-use limit (domain/heavy_use.py)."""
+
+    heavy: bool
+    last_24h: UsageWindow
+    last_7d: UsageWindow
+
+
 class ContactJourneyOut(BaseModel):
     contact: ContactOut
+    costs: JourneyCosts
+    usage: HeavyUse
     journeys: list[JourneyOut]
     calls: list[JourneyCall]
     messages: list[JourneyMessage]
@@ -184,16 +230,29 @@ async def get_contacts(
     ctx: PeopleReader,
     campaign_id: UUID | None = None,
     stage: Stage | None = None,
+    heavy_use: Annotated[
+        bool, Query(description="Only people whose own calls or WhatsApp messages reached a limit")
+    ] = False,
     q: Annotated[str | None, Query(max_length=100, description="A name, or the number's last digits")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> JourneyPage:
     async with ctx.session() as session:
-        page, counts = await contact_views.list_journeys(
-            session, campaign_id=campaign_id, stage=stage, q=q, limit=limit, offset=offset
+        page, counts, heavy = await contact_views.list_journeys(
+            session,
+            campaign_id=campaign_id,
+            stage=stage,
+            heavy_use=heavy_use,
+            q=q,
+            limit=limit,
+            offset=offset,
+            now=ctx.now(),
         )
     return JourneyPage(
-        items=[JourneyOut.model_validate(i) for i in page.items], total=page.total, stage_counts=counts
+        items=[JourneyOut.model_validate(i) for i in page.items],
+        total=page.total,
+        stage_counts=counts,
+        heavy_use_count=heavy,
     )
 
 
@@ -205,7 +264,7 @@ async def get_contacts(
 )
 async def get_contact(contact_id: UUID, ctx: PeopleReader) -> ContactJourneyOut:
     async with ctx.session() as session:
-        journey = await contact_views.contact_journey(session, contact_id)
+        journey = await contact_views.contact_journey(session, contact_id, now=ctx.now())
         audit(
             session, ctx.workspace_id, ctx.actor, "contact.read", target_type="contact", target_id=contact_id
         )

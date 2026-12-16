@@ -541,7 +541,7 @@ sequenceDiagram
     end
 ```
 
-The same memory (`conversation_turns`, `contact_memories`) is read by the next call's context and updated after each analysed call, so chat and calls share one history. Staff can pause the assistant for one person (`PUT /v1/contacts/{id}/assistant`).
+The same memory (`conversation_turns`, `contact_memories`) is read by the next call's context and updated after each analysed call, so chat and calls share one history. Staff can pause the assistant for one person (`PUT /v1/contacts/{id}/assistant`). They can also reply by hand inside the 24-hour window (`POST /v1/contacts/{id}/whatsapp`, with text or a document from the library). That reply is written to the same timeline as the counsellor's, and documents sent are kept on record for both agents.
 
 ## 17. Data events and webhooks
 

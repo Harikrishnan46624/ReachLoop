@@ -21,6 +21,7 @@ import type {
   ContactImport,
   ContactJourney,
   Conversation,
+  CounsellorMessageIn,
   JourneyPage,
   Credits,
   Eligibility,
@@ -174,6 +175,8 @@ export const api = {
     request<Conversation>(`/v1/contacts/${id(contactId)}/conversation`, { query: { limit } }),
   setAssistant: (contactId: UUID, paused: boolean) =>
     request<Conversation>(`/v1/contacts/${id(contactId)}/assistant`, { method: "PUT", body: { paused } }),
+  sendWhatsapp: (contactId: UUID, body: CounsellorMessageIn) =>
+    request<Conversation>(`/v1/contacts/${id(contactId)}/whatsapp`, { method: "POST", body }),
 
   // Calls, review, tasks
   calls: (filters: CallFilters) => request<CallPage>("/v1/calls", { query: { ...filters } }),

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from decimal import Decimal
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 
-from reachloop.db.models import AuditEvent, JourneyJob
+from reachloop.db.models import AuditEvent, CallAttempt, JourneyJob
 from reachloop.domain.calls.results import SystemOutcome
 from reachloop.services.calls import CallReport
 from reachloop.services.contact_memory import record_turn
@@ -27,6 +28,76 @@ from tests.integration.test_post_call_loop import (
 pytestmark = pytest.mark.integration
 
 make_runner = test_post_call_loop.make_runner  # the post-call tests' runner fixture, shared
+
+
+async def test_heavy_users_of_the_line_and_the_assistant_are_flagged(
+    client, admin_db, app_container, new_workspace
+):
+    workspace_id, key, campaign_id, contacts = await ready_campaign(client, admin_db, new_workspace)
+    h = auth(key)
+    ramesh, leela = contacts.pop("Ramesh Nair"), contacts.pop("Leela Menon")
+    quiet, dialled = list(contacts.values())[:2]
+
+    async def wrote(contact_id, n: int, at) -> None:
+        async with app_container.db.tenant(workspace_id) as session:
+            cipher = await app_container.keyring.cipher(session, workspace_id)
+            for i in range(n):
+                await record_turn(
+                    session,
+                    cipher,
+                    workspace_id=workspace_id,
+                    contact_id=contact_id,
+                    campaign_id=None,
+                    channel="whatsapp",
+                    speaker="person",
+                    kind="text",
+                    text=f"hi {i}",
+                    at=at,
+                    source_ref=f"wa-in:{contact_id}:{at.isoformat()}:{i}",
+                )
+
+    async def called_in(contact_id, *, seconds: int) -> None:
+        attempt = await dial(app_container, workspace_id, campaign_id, contact_id, NOW - timedelta(hours=1))
+        async with admin_db.tenant(workspace_id) as session:
+            await session.execute(
+                update(CallAttempt)
+                .where(CallAttempt.id == attempt)
+                .values(direction="inbound", duration_seconds=seconds)
+            )
+
+    # Ramesh calls the line twice for eight minutes each: 16 minutes in a day is over the limit.
+    await called_in(ramesh, seconds=480)
+    await called_in(ramesh, seconds=480)
+    # Leela writes 30 WhatsApp messages in an hour.
+    await wrote(leela, 30, NOW - timedelta(hours=1))
+    # Just under the day's limit, and a lot more eight days ago, outside both windows.
+    await wrote(quiet, 29, NOW - timedelta(hours=2))
+    await wrote(quiet, 150, NOW - timedelta(days=8))
+    # Calls we make do not count, however many.
+    for _ in range(4):
+        await dial(app_container, workspace_id, campaign_id, dialled, NOW - timedelta(hours=1))
+
+    people = (await client.get("/v1/contacts", headers=h)).json()
+    flagged = {p["contact_id"] for p in people["items"] if p["heavy_use"]}
+    assert flagged == {str(ramesh), str(leela)} and people["heavy_use_count"] == 2
+    only = (await client.get("/v1/contacts", params={"heavy_use": "true"}, headers=h)).json()
+    assert {p["contact_id"] for p in only["items"]} == flagged and only["total"] == 2
+    assert only["stage_counts"] == people["stage_counts"]  # the counts ignore this filter
+
+    usage = (await client.get(f"/v1/contacts/{ramesh}", headers=h)).json()["usage"]
+    assert usage["heavy"] is True
+    day = usage["last_24h"]
+    assert (day["calls_in"], day["call_seconds"], day["messages"], day["over"]) == (
+        2,
+        960,
+        0,
+        ["call_minutes"],
+    )
+    assert day["limits"] == {"calls_in": 3, "call_minutes": 15, "messages": 30}
+    usage = (await client.get(f"/v1/contacts/{leela}", headers=h)).json()["usage"]
+    assert usage["last_24h"]["over"] == ["messages"] and usage["last_7d"]["messages"] == 30
+    usage = (await client.get(f"/v1/contacts/{quiet}", headers=h)).json()["usage"]
+    assert usage["heavy"] is False and usage["last_7d"]["messages"] == 29
 
 
 async def test_people_calls_and_a_journey_show_every_step(
@@ -112,6 +183,12 @@ async def test_people_calls_and_a_journey_show_every_step(
     paged = (await client.get("/v1/contacts", params={"limit": 2, "offset": 4}, headers=h)).json()
     assert len(paged["items"]) == 1 and paged["total"] == 5
 
+    # The agent's result path charges a call; these tests record results directly, so set it here.
+    async with admin_db.tenant(workspace_id) as session:
+        await session.execute(
+            update(CallAttempt).where(CallAttempt.id == answered).values(cost_inr=Decimal("12.50"))
+        )
+
     # One person's journey: the call and its outcome, the message and its delivery, the task.
     journey = (await client.get(f"/v1/contacts/{ramesh}", headers=h)).json()
     assert journey["contact"]["name"] == "Ramesh Nair" and journey["contact"]["phone_masked"] == "******0001"
@@ -124,6 +201,15 @@ async def test_people_calls_and_a_journey_show_every_step(
     assert task["status"] == "open"
     [link] = journey["journeys"]
     assert (link["stage"], link["campaign_id"]) == ("replied", campaign_id)
+    # What they cost: the answered call by its connected time, the template at its price.
+    costs = journey["costs"]
+    assert Decimal(call["cost_inr"]) == Decimal("12.50") and Decimal(message["cost_inr"]) > 0
+    assert Decimal(costs["calls_inr"]) == Decimal("12.50")
+    assert Decimal(costs["whatsapp_inr"]) == Decimal(message["cost_inr"]).quantize(Decimal("0.01"))
+    assert Decimal(costs["total_inr"]) == Decimal(costs["calls_inr"]) + Decimal(costs["whatsapp_inr"])
+    counted = ("calls", "calls_charged", "messages", "messages_charged")
+    assert [costs[k] for k in counted] == [1, 1, 1, 1]
+    assert costs["connected_seconds"] == call["duration_seconds"]
     reads = await rows(app_container, workspace_id, AuditEvent, AuditEvent.action == "contact.read")
     assert len(reads) == 1
 
@@ -146,6 +232,9 @@ async def test_people_calls_and_a_journey_show_every_step(
     assert [c["contact_name"] for c in unanswered["items"]] == ["Leela Menon"]
     mine = (await client.get("/v1/calls", params={"contact_id": str(leela)}, headers=h)).json()
     assert [c["id"] for c in mine["items"]] == [str(missed)]
+    # An unanswered call costs nothing.
+    leela_costs = (await client.get(f"/v1/contacts/{leela}", headers=h)).json()["costs"]
+    assert (leela_costs["total_inr"], leela_costs["calls"], leela_costs["calls_charged"]) == ("0.00", 1, 0)
 
     # A viewer sees totals elsewhere, but no names.
     async with admin_db.tenant(workspace_id) as session:

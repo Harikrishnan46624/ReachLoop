@@ -296,7 +296,7 @@ class WhatsAppAssistant:
             )
             for p in pending
         ]
-        record = await on_record(session, contact.id, talk.campaign_id, row, now)
+        record = await on_record(session, contact.id, talk.campaign_id, row, now, cipher)
         memory = read_memory(row, cipher)
         pack = await _pack(session, talk.spec)
         query = " ".join(e.text for e in pending_entries)[-600:]

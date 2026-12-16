@@ -61,7 +61,7 @@ def asyncpg_dsn(url: str) -> str:
 def _uuid(value: Any) -> str | None:
     try:
         return str(value if isinstance(value, uuid.UUID) else uuid.UUID(str(value)))
-    except (ValueError, TypeError, AttributeError):
+    except ValueError, TypeError, AttributeError:
         return None
 
 

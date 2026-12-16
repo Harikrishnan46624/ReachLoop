@@ -530,7 +530,7 @@ async def write_voice_samples(
                     continue
                 try:
                     audio = base64.b64decode((response.json().get("audios") or [""])[0], validate=True)
-                except (ValueError, TypeError, AttributeError):
+                except ValueError, TypeError, AttributeError:
                     audio = b""
                 if not audio:
                     result.problems.append(f"{where}: no audio in Sarvam's answer")

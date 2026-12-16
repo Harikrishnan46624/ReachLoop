@@ -42,7 +42,7 @@ flowchart LR
         pg[("pgvector/pgvector:pg16<br/>port 5434<br/>roles from init.sql")]
         redis[("redis:7.4-alpine<br/>127.0.0.1:6380<br/>cache only")]
     end
-    subgraph venv["backend/.venv, Python 3.12"]
+    subgraph venv["backend/.venv, Python 3.14"]
         api["uvicorn reachloop.api.app:create_app"]
         worker["python -m reachloop.worker"]
         dialler["python -m reachloop.dialler"]
@@ -61,7 +61,7 @@ flowchart LR
 docker compose up -d postgres redis
 copy .env.example .env                  # set REACHLOOP_PHONE_HASH_KEY and REACHLOOP_MASTER_KEY
 cd backend
-py -3.12 -m venv .venv
+py -3.14 -m venv .venv
 .venv\Scripts\pip install -e ".[dev,agent]"
 .venv\Scripts\alembic upgrade head
 .venv\Scripts\python -m reachloop.cli create-workspace --name "Greenfield Academy"

@@ -60,7 +60,7 @@ Invoke-Step 'Database and cache' $root { docker compose up -d --wait postgres re
 
 # First run on a machine only.
 if (-not (Test-Path (Join-Path $backend '.venv'))) {
-    Invoke-Step 'Create the Python environment' $backend { py -3.12 -m venv .venv }
+    Invoke-Step 'Create the Python environment' $backend { py -3.14 -m venv .venv }
     Invoke-Step 'Install the backend' $backend { .\.venv\Scripts\pip install -e '.[dev,agent]' }
 }
 if (-not (Test-Path (Join-Path $frontend 'node_modules'))) {

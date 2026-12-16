@@ -34,6 +34,11 @@ How ReachLoop sends WhatsApp messages, routes replies and answers parents.
   - Messages go out only between 09:00 and 21:00 IST, at most 3 to a contact in 24 hours.
   - **Free inside the service window.** If the person wrote to us in the last 24 hours, a playbook step goes out as a free session message instead of the paid template: the same words, with the quick replies as reply buttons carrying the same ids (a list when there are more than three). This needs at least 10 minutes of the window left and the same number the person wrote to; otherwise the template goes out. The step still counts towards the 3-a-day limit and records no cost line. Only templates from the library are sent this way.
 - **At most once.** A message row is written before the provider is called. If the worker dies mid-send, the message is marked `delivery_unknown` rather than sent twice.
+- **Ticks both ways.** Our messages show sent, delivered and read ticks in the console, from WhatsApp's status webhooks. The person sees blue ticks on their own messages once we answer:
+  - When an answer goes out (from the rules, the assistant or a counsellor), their newest message is marked read just before it, from the number they wrote to. This also marks every earlier message read.
+  - While the assistant writes, they also see "typing...". It clears when the answer arrives, or after 25 seconds.
+  - Messages nobody has answered stay grey. This includes the time a counsellor has paused the assistant for that person, until the counsellor replies.
+  - A receipt that fails is logged as `whatsapp.read_receipt_failed` and never holds up the reply. `REACHLOOP_WHATSAPP_READ_RECEIPTS=false` turns read receipts off.
 
 ## Templates
 
@@ -126,9 +131,12 @@ Typed messages are answered by a model that works inside rules (`services/assist
 - **Notes.** The assistant keeps short notes in `contact_memories`: a summary, facts, what the person asked about, open items and the next step. Both tables are encrypted with the workspace's key.
 - **Into the call.** The voice agent's call context carries the notes and recent turns, so a call can open with "You asked about hostel fees on WhatsApp".
 - **After the call.** After an analysed call, the assistant runs again. It updates the notes and, if the person wrote in the last 24 hours, sends what the call promised, without repeating the playbook's templates.
+- **Documents sent.** Every document sent on WhatsApp is kept on record, whether the assistant sent it or a counsellor did. This includes the brochure and anything from the document library. Both the assistant and the voice agent are told what was sent and when, even after those messages have scrolled out of the recent timeline, so they do not send it again unless asked.
 
 ### Counsellors stay in charge
 
 - **Reading.** `GET /v1/contacts/{id}/conversation` shows the timeline and notes to staff who may read transcripts. Every read is audited.
+- **Replying by hand.** When the assistant cannot answer, a counsellor replies from the person's page in the console (People, then the person, then *Reply on WhatsApp as a counsellor*). The API is `POST /v1/contacts/{id}/whatsapp` with `text`, `document`, or both. `document` is `"brochure"` or `"doc:<name>"` from the document library. Include a fresh `client_ref` with each message: sending the same one twice sends the message once. `done_tasks: true` closes the person's open reply tasks. The message goes out as a free session message from the number the person wrote to, and only inside the 24-hour window their last message opened. Outside it the call returns `409 window_closed`. The message is written to the timeline as the counsellor's, so the assistant's next reply and the next call build on it, and messages it answered are not answered again by the assistant. Roles that work tasks may send; each send is audited as `whatsapp.counsellor_sent`.
+- **Document library.** Besides the brochure, admins can list up to 20 more documents, each a name and a public `https` link to a PDF: fee sheets, hostel guides, forms. They are set in Settings > WhatsApp, or as `documents` in `PUT /v1/whatsapp-profile`. Counsellors can send only documents from this list.
 - **Pausing for one person.** `PUT /v1/contacts/{id}/assistant` with `{"paused": true}` stops the assistant for that person. Their typed messages become counsellor tasks with no automatic reply.
 - **Turning it off.** `REACHLOOP_WHATSAPP_ASSISTANT=false` turns the assistant off everywhere.

@@ -85,7 +85,7 @@ class FeedCursor:
             raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
             data = json.loads(raw)
             cursor = cls(txid=int(data["x"]), id=int(data["i"]))
-        except (binascii.Error, ValueError, KeyError, TypeError, UnicodeDecodeError):
+        except binascii.Error, ValueError, KeyError, TypeError, UnicodeDecodeError:
             raise invalid("cursor_invalid", "The cursor is not one this API issued.") from None
         if cursor.txid < 0 or cursor.id < 0:
             raise invalid("cursor_invalid", "The cursor is not one this API issued.")

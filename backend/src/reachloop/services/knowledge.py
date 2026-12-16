@@ -95,7 +95,7 @@ def _decode(raw: bytes) -> list[Passage] | None:
             Passage(uuid.UUID(item["c"]), item["d"], item["s"], item["t"], float(item["r"]))
             for item in json.loads(raw)
         ]
-    except (ValueError, KeyError, TypeError):
+    except ValueError, KeyError, TypeError:
         return None  # written by another version, or damaged: search again
 
 
