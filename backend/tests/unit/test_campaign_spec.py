@@ -22,6 +22,8 @@ SAMPLE_OUTCOME = {
         "questions": ["fees", "transport"],
         "objection": None,
         "application_requested": False,
+        "objection_category": None,
+        "competitor": None,
     },
     "summary": "Father keen. Campus visit booked Saturday 10:30 with mother. Asked about fees and the Kakkanad bus.",
     "next_action": "send_visit_confirmation",
@@ -37,8 +39,9 @@ def spec_dict() -> dict:
 
 def test_admissions_template_is_registered():
     template = template_registry().get("admissions")
-    assert template.meta.version == "1.6.0"
-    assert template_registry().get("admissions", "1.6.0") is template
+    assert template.meta.version == "1.7.0"
+    assert template_registry().get("admissions", "1.7.0") is template
+    assert "objection_category" in template.spec.outcome.fields_schema["properties"]
     assert (
         "virtual assistant" in template_registry().get("admissions", "1.3.0").spec.disclosure.opening["en-IN"]
     )

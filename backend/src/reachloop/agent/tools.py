@@ -29,6 +29,7 @@ EndReason = Literal[
     "off_topic",
     "abusive",
     "person_unavailable",
+    "voicemail",
 ]
 
 

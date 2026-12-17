@@ -80,8 +80,8 @@ function ToastItem({ toast, paused, onDismiss }: { toast: Toast; paused: boolean
   return (
     <div
       className={cn(
-        "pointer-events-auto flex items-start gap-2 rounded-control border bg-paper py-3 pr-2 pl-4 text-sm shadow-[0_8px_24px_-6px_var(--color-scrim)]",
-        error ? "border-error/25" : "border-success/25",
+        "toast pointer-events-auto flex items-start gap-2 rounded-control bg-paper py-3 pr-2 pl-4 text-sm shadow-[0_8px_24px_-6px_var(--color-scrim)]",
+        error ? "ring-1 ring-error/25" : "ring-1 ring-success/25",
       )}
     >
       {error ? (

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +24,7 @@ from reachloop.db.models import (
     CallTranscript,
     Campaign,
     CampaignContact,
+    CampaignRun,
     CampaignVersion,
     Contact,
     JourneyJob,
@@ -31,15 +32,32 @@ from reachloop.db.models import (
 from reachloop.domain.calls.results import UNREACHED, USES_ATTEMPT, SystemOutcome
 from reachloop.domain.calls.transcript import Transcript
 from reachloop.domain.campaigns.spec import CampaignSpec, SystemTrigger
-from reachloop.domain.compliance.windows import band_at, next_band_start
+from reachloop.domain.compliance.windows import band_at, best_next_band
 from reachloop.security.crypto import FieldCipher
+from reachloop.services.call_times import answer_rates, answered_bands
 from reachloop.services.common import Actor, KeyRing, audit, conflict, invalid, not_found
 from reachloop.services.followup_plans import enqueue_playbook
 from reachloop.services.opt_outs import block_phone_hash
 
 MAX_CALLBACK_AHEAD = timedelta(days=14)
+# SIP answers meaning the number does not exist: 404 not found, 484 address incomplete, 604 does
+# not exist anywhere. Such a number is marked invalid at once instead of being tried again.
+DEAD_NUMBER_SIP = frozenset({404, 484, 604})
+INVALID_NUMBER = "number_not_in_service"
 # A short wait before redialling after our own failure, so a broken trunk is not hammered.
 FAILURE_RETRY_DELAY = timedelta(minutes=2)
+# Results after which the team may ask for one more call from the Calls page: nobody spoke.
+RETRYABLE = UNREACHED | {SystemOutcome.TRUNK_FAILURE, SystemOutcome.PLATFORM_FAILURE}
+
+
+@dataclass(frozen=True, slots=True)
+class RetryQueued:
+    call_id: uuid.UUID
+    campaign_id: uuid.UUID
+    contact_id: uuid.UUID
+    queued_at: datetime
+    # The dialler calls only while a run is on; otherwise the call waits for the next run.
+    campaign_running: bool
 
 
 def transcript_context(attempt_id: uuid.UUID) -> str:
@@ -92,6 +110,8 @@ class CallReport:
     turn_latency: dict[str, Any] | None = None
     # A sweep closing an attempt whose result never came: always a platform failure.
     swept: bool = False
+    # The network said the number does not exist or is not in service.
+    number_invalid: bool = False
 
 
 def swept_placeholder(attempt: CallAttempt) -> bool:
@@ -267,11 +287,12 @@ class CallService:
         link = await campaign_link(session, attempt.campaign_id, attempt.contact_id, for_update=True)
         if reschedule:
             link.last_attempt_at = report.ended_at
+        manual_retry = link.retry_requested_at is not None
         if outcome in USES_ATTEMPT:
-            # The call happened, so a requested callback time is used up. A trunk or platform
-            # failure keeps it: the retry is still the callback the person asked for.
+            # The call happened, so a requested callback time, or a retry the team asked for, is
+            # used up. A trunk or platform failure keeps both: the retry is still the one asked for.
             if reschedule:
-                link.callback_at = None
+                link.callback_at = link.retry_requested_at = None
             link.attempts += 1
             if attempt.band and attempt.band not in link.tried_bands:
                 link.tried_bands = [*link.tried_bands, attempt.band]
@@ -283,13 +304,38 @@ class CallService:
                 _set_open(link, "in_progress", None)
         elif not reschedule and outcome is not SystemOutcome.DO_NOT_CALL:
             pass  # a later call to this person decides what happens next
+        elif outcome in UNREACHED and (report.number_invalid or report.sip_status in DEAD_NUMBER_SIP):
+            # Calling a number that does not exist again only costs money: stop, in every campaign.
+            contact = await session.get(Contact, attempt.contact_id, with_for_update=True)
+            assert contact is not None
+            if contact.invalid_reason is None:
+                contact.invalid_reason = INVALID_NUMBER
+                audit(
+                    session,
+                    workspace_id,
+                    actor,
+                    "contact.number_invalid",
+                    target_type="contact",
+                    target_id=contact.id,
+                    data={"sip_status": report.sip_status, "call_attempt_id": str(attempt.id)},
+                )
+            _set_closed(link, "done", "invalid_number")
         elif outcome in UNREACHED:
             next_try = None
             if link.attempts < spec.calling.max_attempts:
-                next_try = next_band_start(now, spec.calling, exclude=link.tried_bands)
+                next_try = best_next_band(
+                    now,
+                    spec.calling,
+                    exclude=link.tried_bands,
+                    answer_rates=await answer_rates(session, now),
+                    answered_bands=await answered_bands(session, attempt.contact_id),
+                )
             if next_try is None:
                 _set_closed(link, "done", SystemTrigger.UNREACHED.value)
-                playbook_trigger = SystemTrigger.UNREACHED.value
+                # A retry the team asked for after the last attempt does not send the
+                # "we could not reach you" follow-up a second time.
+                if not (manual_retry and await _unreached_followup_queued(session, attempt)):
+                    playbook_trigger = SystemTrigger.UNREACHED.value
             else:
                 _set_open(link, "pending", next_try)
         elif outcome is SystemOutcome.CALL_BACK_LATER:
@@ -330,6 +376,91 @@ class CallService:
             )
         await session.flush()
         return attempt
+
+
+async def request_retry(
+    session: AsyncSession, actor: Actor, workspace_id: uuid.UUID, attempt_id: uuid.UUID, *, now: datetime
+) -> RetryQueued:
+    """Put the person called back at the front of the campaign's queue for one more call.
+
+    Only the latest call to the person in that campaign, made by the agent and not answered, can
+    be retried. The call may go past the campaign's attempt limit and its time-band rotation; the
+    dialler still runs every legal, consent and do-not-disturb check before it dials.
+    """
+    attempt = await session.get(CallAttempt, attempt_id)
+    if attempt is None:
+        raise not_found("Call")
+    if attempt.direction != "outbound":
+        raise conflict("not_outbound", "This person called in; only calls the agent made can be retried.")
+    if attempt.system_outcome is None:
+        raise conflict("call_in_progress", "This call has no result yet.")
+    if attempt.system_outcome not in RETRYABLE:
+        raise conflict("call_answered", "This call was answered, so it is not retried from here.")
+    later = await session.scalar(
+        select(
+            exists().where(
+                CallAttempt.campaign_id == attempt.campaign_id,
+                CallAttempt.contact_id == attempt.contact_id,
+                CallAttempt.created_at > attempt.created_at,
+            )
+        )
+    )
+    if later:
+        raise conflict("not_latest_call", "There is a later call to this person in this campaign.")
+    contact = await session.get(Contact, attempt.contact_id)
+    campaign = await session.get(Campaign, attempt.campaign_id)
+    assert contact is not None and campaign is not None
+    masked = masked_from_last4(contact.phone_last4)
+    if contact.invalid_reason is not None:
+        raise conflict("number_invalid", f"{masked} is not a working number, so it is not called again.")
+    if contact.opted_out_at is not None:
+        raise conflict("opted_out", f"{masked} asked not to be contacted.")
+    if campaign.status == "archived":
+        raise conflict("campaign_archived", "The campaign is archived; it makes no more calls.")
+    link = await campaign_link(session, attempt.campaign_id, attempt.contact_id, for_update=True)
+    if link.status == "stopped":
+        raise conflict("contact_stopped", "This person was stopped in this campaign.")
+    if link.status == "in_progress":
+        raise conflict("already_reached", "This person has been reached in this campaign since.")
+
+    link.status, link.final_outcome = "pending", None
+    link.next_eligible_at = link.retry_requested_at = now
+    running = bool(
+        await session.scalar(
+            select(exists().where(CampaignRun.campaign_id == campaign.id, CampaignRun.status == "running"))
+        )
+    )
+    audit(
+        session,
+        workspace_id,
+        actor,
+        "call.retry_requested",
+        target_type="call_attempt",
+        target_id=attempt.id,
+        data={
+            "campaign_id": str(campaign.id),
+            "contact_id": str(contact.id),
+            "system_outcome": attempt.system_outcome,
+            "attempts_used": link.attempts,
+            "campaign_running": running,
+        },
+    )
+    await session.flush()
+    return RetryQueued(attempt.id, campaign.id, contact.id, now, running)
+
+
+async def _unreached_followup_queued(session: AsyncSession, attempt: CallAttempt) -> bool:
+    """Whether this campaign's unreached follow-up was already queued for this person."""
+    found = await session.scalar(
+        select(JourneyJob.id)
+        .where(
+            JourneyJob.campaign_id == attempt.campaign_id,
+            JourneyJob.contact_id == attempt.contact_id,
+            JourneyJob.idempotency_key.like(f"playbook:{SystemTrigger.UNREACHED.value}:%"),
+        )
+        .limit(1)
+    )
+    return found is not None
 
 
 def _set_open(link: CampaignContact, status: str, next_eligible_at: datetime | None) -> None:

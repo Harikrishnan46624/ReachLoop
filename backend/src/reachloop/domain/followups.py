@@ -35,6 +35,7 @@ class PlannedStep:
     task_due_at: datetime | None
     skip_reason: str | None = None
     anchor: Anchor = Anchor.OUTCOME
+    skip_if_engaged: bool = False
 
 
 def find_rule(spec: CampaignSpec, outcome: str, sub_label: str | None) -> PlaybookRule | None:
@@ -101,7 +102,11 @@ def plan_steps(
         else:
             run_at = recorded_at + offset
         due = run_at + timedelta(minutes=step.task_due_minutes) if step.task_due_minutes else None
-        planned.append(PlannedStep(index, step.action, step.template, run_at, due, skip, step.anchor))
+        planned.append(
+            PlannedStep(
+                index, step.action, step.template, run_at, due, skip, step.anchor, step.skip_if_engaged
+            )
+        )
     return planned
 
 

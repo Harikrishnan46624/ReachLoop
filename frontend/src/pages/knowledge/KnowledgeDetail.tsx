@@ -246,8 +246,8 @@ function FactSheetEditor({ set, editable }: { set: KnowledgeSetDetail; editable:
           Drafted by {generated.model ?? "the model"}
           {generated.cost_inr && ` for ${formatInr(generated.cost_inr)}`}
           {dropped > 0 &&
-            ` · ${dropped} drafted fact${dropped === 1 ? " was" : "s were"} dropped because a figure was not in its source`}
-          {set.fact_sheet?.edited_by && ` · edited by ${actorName(set.fact_sheet.edited_by)}`}
+            `. ${dropped} drafted fact${dropped === 1 ? " was" : "s were"} dropped because a figure was not in its source`}
+          {set.fact_sheet?.edited_by && `. Edited by ${actorName(set.fact_sheet.edited_by)}`}
         </CardBody>
       )}
 

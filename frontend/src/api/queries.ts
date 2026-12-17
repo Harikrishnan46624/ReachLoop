@@ -46,6 +46,7 @@ export const keys = {
   call: (id: UUID) => ["calls", id] as const,
   calls: (filters: CallFilters) => ["calls", "list", filters] as const,
   contacts: (filters: ContactFilters) => ["contacts", "list", filters] as const,
+  contactLists: ["contacts", "list"] as const,
   contact: (id: UUID) => ["contacts", id] as const,
   conversation: (id: UUID) => ["contacts", id, "conversation"] as const,
   dataAccessCatalogue: ["data-access", "catalogue"] as const,

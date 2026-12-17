@@ -52,6 +52,7 @@ async def enqueue_playbook(
                 "template": step.template,
                 "anchor": step.anchor.value,
                 "task_due_at": step.task_due_at.isoformat() if step.task_due_at else None,
+                "skip_if_engaged": step.skip_if_engaged,
             },
             "idempotency_key": f"playbook:{source_key}:{step.index}",
             "status": "skipped" if step.skip_reason else "scheduled",

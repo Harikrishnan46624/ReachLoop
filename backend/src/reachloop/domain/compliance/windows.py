@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from datetime import datetime, timedelta
 
 from reachloop.domain.compliance.calling_rules import CallingRules, TimeBand, Weekday
@@ -39,6 +39,41 @@ def band_at(moment: datetime, calling: CallingRules) -> TimeBand | None:
         if band.start <= local.time() < band.end:
             return band
     return None
+
+
+def best_next_band(
+    after: datetime,
+    calling: CallingRules,
+    *,
+    exclude: Collection[str] = (),
+    answer_rates: Mapping[str, float] | None = None,
+    answered_bands: Collection[str] = (),
+    max_extra_wait: timedelta = timedelta(hours=24),
+) -> datetime | None:
+    """Like next_band_start, but prefers the band people are most likely to pick up in.
+
+    Among the untried bands, those that start within `max_extra_wait` of the earliest are
+    compared: a band this person has answered in before wins, then the band with the best answer
+    rate across the workspace. Bands with no rate (too few calls to tell) count as average. With no
+    rates and no history this is exactly next_band_start.
+    """
+    earliest = next_band_start(after, calling, exclude=exclude)
+    if earliest is None or not (answer_rates or answered_bands):
+        return earliest
+    rates = dict(answer_rates or {})
+    average = sum(rates.values()) / len(rates) if rates else 0.0
+    best: tuple[float, datetime] | None = None
+    for band in calling.bands:
+        if band.key in exclude:
+            continue
+        others = [b.key for b in calling.bands if b.key != band.key]
+        start = next_band_start(after, calling, exclude=[*exclude, *others])
+        if start is None or start - earliest > max_extra_wait:
+            continue
+        score = (1.0 if band.key in answered_bands else 0.0) + rates.get(band.key, average)
+        if best is None or score > best[0] or (score == best[0] and start < best[1]):
+            best = (score, start)
+    return best[1] if best else earliest
 
 
 def next_band_start(

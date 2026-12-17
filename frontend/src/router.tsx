@@ -180,6 +180,13 @@ export const routes: RouteObject[] = [
                 ),
               },
               {
+                path: "insights",
+                ...screen(
+                  () => import("./pages/Insights"),
+                  (m) => m.Insights,
+                ),
+              },
+              {
                 path: "settings",
                 ...screen(
                   () => import("./pages/Settings"),

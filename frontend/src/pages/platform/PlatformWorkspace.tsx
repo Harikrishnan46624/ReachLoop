@@ -147,9 +147,21 @@ function SettingsTab({ workspace }: { workspace: PlatformWorkspaceDetail }) {
           </div>
         </form>
       </CardBody>
-      <CardBody className="border-t border-rule text-sm text-muted">
-        Workspace id <span className="font-mono text-xs text-ink-2">{workspace.id}</span> · created{" "}
-        {formatDateTime(workspace.created_at)} · time zone {workspace.timezone}
+      <CardBody className="border-t border-rule">
+        <dl className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-[auto_auto_auto] sm:justify-start">
+          <div>
+            <dt className="text-xs text-muted">Workspace id</dt>
+            <dd className="font-mono text-xs text-ink-2">{workspace.id}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted">Created</dt>
+            <dd className="text-ink-2">{formatDateTime(workspace.created_at)}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted">Time zone</dt>
+            <dd className="text-ink-2">{workspace.timezone}</dd>
+          </div>
+        </dl>
       </CardBody>
     </Card>
   );
@@ -254,7 +266,7 @@ function MoneyTab({ workspace }: { workspace: PlatformWorkspaceDetail }) {
                     <tr key={entry.id}>
                       <td className="whitespace-nowrap text-muted">{formatDateTime(entry.created_at)}</td>
                       <td>{humanize(entry.reason)}</td>
-                      <td className="font-mono text-xs">{entry.ref ?? "—"}</td>
+                      <td className="font-mono text-xs">{entry.ref ?? "None"}</td>
                       <td className={`text-right tabular-nums ${delta < 0 ? "text-ink-2" : "text-success"}`}>
                         {delta > 0 ? "+" : ""}
                         {formatInr(entry.delta_inr)}

@@ -129,6 +129,7 @@ async def test_every_step_of_a_journey_is_costed_and_rolled_up(
         "playbook:send_whatsapp",
         "playbook:send_whatsapp",
         "playbook:send_whatsapp",  # the brochure, skipped: the parent booked a visit
+        "playbook:send_whatsapp",  # the check on the morning of the visit
     ]
     for step in steps:
         own = [line for line in lines if line["step_id"] == step["step_id"]]
@@ -148,7 +149,7 @@ async def test_every_step_of_a_journey_is_costed_and_rolled_up(
         == hot["cost_inr"]
         == total(by_step["call", str(ramesh)]) + analysis["cost_inr"] + message["cost_inr"]
     )
-    assert (hot["dials"], hot["answered"], hot["connected_seconds"], hot["steps"]) == (1, 1, 150, 6)
+    assert (hot["dials"], hot["answered"], hot["connected_seconds"], hot["steps"]) == (1, 1, 150, 7)
     assert hot["charged_inr"] == Decimal("12.6150")  # ₹12.50 for 150 s at ₹5, plus the message at cost
     assert hot["margin_inr"] == hot["charged_inr"] - hot["cost_inr"] > 0
     assert (cold["dials"], cold["answered"], cold["charged_inr"]) == (1, 0, Decimal(0))

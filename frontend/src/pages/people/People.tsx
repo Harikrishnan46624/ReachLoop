@@ -4,12 +4,15 @@
 import { ChevronLeft, ChevronRight, Search, TriangleAlert, Users } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router";
+import { STAGE_LABELS, useCounsellors } from "../../api/growth";
 import { isForbidden, useCampaigns, useContacts } from "../../api/queries";
-import type { JourneyRow, JourneyStage } from "../../api/types";
+import type { AdmissionStage, JourneyRow, JourneyStage } from "../../api/types";
+import { AdmissionBadge, LeadBadge } from "../../components/growth";
 import { ErrorBox } from "../../components/feedback";
 import { Badge, EmptyState, Input, Notice, PageHeader, Select, Spinner } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { formatCount, formatRelative, humanize } from "../../lib/format";
+import { GROUP_NAMES, isFunnelGroup } from "../../lib/funnel";
 import { isStage, STAGES, stageOf } from "../../lib/journey";
 import { JourneyView } from "./JourneyView";
 
@@ -71,9 +74,12 @@ function PersonRow({ row, selected, search }: { row: JourneyRow; selected: boole
           <span className="flex items-center gap-1">
             {row.heavy_use && <Badge tone="red">Heavy use</Badge>}
             {row.opted_out && <Badge tone="red">Opted out</Badge>}
-            {row.latest_outcome && <Badge tone="gray">{humanize(row.latest_outcome)}</Badge>}
+            <AdmissionBadge stage={row.admission_stage} />
+            <LeadBadge tier={row.lead_tier} score={row.lead_score} />
+            {!row.lead_tier && row.latest_outcome && <Badge tone="gray">{humanize(row.latest_outcome)}</Badge>}
           </span>
         </div>
+        {row.counsellor_name ? <div className="mt-1 text-xs text-muted">With {row.counsellor_name}</div> : null}
       </Link>
     </li>
   );
@@ -98,6 +104,16 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
   const stageParam = params.get("stage");
   const stage = isStage(stageParam) ? stageParam : undefined;
   const campaignId = params.get("campaign") ?? undefined;
+  const tierParam = params.get("tier");
+  const leadTier = tierParam === "hot" || tierParam === "warm" || tierParam === "cold" ? tierParam : undefined;
+  const admParam = params.get("admission");
+  const admissionStage =
+    admParam && (admParam === "none" || admParam in STAGE_LABELS) ? (admParam as AdmissionStage | "none") : undefined;
+  const counsellorId = params.get("counsellor") ?? undefined;
+  // A funnel group from a campaign's Results tab: where these families stopped in that campaign.
+  const funnelParam = params.get("funnel");
+  const funnelGroup = campaignId && isFunnelGroup(funnelParam) ? funnelParam : undefined;
+  const counsellors = useCounsellors();
   const heavy = params.get("heavy") === "1";
   const offset = Math.max(0, Number(params.get("from") ?? 0) || 0);
   const q = params.get("q") ?? "";
@@ -132,6 +148,10 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
     stage,
     heavy_use: heavy || undefined,
     q: q || undefined,
+    lead_tier: leadTier,
+    admission_stage: admissionStage,
+    counsellor_id: counsellorId,
+    funnel_group: funnelGroup,
     limit: PAGE,
     offset,
   });
@@ -150,6 +170,23 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
   return (
     <div className="flex h-full flex-col">
       <div className="space-y-3 border-b border-rule p-4">
+        {funnelGroup ? (
+          <div className="flex items-start justify-between gap-3 rounded-card bg-accent-soft px-3 py-2 text-sm">
+            <span className="min-w-0 text-ink">
+              <span className="font-medium">{GROUP_NAMES[funnelGroup]}</span>
+              <span className="block text-xs text-ink-2">
+                From the results of {campaigns.data?.find((c) => c.id === campaignId)?.name ?? "this campaign"}
+              </span>
+            </span>
+            <button
+              type="button"
+              className="shrink-0 text-sm font-medium text-accent hover:text-accent-strong"
+              onClick={() => set({ funnel: undefined, from: undefined })}
+            >
+              Show everyone
+            </button>
+          </div>
+        ) : null}
         <div className="relative">
           <Search
             className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted"
@@ -167,7 +204,8 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
         <Select
           aria-label="Campaign"
           value={campaignId ?? ""}
-          onChange={(e) => set({ campaign: e.target.value || undefined, from: undefined })}
+          // A funnel group belongs to one campaign, so choosing another campaign drops it.
+          onChange={(e) => set({ campaign: e.target.value || undefined, funnel: undefined, from: undefined })}
         >
           <option value="">All campaigns</option>
           {campaigns.data?.map((c) => (
@@ -176,6 +214,62 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
             </option>
           ))}
         </Select>
+        <details
+          open={leadTier || admissionStage || counsellorId ? true : undefined}
+          className="group rounded-control [&[open]>summary]:mb-2"
+        >
+          <summary className="flex h-8 cursor-pointer list-none items-center gap-1.5 rounded-control text-sm font-medium text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              className="size-4 group-open:rotate-90 motion-safe:transition-transform motion-safe:duration-(--dur-micro)"
+              aria-hidden
+            />
+            More filters
+            {[leadTier, admissionStage, counsellorId].filter(Boolean).length > 0 && (
+              <span className="rounded-tag bg-accent-soft px-1.5 text-xs leading-5 text-accent-strong tabular-nums">
+                {[leadTier, admissionStage, counsellorId].filter(Boolean).length}
+                <span className="sr-only"> set</span>
+              </span>
+            )}
+          </summary>
+          <div className="grid grid-cols-2 gap-2">
+            <Select
+              aria-label="Lead"
+              value={leadTier ?? ""}
+              onChange={(e) => set({ tier: e.target.value || undefined, from: undefined })}
+            >
+              <option value="">Any lead</option>
+              <option value="hot">Hot</option>
+              <option value="warm">Warm</option>
+              <option value="cold">Cold</option>
+            </Select>
+            <Select
+              aria-label="Admission"
+              value={admissionStage ?? ""}
+              onChange={(e) => set({ admission: e.target.value || undefined, from: undefined })}
+            >
+              <option value="">Any stage</option>
+              <option value="none">No stage yet</option>
+              {Object.entries(STAGE_LABELS).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+            <Select
+              aria-label="Counsellor"
+              className="col-span-2"
+              value={counsellorId ?? ""}
+              onChange={(e) => set({ counsellor: e.target.value || undefined, from: undefined })}
+            >
+              <option value="">Any counsellor</option>
+              {counsellors.data?.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </details>
         <div role="group" aria-label="Step reached" className="flex flex-wrap gap-1.5">
           <StageChip
             label="All"
@@ -229,8 +323,15 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
             ))}
           </ul>
         ) : (
-          <EmptyState icon={<Users />} title={q || stage || heavy ? "Nobody matches" : "No people yet"}>
-            {q || stage || heavy
+          <EmptyState
+            icon={<Users />}
+            title={
+              q || stage || heavy || leadTier || admissionStage || counsellorId || funnelGroup
+                ? "Nobody matches"
+                : "No people yet"
+            }
+          >
+            {q || stage || heavy || leadTier || admissionStage || counsellorId || funnelGroup
               ? "Try another name, the last four digits of the number, or a different step."
               : "People appear here when a contact list is imported into a campaign."}
           </EmptyState>
@@ -240,7 +341,7 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
       {data && data.total > PAGE && (
         <div className="flex items-center justify-between border-t border-rule px-4 py-2 text-xs text-muted">
           <span className="tabular-nums">
-            {formatCount(offset + 1)}–{formatCount(Math.min(offset + PAGE, data.total))} of {formatCount(data.total)}
+            {formatCount(offset + 1)} to {formatCount(Math.min(offset + PAGE, data.total))} of {formatCount(data.total)}
           </span>
           <span className="flex gap-1">
             <PageButton
@@ -312,7 +413,7 @@ function StageChip({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "inline-flex h-7 items-center gap-1.5 rounded-pill px-2.5 text-xs font-medium",
+        "inline-flex h-8 items-center gap-1.5 rounded-pill px-3 text-xs font-medium",
         "ring-1 ring-inset transition-colors duration-(--dur-micro)",
         active
           ? "bg-accent text-accent-ink ring-accent"

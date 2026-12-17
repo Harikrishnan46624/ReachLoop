@@ -278,6 +278,7 @@ class SystemTrigger(StrEnum):
 
     UNREACHED = "unreached"  # no conversation after the last attempt
     DO_NOT_CALL = "do_not_call"
+    VISIT_NO_SHOW = "visit_no_show"  # a booked visit was marked as missed
 
 
 class PlaybookAction(StrEnum):
@@ -325,6 +326,9 @@ class PlaybookStep(_Model):
     task_due_minutes: int | None = Field(None, ge=1, le=7 * 24 * 60)
     # Every condition must hold on the call's fields for the step to run; otherwise it is skipped.
     only_if: tuple[FieldCondition, ...] = Field((), max_length=5)
+    # Skip the step when the person has written on WhatsApp, booked a visit or asked for a call
+    # since it was planned: they are already talking to us, so the nudge or recall is not needed.
+    skip_if_engaged: bool = False
 
     @model_validator(mode="after")
     def _check(self) -> PlaybookStep:
@@ -359,6 +363,78 @@ class WhatsAppTemplate(_Model):
     purpose: ShortText
 
 
+# --- 6. First touch and experiments ---------------------------------------------------------
+
+
+class FirstTouchMode(StrEnum):
+    # WhatsApp first; call the people who have not replied once the wait is over.
+    CALL_IF_NO_REPLY = "call_if_no_reply"
+    # WhatsApp only; call only the people who ask for a call (the template's "call me" button).
+    # For old lists, whose enquiry is past the 7 days in which a call needs no other consent.
+    CALL_ONLY_IF_ASKED = "call_only_if_asked"
+
+
+class FirstTouch(_Model):
+    """Open with a WhatsApp template before any call, to save call minutes.
+
+    People with no WhatsApp opt-in are called as usual (call_if_no_reply), or left out
+    (call_only_if_asked). A reply or a booking on WhatsApp means no call is needed; a tap on
+    "call me" books one at the next calling time.
+    """
+
+    template: Key
+    mode: FirstTouchMode = FirstTouchMode.CALL_IF_NO_REPLY
+    wait_minutes: int = Field(120, ge=15, le=2 * 24 * 60)
+
+
+class Variant(_Model):
+    """One arm of an A/B test. What it leaves out is the campaign's own.
+
+    An opening replaces the approved disclosure line for that language, so it goes through the same
+    approval when the campaign is published: it must still say who is calling, that it is an AI
+    assistant and that the call is recorded. `script_note` is added to the agent's script, such as
+    an offer to mention.
+    """
+
+    key: Key
+    label: ShortText
+    weight: int = Field(50, ge=1, le=100)
+    opening: dict[Language, LongText] = {}
+    opening_without_contact_name: dict[Language, LongText] = {}
+    script_note: LongText | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> Variant:
+        Disclosure(opening=self.opening, opening_without_contact_name=self.opening_without_contact_name)
+        return self
+
+    @property
+    def changes_something(self) -> bool:
+        """False for the control arm: the campaign as approved."""
+        return bool(self.opening or self.opening_without_contact_name or self.script_note)
+
+
+class Experiment(_Model):
+    """Split the campaign's contacts between two or three variants and compare their results.
+
+    Each contact gets one variant for the whole campaign, chosen from their id, so a retry or a
+    recall hears the same opening.
+    """
+
+    name: ShortText
+    variants: tuple[Variant, ...] = Field(min_length=2, max_length=3)
+
+    @model_validator(mode="after")
+    def _check(self) -> Experiment:
+        keys = [v.key for v in self.variants]
+        if len(set(keys)) != len(keys):
+            raise ValueError("experiment variant keys repeat")
+        # One arm may be the campaign as approved (the control); at least one must differ.
+        if not any(v.changes_something for v in self.variants):
+            raise ValueError("no experiment variant changes anything")
+        return self
+
+
 # --- The whole campaign ----------------------------------------------------------------------
 
 
@@ -386,6 +462,9 @@ class CampaignSpec(_Model):
     calling: CallingRules = CallingRules()
     caller_id_ids: tuple[UUID, ...] = ()
 
+    first_touch: FirstTouch | None = None
+    experiment: Experiment | None = None
+
     @model_validator(mode="after")
     def _check(self) -> CampaignSpec:
         self._check_contact_fields()
@@ -407,7 +486,43 @@ class CampaignSpec(_Model):
         self._check_playbook()
         if len(set(self.caller_id_ids)) != len(self.caller_id_ids):
             raise ValueError("caller IDs repeat")
+        if self.first_touch is not None and self.first_touch.template not in {
+            t.name for t in self.whatsapp_templates
+        }:
+            raise ValueError(f"first touch uses undeclared WhatsApp template {self.first_touch.template!r}")
+        self._check_experiment()
         return self
+
+    def _check_experiment(self) -> None:
+        if self.experiment is None:
+            return
+        languages = set(self.persona.languages)
+        for variant in self.experiment.variants:
+            extra = (set(variant.opening) | set(variant.opening_without_contact_name)) - languages
+            if extra:
+                raise ValueError(
+                    f"variant {variant.key!r} has openings for languages the persona does not speak: "
+                    f"{', '.join(sorted(lang.value for lang in extra))}"
+                )
+
+    def for_variant(self, key: str | None) -> CampaignSpec:
+        """The spec as a contact given variant `key` hears it: openings and script note applied."""
+        if self.experiment is None or key is None:
+            return self
+        variant = next((v for v in self.experiment.variants if v.key == key), None)
+        if variant is None:
+            return self
+        disclosure = Disclosure(
+            opening={**self.disclosure.opening, **variant.opening},
+            opening_without_contact_name={
+                **self.disclosure.opening_without_contact_name,
+                **variant.opening_without_contact_name,
+            },
+        )
+        script = self.script
+        if variant.script_note:
+            script = Script(questions=(*script.questions, variant.script_note), guardrails=script.guardrails)
+        return self.model_copy(update={"disclosure": disclosure, "script": script})
 
     def _check_contact_fields(self) -> None:
         by_key = {f.key: f for f in self.contact_fields}
@@ -472,6 +587,11 @@ class CampaignSpec(_Model):
             ):
                 raise ValueError(f"outcome {rule.when.outcome!r} has no sub-label {rule.when.sub_label!r}")
             for step in rule.steps:
+                if (
+                    rule.when.outcome == SystemTrigger.VISIT_NO_SHOW.value
+                    and step.anchor is Anchor.VISIT_SLOT
+                ):
+                    raise ValueError("a no-show step cannot be timed from the visit it missed")
                 if step.template is not None and step.template not in declared:
                     raise ValueError(f"playbook uses undeclared WhatsApp template {step.template!r}")
                 if step.only_if and label is None:

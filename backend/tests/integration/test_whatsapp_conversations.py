@@ -277,10 +277,14 @@ async def test_a_parent_books_moves_and_cancels_a_visit_in_a_few_taps(chat, clie
     assert link.status == "done"  # a booked visit ends the calls
     tasks = await rows(admin_db, chat.workspace_id, Task, Task.contact_id == chat.contacts["Ramesh Nair"])
     assert ["Booked a campus visit on WhatsApp" in t.reason for t in tasks] == [True]
-    [reminder] = await rows(
+    planned = await rows(
         admin_db, chat.workspace_id, JourneyJob, JourneyJob.step["trigger"].astext == "whatsapp_booking"
     )
-    assert reminder.step["template"] == "visit_reminder" and reminder.run_at == ist(2026, 12, 11, 10, 0)
+    # The reminder the day before, and a check on the morning of the visit.
+    assert sorted((j.step["template"], j.run_at) for j in planned) == [
+        ("visit_reminder", ist(2026, 12, 11, 10, 0)),
+        ("visit_today", ist(2026, 12, 12, 7, 0)),
+    ]
 
     # A repeated tap on the same choice changes nothing.
     await chat.picks("Ramesh Nair", f"visit_people:{saturday}:2")
@@ -297,7 +301,11 @@ async def test_a_parent_books_moves_and_cancels_a_visit_in_a_few_taps(chat, clie
     [slot] = await rows(admin_db, chat.workspace_id, VisitSlot, VisitSlot.id == uuid.UUID(saturday))
     assert slot.booked == 0
     reminders = await rows(
-        admin_db, chat.workspace_id, JourneyJob, JourneyJob.step["trigger"].astext == "whatsapp_booking"
+        admin_db,
+        chat.workspace_id,
+        JourneyJob,
+        JourneyJob.step["trigger"].astext == "whatsapp_booking",
+        JourneyJob.step["template"].astext == "visit_reminder",
     )
     assert sorted((r.run_at, r.status) for r in reminders) == [
         (ist(2026, 12, 11, 10, 0), "skipped"),

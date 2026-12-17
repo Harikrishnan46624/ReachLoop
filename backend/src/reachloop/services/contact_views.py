@@ -24,8 +24,9 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, Subquery, and_, case, false, func, literal, or_, select
+from sqlalchemy import ColumnElement, Select, Subquery, and_, case, exists, false, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from reachloop.db.models import (
     CallAttempt,
@@ -34,6 +35,7 @@ from reachloop.db.models import (
     CampaignContact,
     Contact,
     ConversationTurn,
+    Counsellor,
     Message,
     Outcome,
     Task,
@@ -42,7 +44,7 @@ from reachloop.db.models import (
 )
 from reachloop.domain.heavy_use import WINDOWS, Activity, over_limits
 from reachloop.services.billing import PAISA
-from reachloop.services.calls import masked_from_last4
+from reachloop.services.calls import RETRYABLE, masked_from_last4
 from reachloop.services.common import not_found
 
 STAGES = ("new", "called", "reached", "messaged", "replied", "visit_booked")
@@ -226,7 +228,16 @@ def _journeys(campaign_id: uuid.UUID | None, q: str | None, now: datetime) -> Se
             Contact.name,
             Contact.phone_last4,
             Contact.language,
+            # What the upload or typed entry gave for the person, shown on the campaign's Contacts tab.
+            Contact.enquiry_at,
+            Contact.enquiry_source,
+            Contact.fields,
             Contact.opted_out_at,
+            Contact.lead_score,
+            Contact.lead_tier,
+            Contact.admission_stage,
+            Contact.counsellor_id,
+            Counsellor.name.label("counsellor_name"),
             CampaignContact.campaign_id,
             Campaign.name.label("campaign_name"),
             CampaignContact.status,
@@ -250,6 +261,7 @@ def _journeys(campaign_id: uuid.UUID | None, q: str | None, now: datetime) -> Se
         .select_from(CampaignContact)
         .join(Contact, Contact.id == CampaignContact.contact_id)
         .join(Campaign, Campaign.id == CampaignContact.campaign_id)
+        .outerjoin(Counsellor, Counsellor.id == Contact.counsellor_id)
         .outerjoin(calls, on_link(calls))
         .outerjoin(ranked, and_(on_link(ranked), ranked.c.n == 1))
         .outerjoin(messages, on_link(messages))
@@ -282,6 +294,10 @@ async def list_journeys(
     q: str | None,
     limit: int,
     offset: int,
+    lead_tier: str | None = None,
+    admission_stage: str | None = None,
+    counsellor_id: uuid.UUID | None = None,
+    contact_ids: set[uuid.UUID] | None = None,
     now: datetime,
 ) -> tuple[Page, dict[str, int], int]:
     """A page of journeys, most recent activity first, how many sit at each stage, and how many
@@ -291,13 +307,29 @@ async def list_journeys(
     they can be shown as the choices those filters offer.
     """
     journeys = _journeys(campaign_id, q, now).subquery("journeys")
+    people = []
+    if lead_tier:
+        people.append(journeys.c.lead_tier == lead_tier)
+    if admission_stage == "none":
+        people.append(journeys.c.admission_stage.is_(None))
+    elif admission_stage:
+        people.append(journeys.c.admission_stage == admission_stage)
+    if counsellor_id:
+        people.append(journeys.c.counsellor_id == counsellor_id)
+    if contact_ids is not None:
+        # A funnel group, worked out by services/analytics; an empty group lists nobody.
+        people.append(journeys.c.contact_id.in_(contact_ids) if contact_ids else false())
     counts = {key: 0 for key in STAGES}
     for key, n in (
-        await session.execute(select(journeys.c.stage, func.count()).group_by(journeys.c.stage))
+        await session.execute(
+            select(journeys.c.stage, func.count()).where(*people).group_by(journeys.c.stage)
+        )
     ).all():
         counts[key] = int(n)
-    heavy_count = await session.scalar(select(func.count()).select_from(journeys).where(journeys.c.heavy_use))
-    where: list[Any] = [journeys.c.stage == stage] if stage else []
+    heavy_count = await session.scalar(
+        select(func.count()).select_from(journeys).where(*people, journeys.c.heavy_use)
+    )
+    where: list[Any] = [*people, journeys.c.stage == stage] if stage else list(people)
     if heavy_use:
         where.append(journeys.c.heavy_use)
     total = await session.scalar(select(func.count()).select_from(journeys).where(*where))
@@ -358,6 +390,7 @@ async def contact_journey(session: AsyncSession, contact_id: uuid.UUID, *, now: 
             .order_by(VisitBooking.created_at)
         )
     ).all()
+    counsellor = await session.get(Counsellor, contact.counsellor_id) if contact.counsellor_id else None
 
     return {
         "costs": _costs([attempt for attempt, *_ in calls], messages),
@@ -374,6 +407,14 @@ async def contact_journey(session: AsyncSession, contact_id: uuid.UUID, *, now: 
             "opted_out_at": contact.opted_out_at,
             "invalid_reason": contact.invalid_reason,
             "created_at": contact.created_at,
+            "lead_score": contact.lead_score,
+            "lead_tier": contact.lead_tier,
+            "lead_score_reasons": contact.lead_score_reasons or [],
+            "lead_scored_at": contact.lead_scored_at,
+            "admission_stage": contact.admission_stage,
+            "admission_stage_on": contact.admission_stage_on,
+            "counsellor_id": contact.counsellor_id,
+            "counsellor_name": counsellor.name if counsellor else None,
         },
         "journeys": journeys,
         "calls": [
@@ -438,6 +479,10 @@ async def contact_journey(session: AsyncSession, contact_id: uuid.UUID, *, now: 
                 "visitors": booking.visitors,
                 "status": booking.status,
                 "created_at": booking.created_at,
+                "confirmed_at": booking.confirmed_at,
+                "attendance_marked_at": booking.attendance_marked_at,
+                "actual_visitors": booking.actual_visitors,
+                "feedback": booking.feedback,
             }
             for booking, slot in visits
         ],
@@ -544,6 +589,30 @@ async def list_calls(
     if matched is not None:
         where.append(matched)
 
+    # The Retry button: the latest call to the person in its campaign, made by the agent, nobody
+    # spoke, and the person may still be called there (request_retry checks it all again).
+    newer = aliased(CallAttempt)
+    latest = ~exists().where(
+        newer.campaign_id == CallAttempt.campaign_id,
+        newer.contact_id == CallAttempt.contact_id,
+        newer.created_at > CallAttempt.created_at,
+    )
+    retry_queued = and_(
+        latest,
+        CampaignContact.status == "pending",
+        CampaignContact.retry_requested_at.is_not(None),
+    )
+    can_retry = and_(
+        latest,
+        CallAttempt.direction == "outbound",
+        CallAttempt.system_outcome.in_([o.value for o in RETRYABLE]),
+        Contact.invalid_reason.is_(None),
+        Contact.opted_out_at.is_(None),
+        Campaign.status != "archived",
+        CampaignContact.status.not_in(("stopped", "in_progress")),
+        ~retry_queued,
+    )
+
     base = (
         select(
             CallAttempt.id,
@@ -566,10 +635,19 @@ async def list_calls(
             Outcome.sub_label.label("outcome_sub_label"),
             Outcome.summary.label("outcome_summary"),
             Outcome.validation_status.label("outcome_status"),
+            func.coalesce(can_retry, false()).label("can_retry"),
+            func.coalesce(retry_queued, false()).label("retry_queued"),
         )
         .select_from(CallAttempt)
         .join(Contact, Contact.id == CallAttempt.contact_id)
         .join(Campaign, Campaign.id == CallAttempt.campaign_id)
+        .outerjoin(
+            CampaignContact,
+            and_(
+                CampaignContact.campaign_id == CallAttempt.campaign_id,
+                CampaignContact.contact_id == CallAttempt.contact_id,
+            ),
+        )
         .outerjoin(CallTranscript, CallTranscript.call_attempt_id == CallAttempt.id)
         .outerjoin(Outcome, Outcome.call_attempt_id == CallAttempt.id)
         .where(*where)

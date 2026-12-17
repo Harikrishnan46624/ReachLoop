@@ -16,6 +16,7 @@ import {
 import type { OptOutIn, TemplateStatus, WhatsAppAccountIn, WhatsAppTemplateRecord } from "../api/types";
 import { ErrorBox, useToast } from "../components/feedback";
 import { MessageLibrary, WhatsAppDetails } from "../components/WhatsAppMessages";
+import { CounsellorsCard, GrowthAssumptions, LeadSources } from "./settings/GrowthSettings";
 import {
   Badge,
   Button,
@@ -40,10 +41,12 @@ import { formatDate, formatDateTime, formatInr, humanize } from "../lib/format";
 import { DataSharing } from "./DataSharing";
 import { LANGUAGE_CODES, languageName } from "../lib/labels";
 
-type Tab = "compliance" | "whatsapp" | "opt-outs" | "data-sharing" | "credits";
+type Tab = "compliance" | "whatsapp" | "growth" | "leads" | "opt-outs" | "data-sharing" | "credits";
 const TABS: { key: Tab; label: string }[] = [
   { key: "compliance", label: "Compliance" },
   { key: "whatsapp", label: "WhatsApp" },
+  { key: "growth", label: "Counsellors and value" },
+  { key: "leads", label: "Lead sources" },
   { key: "opt-outs", label: "Opt-outs" },
   { key: "data-sharing", label: "Data sharing" },
   { key: "credits", label: "Credits" },
@@ -280,7 +283,7 @@ function CallerIds() {
                       <Badge tone="amber">Not declared</Badge>
                     )}
                   </td>
-                  <td className="text-ink-2">{c.trunk_ref ?? "—"}</td>
+                  <td className="text-ink-2">{c.trunk_ref ?? "None"}</td>
                   <td>
                     <StatusBadge status={c.status} />
                   </td>
@@ -851,7 +854,7 @@ function Credits() {
                     <tr key={i}>
                       <td className="text-ink-2">{formatDateTime(e.created_at)}</td>
                       <td>{humanize(e.reason)}</td>
-                      <td className="font-mono text-xs text-muted">{e.ref ?? "—"}</td>
+                      <td className="font-mono text-xs text-muted">{e.ref ?? "None"}</td>
                       <td className={`text-right font-medium tabular-nums ${delta > 0 ? "text-success" : "text-ink"}`}>
                         {delta > 0 ? "+" : ""}
                         {formatInr(e.delta_inr)}
@@ -904,6 +907,13 @@ export function Settings() {
             <WhatsAppTemplates />
           </div>
         )}
+        {tab === "growth" && (
+          <div className="space-y-6">
+            <CounsellorsCard />
+            <GrowthAssumptions />
+          </div>
+        )}
+        {tab === "leads" && <LeadSources />}
         {tab === "opt-outs" && <OptOuts />}
         {tab === "data-sharing" && <DataSharing />}
         {tab === "credits" && <Credits />}

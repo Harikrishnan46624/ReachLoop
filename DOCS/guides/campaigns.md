@@ -28,9 +28,9 @@ How a campaign is set up, approved, run and followed up through the v1 API. The 
    - approved knowledge;
    - a voice for every language;
    - a credit balance above the minimum.
-8. **Run.** The dialler places calls inside the legal and campaign windows, newest enquiries and requested callbacks first. Unanswered calls are retried in the next time band. Pause, resume or stop a run with `/runs/current/{action}`.
+8. **Run.** The dialler places calls inside the legal and campaign windows, newest enquiries and requested callbacks first. Unanswered calls are retried in the untried band people are most likely to answer in. A campaign can open on WhatsApp first, run an A/B test of its opening, and leave alone families another campaign has just called; see [Growth and savings](growth-and-savings.md). Pause, resume or stop a run with `/runs/current/{action}`.
 9. **Report.**
-   - `GET /v1/campaigns/{id}/analytics` shows the funnel from contacts to booked visits, with spend and cost per booked visit.
+   - `GET /v1/campaigns/{id}/analytics` shows the funnel from contacts through booked and attended visits to admissions, with spend, the cost of each step, savings and any A/B result. Its `stages` block counts each family once at the furthest step they reached, with who is stuck at each step, the biggest drop-off and what to do next; `returns` and `weekly` give the return on spend and the last eight weeks. The Results tab leads with them (see [Growth and savings](growth-and-savings.md#the-admission-funnel-on-the-results-tab)).
    - `/export.csv` gives one row per contact, with masked numbers.
    - `GET /v1/contacts` and `GET /v1/calls` list the people and calls behind the numbers.
 
@@ -66,15 +66,17 @@ A workspace can bring its own numbers or use the platform's. Calls and WhatsApp 
 3. **Playbook.** Each playbook step is a row in `journey_jobs` with its own idempotency key. A step can send a WhatsApp template, create a counsellor task, schedule a recall or stop calling.
    - **Delays and conditions.** A step can wait after the call (`offset_minutes`) and can depend on what the person said (`only_if`, tested on the fields the analyser extracted with `is_set`, `equals` or `includes`).
    - **Skipped steps.** A step whose test fails is kept as `skipped` with `condition_not_met`.
-4. **The Admissions template (1.6.0).**
+4. **The Admissions template (1.7.0).**
 
    | Outcome | Follow-up |
    | --- | --- |
    | Visit booked | Confirmation, 10 minutes after the call |
    | Hot lead without a booked visit | The brochure, after 10 minutes |
-   | Warm lead | A message after 10 minutes |
+   | Warm lead | A message after 10 minutes, and a call 3 days later unless they replied on WhatsApp |
    | Parent who declined | A message after 10 minutes |
    | Not reached | A message after 10 minutes |
+   | Visit booked, on the day | A morning-of check 3 hours before the slot |
+   | Marked as a no-show | A message offering a new time after an hour, and a call the next day unless the family replied |
 
    Every send still waits for message hours.
 5. **WhatsApp.** Follow-ups are sent from the workspace's own number, or from the platform's. See [WhatsApp](whatsapp.md) for routing, replies and the assistant.

@@ -73,6 +73,8 @@ async def test_a_call_the_analyser_could_not_read_can_be_reviewed_without_writin
         "questions": [],
         "objection": None,
         "application_requested": False,
+        "objection_category": None,
+        "competitor": None,
     }
 
 

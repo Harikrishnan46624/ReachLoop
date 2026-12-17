@@ -203,7 +203,7 @@ export function CampaignDetail() {
       {active?.status === "paused" && (
         <Notice tone="amber" title="Calling is paused" className="mb-6">
           Paused {formatDateTime(active.paused_at)}
-          {active.pause_reason ? ` · ${humanize(active.pause_reason)}` : ""}.
+          {active.pause_reason ? `: ${humanize(active.pause_reason).toLowerCase()}` : ""}.
         </Notice>
       )}
 

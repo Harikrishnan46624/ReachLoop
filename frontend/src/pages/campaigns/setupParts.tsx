@@ -2,14 +2,17 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { ApiError } from "../../api/client";
 import { api } from "../../api/endpoints";
 import { keys } from "../../api/queries";
 import type { CampaignDetail, CampaignSpec } from "../../api/types";
 import { ErrorBox, useToast } from "../../components/feedback";
 import { useUnsavedChanges } from "../../components/unsaved";
-import { Button, Card, CardBody, CardHeader, Textarea } from "../../components/ui";
+import { Button, Textarea } from "../../components/ui";
+
+/** Lets the section rail show which sections hold unsaved edits. */
+export const SectionDirtyContext = createContext<((id: string, dirty: boolean) => void) | null>(null);
 
 /**
  * Local form state for one section. It follows the saved draft until the person edits it, and
@@ -86,11 +89,23 @@ export function SetupSection({
 }) {
   const queryClient = useQueryClient();
   const stale = error instanceof ApiError && error.code === "stale_revision";
+  const markDirty = useContext(SectionDirtyContext);
+  useEffect(() => {
+    if (!markDirty) return;
+    markDirty(id, Boolean(dirty));
+    return () => markDirty(id, false);
+  }, [markDirty, id, dirty]);
+  const headingId = `${id}-heading`;
   return (
-    <Card className="scroll-mt-6">
-      <div id={id} />
-      <CardHeader title={title} description={description} />
-      <CardBody className="space-y-4">
+    <section aria-labelledby={headingId} className="min-w-0">
+      <div id={id} className="scroll-mt-6" />
+      <header className="mb-6 border-b border-rule pb-4">
+        <h2 id={headingId} className="text-section font-semibold text-ink">
+          {title}
+        </h2>
+        {description && <p className="mt-1 max-w-[68ch] text-sm text-muted">{description}</p>}
+      </header>
+      <div className="space-y-6">
         {children}
         {error ? (
           <div>
@@ -106,19 +121,49 @@ export function SetupSection({
             )}
           </div>
         ) : null}
-      </CardBody>
+      </div>
       {onSave && !readOnly && (
-        <div className="flex items-center justify-end gap-2 border-t border-rule bg-paper-2 px-5 py-3">
-          {dirty && <span className="mr-auto text-xs text-warning">Unsaved changes</span>}
-          <Button size="sm" variant="ghost" onClick={onReset} disabled={!dirty || saving}>
+        // Sticks to the bottom of the screen while the section scrolls, so Save is always in reach.
+        <div className="sticky bottom-0 z-10 mt-8 flex items-center justify-end gap-2 border-t border-rule bg-paper py-3">
+          {dirty && <span className="mr-auto text-sm font-medium text-warning">Unsaved changes</span>}
+          <Button variant="ghost" onClick={onReset} disabled={!dirty || saving}>
             Discard
           </Button>
-          <Button size="sm" variant="primary" onClick={onSave} disabled={!dirty} loading={saving}>
+          <Button variant="primary" onClick={onSave} disabled={!dirty} loading={saving}>
             Save
           </Button>
         </div>
       )}
-    </Card>
+    </section>
+  );
+}
+
+/** A titled group of fields inside a section, set off by a hairline. */
+export function SetupGroup({
+  title,
+  aside,
+  hint,
+  children,
+}: {
+  title?: ReactNode;
+  /** Shown at the right of the title, e.g. a badge. */
+  aside?: ReactNode;
+  hint?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="border-t border-rule pt-6 first:border-t-0 first:pt-0">
+      {title && (
+        <div className="mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-title font-semibold text-ink">{title}</h3>
+            {aside}
+          </div>
+          {hint && <p className="mt-0.5 max-w-[68ch] text-sm text-muted">{hint}</p>}
+        </div>
+      )}
+      <div className="space-y-4">{children}</div>
+    </div>
   );
 }
 

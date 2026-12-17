@@ -30,10 +30,13 @@ def test_a_hot_lead_with_a_visit_gets_a_confirmation_after_the_call_a_task_and_a
         (PlaybookAction.SEND_WHATSAPP, "brochure_and_fees", "condition_not_met"),
         (PlaybookAction.CREATE_TASK, None, None),
         (PlaybookAction.SEND_WHATSAPP, "visit_reminder", None),
+        (PlaybookAction.SEND_WHATSAPP, "visit_today", None),
     ]
     assert steps[0].run_at == NOW + timedelta(minutes=10)
     assert steps[2].task_due_at == NOW + timedelta(minutes=15)
     assert steps[3].run_at == datetime.fromisoformat(VISIT) - timedelta(days=1)
+    # On the morning of the visit, a check that they are still coming, with a button to move it.
+    assert steps[4].run_at == datetime.fromisoformat(VISIT) - timedelta(hours=3)
 
 
 @pytest.mark.parametrize("asked", [True, False])
@@ -44,8 +47,21 @@ def test_a_hot_lead_without_a_visit_gets_the_brochure(asked):
         ("brochure_and_fees", None),
         (None, None),
         ("visit_reminder", "no_visit_slot"),
+        ("visit_today", "no_visit_slot"),
     ]
     assert steps[1].run_at == NOW + timedelta(minutes=10)
+
+
+def test_a_missed_visit_gets_a_new_time_offered_then_a_call_unless_the_family_answers():
+    steps = plan_steps(SPEC, "visit_no_show", None, {}, NOW)
+    assert [(s.action, s.template) for s in steps] == [
+        (PlaybookAction.SEND_WHATSAPP, "visit_missed"),
+        (PlaybookAction.RECALL, None),
+    ]
+    assert steps[0].run_at == NOW + timedelta(hours=1)
+    assert steps[1].run_at == NOW + timedelta(days=1)
+    rule = find_rule(SPEC, "visit_no_show", None)
+    assert rule is not None and rule.steps[1].skip_if_engaged
 
 
 def test_a_reminder_without_a_future_visit_is_skipped():

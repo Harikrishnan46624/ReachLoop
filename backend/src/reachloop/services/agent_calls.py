@@ -51,7 +51,11 @@ from reachloop.agent.tools import (
     parse_arguments,
     tool_specs,
 )
-from reachloop.channels.sarvam_voice import SarvamCallResult, system_outcome_for_status
+from reachloop.channels.sarvam_voice import (
+    SarvamCallResult,
+    number_not_in_service,
+    system_outcome_for_status,
+)
 from reachloop.config import Settings
 from reachloop.costs.rates import rate_card
 from reachloop.db.models import (
@@ -66,6 +70,7 @@ from reachloop.db.models import (
     VisitBooking,
     VisitSlot,
 )
+from reachloop.domain.calls.machine import machine_answered
 from reachloop.domain.calls.results import SystemOutcome
 from reachloop.domain.calls.transcript import Speaker, ToolCall, Transcript
 from reachloop.domain.campaigns.spec import CampaignSpec, ToolName
@@ -578,6 +583,15 @@ class AgentCallService:
         now: datetime,
     ) -> CallMaterial:
         """What the agent is given for a call: its knowledge pack, opening and instructions."""
+        if attempt.direction != "inbound" and spec.experiment is not None:
+            # The A/B variant this person was given: its opening line and script note.
+            variant = await session.scalar(
+                select(CampaignContact.variant).where(
+                    CampaignContact.campaign_id == attempt.campaign_id,
+                    CampaignContact.contact_id == attempt.contact_id,
+                )
+            )
+            spec = spec.for_variant(variant)
         pack = ""
         if spec.knowledge.knowledge_set_id is not None:
             knowledge = await session.get(KnowledgeSet, spec.knowledge.knowledge_set_id)
@@ -721,6 +735,11 @@ class AgentCallService:
                     recorder.turn(speaker, turn.en_text, language=None)
             recorder.tool_calls = tool_calls[:100]
             transcript = recorder.build(ended_at=now, end_reason=f"sarvam:{payload.status}"[:100])
+            # Sarvam reports no answering-machine result: a voicemail greeting or a network message
+            # comes back as a connected call. Found from the transcript, it is recorded as voicemail,
+            # retried in another band, not analysed, and not charged.
+            if outcome is SystemOutcome.CONNECTED and machine_answered(transcript.turns, tool_calls):
+                outcome = SystemOutcome.VOICEMAIL
 
         # Only the Sarvam app's "Max call length" ends a call; the campaign's hard stop cannot be sent
         # with it. A longer call means that dashboard setting is missing or too long, and every
@@ -766,9 +785,11 @@ class AgentCallService:
             system_outcome=outcome,
             ended_at=now,
             answered_at=answered_at,
+            amd_result="transcript" if outcome is SystemOutcome.VOICEMAIL else None,
             transcript=transcript,
             callback_at=callback_at,
             usage=UsageReport(),  # priced per connected minute: see _record_usage
+            number_invalid=number_not_in_service(payload.status, payload.failure_reason),
         )
         return await self.report(session, attempt_id, result, now=now)
 
@@ -815,6 +836,7 @@ class AgentCallService:
             transcript=result.transcript,
             callback_at=result.callback_at,
             turn_latency=result.turn_latency,
+            number_invalid=result.number_invalid,
         )
         attempt = await self._calls.record_result(
             session, AGENT, attempt.workspace_id, attempt_id, report, now=now

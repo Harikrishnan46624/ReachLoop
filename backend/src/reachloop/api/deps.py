@@ -32,6 +32,7 @@ from reachloop.services.dialler import RunService, SarvamDispatcher
 from reachloop.services.inbound import WhatsAppInbox
 from reachloop.services.inbound_calls import InboundCallService
 from reachloop.services.knowledge import KnowledgeService
+from reachloop.services.lead_intake import LeadIntakeService
 from reachloop.services.platform import Operator, touch_admin
 from reachloop.services.test_calls import TestCallService
 from reachloop.services.webhooks import WebhookSender
@@ -59,6 +60,8 @@ class Container:
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     # The shared cache (Redis); NullCache when none is configured.
     cache: Cache = field(default_factory=NullCache)
+    # Enquiries from website forms and Meta lead ads, into a campaign's call list.
+    leads: LeadIntakeService | None = None
     # Sends the console's test pings to webhook endpoints; deliveries go from the worker.
     webhook_sender: WebhookSender | None = None
 

@@ -281,7 +281,6 @@ These need accounts or people, not code:
 | Pass the WhatsApp assistant's live evaluation gate | The set and gate exist; no live run has passed |
 | OpenTelemetry SDK, collector and alerts in [architecture §13](01-system-architecture.md#13-observability) | Operate against SLOs |
 | Generic `Idempotency-Key` header on POST routes | Safe client retries beyond the flows already idempotent by design |
-| Task assignment to counsellors | Tasks are workspace-wide today |
 | Staging environment and deploy jobs | Release pipeline |
 
 ## 10. Production readiness checklist

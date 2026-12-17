@@ -14,7 +14,7 @@ import { actionLabel, platformActor } from "./parts";
 const PAGE = 100;
 
 function show(value: unknown): string {
-  if (value === null || value === undefined) return "—";
+  if (value === null || value === undefined) return "None";
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return JSON.stringify(value);

@@ -29,7 +29,7 @@ export function CallDetail() {
           )
         }
         title={`Call attempt ${c.attempt_no}`}
-        description={`Attempt ${shortId(c.id)} · contact ${shortId(c.contact_id)}`}
+        description={`Attempt ${shortId(c.id)}, contact ${shortId(c.contact_id)}`}
         actions={
           <>
             <LinkButton to={`/people/${c.contact_id}`}>Whole journey</LinkButton>

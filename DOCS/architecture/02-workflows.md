@@ -406,7 +406,7 @@ flowchart TD
     ACT --> A4["stop_calling, mark_invalid,<br/>block_contact"]
 ```
 
-The Admissions template (`templates/admissions/v1.6.0.yaml`):
+The Admissions template (`templates/admissions/v1.7.0.yaml`):
 
 | Outcome | Steps |
 | --- | --- |

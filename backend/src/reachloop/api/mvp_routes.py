@@ -67,14 +67,14 @@ from reachloop.db.models import (
     Campaign,
     CreditEntry,
     KnowledgeSet,
-    VisitBooking,
     VisitSlot,
     WhatsAppAccount,
     WhatsAppTemplateRecord,
     Workspace,
 )
 from reachloop.knowledge.fact_sheet import FactSheet
-from reachloop.services import analytics, billing
+from reachloop.services import admissions, analytics, billing
+from reachloop.services.calls import masked_from_last4
 from reachloop.services.common import audit, conflict, invalid, not_found
 from reachloop.services.conversations import WHAT_HAPPENS, WhatsAppProfile, load_profile, save_profile
 from reachloop.services.knowledge import FactSheetFailed
@@ -149,7 +149,7 @@ async def change_run(
 )
 async def campaign_analytics(campaign_id: UUID, ctx: Reader) -> dict[str, Any]:
     async with ctx.session() as session:
-        return await analytics.campaign_funnel(session, campaign_id)
+        return await analytics.campaign_funnel(session, campaign_id, ctx.now())
 
 
 @router.get(
@@ -382,17 +382,36 @@ async def update_visit_slot(slot_id: UUID, body: VisitSlotUpdate, ctx: Manager):
         return slot
 
 
-@router.get("/visit-bookings", response_model=list[VisitBookingOut], tags=["visits"])
+@router.get(
+    "/visit-bookings",
+    response_model=list[VisitBookingOut],
+    tags=["visits"],
+    summary="Visit bookings, latest visit first, with the visit's time and the family",
+)
 async def list_visit_bookings(
     ctx: Reader,
     campaign_id: Annotated[UUID | None, Query()] = None,
+    unmarked: Annotated[
+        bool, Query(description="Only visits over a day past whose attendance is not marked yet")
+    ] = False,
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
-):
+) -> list[VisitBookingOut]:
     async with ctx.session() as session:
-        query = select(VisitBooking).order_by(VisitBooking.created_at.desc()).limit(limit)
-        if campaign_id is not None:
-            query = query.where(VisitBooking.campaign_id == campaign_id)
-        return list(await session.scalars(query))
+        rows = await admissions.list_bookings(
+            session, campaign_id=campaign_id, unmarked=unmarked, now=ctx.now(), limit=limit
+        )
+    return [
+        VisitBookingOut.model_validate(booking).model_copy(
+            update={
+                "slot_label": slot.label,
+                "starts_at": slot.starts_at,
+                "ends_at": slot.ends_at,
+                "contact_name": contact.name,
+                "phone_masked": masked_from_last4(contact.phone_last4),
+            }
+        )
+        for booking, slot, contact in rows
+    ]
 
 
 # --- WhatsApp ---------------------------------------------------------------------------------

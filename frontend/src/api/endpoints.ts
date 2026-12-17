@@ -36,6 +36,7 @@ import type {
   Outcome,
   Passage,
   PlatformCallerId,
+  RetryQueued,
   ReviewIn,
   ReviewItem,
   Task,
@@ -182,6 +183,7 @@ export const api = {
   calls: (filters: CallFilters) => request<CallPage>("/v1/calls", { query: { ...filters } }),
   call: (attemptId: UUID) => request<Call>(`/v1/calls/${id(attemptId)}`),
   transcript: (attemptId: UUID) => request<Transcript>(`/v1/calls/${id(attemptId)}/transcript`),
+  retryCall: (attemptId: UUID) => request<RetryQueued>(`/v1/calls/${id(attemptId)}/retry`, { method: "POST" }),
   reviewQueue: (limit = 50) => request<ReviewItem[]>("/v1/review-queue", { query: { limit } }),
   review: (outcomeId: UUID, body: ReviewIn) =>
     request<Outcome>(`/v1/outcomes/${id(outcomeId)}/review`, { method: "POST", body }),

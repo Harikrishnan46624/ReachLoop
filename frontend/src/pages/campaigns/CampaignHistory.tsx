@@ -101,7 +101,7 @@ export function CampaignHistory({
                           {run.pause_reason && <div className="text-xs text-muted">{humanize(run.pause_reason)}</div>}
                         </>
                       ) : (
-                        "—"
+                        "None"
                       )}
                     </td>
                     <td>{formatDateTime(run.completed_at)}</td>

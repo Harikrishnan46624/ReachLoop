@@ -168,6 +168,9 @@ async def test_people_calls_and_a_journey_show_every_step(
     assert (first["latest_outcome"], first["messages"], first["replied"]) == ("lead", 1, True)
     assert first["phone_masked"] == "******0001" and first["open_tasks"] == 1
     assert first["campaign_name"] == "2027-28 intake"
+    # The details the import gave, for the campaign's Contacts tab.
+    assert first["enquiry_source"] == "Website form" and first["enquiry_at"].startswith("2026-12-0")
+    assert "Ananya" in first["fields"].values() and "Grade 6" in first["fields"].values()
 
     # The stage filter narrows the list; the counts stay, so they can be the filter's choices.
     called = (await client.get("/v1/contacts", params={"stage": "called"}, headers=h)).json()

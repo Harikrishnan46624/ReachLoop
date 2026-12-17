@@ -26,7 +26,8 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Protocol
 
-from sqlalchemy import exists, func, select, text
+from sqlalchemy import exists, func, select, text, true
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.agent.behaviour import voices_for
@@ -39,20 +40,25 @@ from reachloop.db.models import (
     CampaignContact,
     CampaignRun,
     CampaignVersion,
+    ConsentRecord,
     Contact,
+    JourneyJob,
     KnowledgeSet,
+    OptOut,
 )
 from reachloop.db.session import Database
 from reachloop.domain.calls.results import SystemOutcome
-from reachloop.domain.campaigns.spec import CampaignSpec
+from reachloop.domain.campaigns.spec import CampaignSpec, FirstTouchMode
 from reachloop.domain.compliance.eligibility import evaluate_dial
 from reachloop.domain.compliance.windows import band_at, next_band_start
+from reachloop.domain.experiments import variant_for
 from reachloop.observability.logs import log_context
 from reachloop.services.agent_calls import AgentCallService
 from reachloop.services.billing import balance
 from reachloop.services.calls import CallReport, CallService
 from reachloop.services.common import Actor, audit, conflict, not_found
 from reachloop.services.dial_facts import dialing_number, load_dial_facts, platform_number
+from reachloop.services.engagement import replied_since
 
 logger = logging.getLogger("reachloop.dialler")
 
@@ -60,6 +66,9 @@ DIALLER = Actor("system", "dialler", "owner")
 # An attempt with no result this long after it started lost its agent.
 STALE_AFTER = timedelta(minutes=10)
 RETRY_BLOCKED_AFTER = timedelta(hours=1)
+FIRST_TOUCHES_PER_TICK = 100
+# How long a call_only_if_asked run stays open after its last message, for "call me" taps.
+ASK_WINDOW = timedelta(days=7)
 SPIKE_MIN_ANSWERED = 50
 SPIKE_RATE = Decimal("0.02")  # more than 2 in 100 answered calls ending in "do not call"
 
@@ -480,6 +489,9 @@ class Dialler:
                 await pause_run(session, DIALLER, run, reason="opt_out_spike", now=now)
                 report.paused.append("opt_out_spike")
                 return []
+            if spec.first_touch is not None:
+                # WhatsApp before any call; it goes out in message hours, whatever the calling hours.
+                await self._first_touches(session, run, spec, now)
             if band_at(now, spec.calling) is None:
                 return []  # outside the campaign's calling hours
 
@@ -490,6 +502,13 @@ class Dialler:
             # in any of them, keeps them from being rung again until it has a result.
             live_since = now - (timedelta(seconds=spec.calling.hard_stop_seconds) + STALE_AFTER)
             on_a_call = (CallAttempt.system_outcome.is_(None), CallAttempt.started_at >= live_since)
+            touched = (
+                (CampaignContact.first_touch_at.is_not(None))
+                | (CampaignContact.attempts > 0)
+                | (CampaignContact.callback_at.is_not(None))
+                if spec.first_touch is not None
+                else true()
+            )
             rows = (
                 await session.execute(
                     select(CampaignContact, Contact)
@@ -500,9 +519,12 @@ class Dialler:
                         (CampaignContact.next_eligible_at.is_(None))
                         | (CampaignContact.next_eligible_at <= now),
                         ~exists().where(CallAttempt.contact_id == Contact.id, *on_a_call),
+                        touched,
                     )
                     .order_by(
+                        # Times people asked for, then retries the team asked for, then the rest.
                         CampaignContact.callback_at.is_(None),
+                        CampaignContact.retry_requested_at.is_(None),
                         Contact.enquiry_at.desc().nulls_last(),
                         CampaignContact.created_at,
                     )
@@ -511,7 +533,7 @@ class Dialler:
                 )
             ).all()
             if not rows:
-                await self._complete_if_done(session, run, now, report)
+                await self._complete_if_done(session, run, spec, now, report)
                 return []
             # Asked again now that these people are locked: another dialler may have opened a
             # call for one of them while the query above ran.
@@ -534,10 +556,26 @@ class Dialler:
                 session, spec, [tuple(r) for r in rows], now=now, number=number, requested_callbacks=requested
             )
             for link, contact in rows:
+                if (
+                    spec.first_touch is not None
+                    and link.first_touch_at is not None
+                    and contact.id not in requested
+                    and await replied_since(session, contact.id, link.first_touch_at)
+                ):
+                    # They answered the WhatsApp message: the conversation looks after them, no call.
+                    link.status, link.final_outcome, link.next_eligible_at = (
+                        "done",
+                        "replied_on_whatsapp",
+                        None,
+                    )
+                    report.closed_contacts += 1
+                    continue
                 decision = evaluate_dial(facts[contact.id], now)
                 if decision.allowed:
                     if len(jobs) >= free:
                         continue
+                    if spec.experiment is not None and link.variant is None:
+                        link.variant = variant_for(spec.experiment, run.campaign_id, contact.id)
                     attempt = await self._calls.open_attempt(
                         session, run.workspace_id, campaign_id=run.campaign_id, contact_id=contact.id, now=now
                     )
@@ -547,13 +585,62 @@ class Dialler:
                 elif decision.permanently_blocked:
                     link.status = "stopped" if facts[contact.id].opted_out else "done"
                     link.final_outcome = f"blocked_{decision.blocks[0].value}"[:40]
-                    link.next_eligible_at = None
+                    link.next_eligible_at = link.retry_requested_at = None
                     report.closed_contacts += 1
                 else:
-                    exclude = () if contact.id in requested else link.tried_bands
+                    asked = contact.id in requested or link.retry_requested_at is not None
+                    exclude = () if asked else link.tried_bands
                     later = next_band_start(now + timedelta(minutes=1), spec.calling, exclude=exclude)
                     link.next_eligible_at = later or now + RETRY_BLOCKED_AFTER
         return jobs
+
+    async def _first_touches(
+        self, session: AsyncSession, run: CampaignRun, spec: CampaignSpec, now: datetime
+    ) -> int:
+        """Open with the campaign's WhatsApp template for people not yet contacted.
+
+        People with a WhatsApp opt-in get the template; the call waits `wait_minutes`, and does not
+        happen at all if they reply (call_if_no_reply), or happens only if they tap "call me"
+        (call_only_if_asked). People without an opt-in are called as usual, or left out when the
+        campaign calls only those who ask.
+        """
+        touch = spec.first_touch
+        assert touch is not None
+        version, _ = await _current_spec(session, run.campaign_id)
+        rows = (
+            await session.execute(
+                select(CampaignContact, Contact)
+                .join(Contact, Contact.id == CampaignContact.contact_id)
+                .where(
+                    CampaignContact.campaign_id == run.campaign_id,
+                    CampaignContact.status == "pending",
+                    CampaignContact.first_touch_at.is_(None),
+                    CampaignContact.attempts == 0,
+                    CampaignContact.callback_at.is_(None),
+                )
+                .order_by(Contact.enquiry_at.desc().nulls_last(), CampaignContact.created_at)
+                .limit(FIRST_TOUCHES_PER_TICK)
+                .with_for_update(of=CampaignContact, skip_locked=True)
+            )
+        ).all()
+        if not rows:
+            return 0
+        reachable = await whatsapp_reachable(session, [contact for _, contact in rows], now)
+        sent = 0
+        for link, contact in rows:
+            if spec.experiment is not None and link.variant is None:
+                link.variant = variant_for(spec.experiment, run.campaign_id, contact.id)
+            link.first_touch_at = now
+            if contact.id in reachable:
+                await queue_first_touch(session, run, version.id, link, touch.template, now)
+                sent += 1
+                if touch.mode is FirstTouchMode.CALL_IF_NO_REPLY:
+                    link.next_eligible_at = now + timedelta(minutes=touch.wait_minutes)
+                else:
+                    link.status, link.final_outcome = "done", "whatsapp_first_touch"
+            elif touch.mode is FirstTouchMode.CALL_ONLY_IF_ASKED:
+                link.status, link.final_outcome = "done", "no_whatsapp_opt_in"
+        return sent
 
     async def _opt_out_spike(self, session: AsyncSession, run: CampaignRun) -> bool:
         row = (
@@ -568,7 +655,7 @@ class Dialler:
         return answered >= SPIKE_MIN_ANSWERED and Decimal(do_not_call) / answered > SPIKE_RATE
 
     async def _complete_if_done(
-        self, session: AsyncSession, run: CampaignRun, now: datetime, report: TickReport
+        self, session: AsyncSession, run: CampaignRun, spec: CampaignSpec, now: datetime, report: TickReport
     ) -> None:
         open_links = await session.scalar(
             select(func.count())
@@ -580,6 +667,16 @@ class Dialler:
         )
         if open_links:
             return
+        if spec.first_touch is not None and spec.first_touch.mode is FirstTouchMode.CALL_ONLY_IF_ASKED:
+            # People who got the message may still tap "call me": keep the run open while that tap
+            # would still count as consent to be called.
+            last_touch = await session.scalar(
+                select(func.max(CampaignContact.first_touch_at)).where(
+                    CampaignContact.campaign_id == run.campaign_id
+                )
+            )
+            if last_touch is not None and now - last_touch < ASK_WINDOW:
+                return
         run.status, run.completed_at = "completed", now
         await _set_campaign_status(session, run.campaign_id, "completed")
         audit(
@@ -647,3 +744,62 @@ class Dialler:
             await self._not_placed(job)
             return exc.account_refused
         return False
+
+
+# --- First touch -------------------------------------------------------------------------------
+
+
+async def whatsapp_reachable(session: AsyncSession, contacts: list[Contact], now: datetime) -> set[uuid.UUID]:
+    """The contacts a WhatsApp template may go to: an unexpired opt-in, not opted out, valid."""
+    ids = [c.id for c in contacts if c.invalid_reason is None and c.opted_out_at is None]
+    if not ids:
+        return set()
+    opted_in = set(
+        await session.scalars(
+            select(ConsentRecord.contact_id).where(
+                ConsentRecord.contact_id.in_(ids),
+                ConsentRecord.channel == "whatsapp",
+                (ConsentRecord.expires_at.is_(None)) | (ConsentRecord.expires_at > now),
+            )
+        )
+    )
+    hashes = {c.phone_hash: c.id for c in contacts if c.id in opted_in}
+    blocked = set(
+        await session.scalars(
+            select(OptOut.phone_hash).where(OptOut.phone_hash.in_(list(hashes)), OptOut.reversed_at.is_(None))
+        )
+    )
+    return {cid for h, cid in hashes.items() if h not in blocked}
+
+
+async def queue_first_touch(
+    session: AsyncSession,
+    run: CampaignRun,
+    version_id: uuid.UUID,
+    link: CampaignContact,
+    template: str,
+    now: datetime,
+) -> None:
+    """The first-touch message, as a playbook WhatsApp step the journey worker sends."""
+    await session.execute(
+        insert(JourneyJob)
+        .values(
+            workspace_id=run.workspace_id,
+            contact_id=link.contact_id,
+            campaign_id=run.campaign_id,
+            campaign_version_id=version_id,
+            kind="playbook_step",
+            step={
+                "trigger": "first_touch",
+                "sub_label": None,
+                "index": 0,
+                "action": "send_whatsapp",
+                "template": template,
+                "anchor": "outcome",
+                "task_due_at": None,
+            },
+            idempotency_key=f"playbook:first_touch:{link.id}:0",
+            run_at=now,
+        )
+        .on_conflict_do_nothing(index_elements=["workspace_id", "idempotency_key"])
+    )

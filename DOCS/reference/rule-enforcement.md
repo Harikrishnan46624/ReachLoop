@@ -14,6 +14,12 @@ Each legal, compliance, safety and data rule ReachLoop guarantees, and the code 
 | A person approves every run | `POST /v1/campaigns/{id}/runs`, audited with the caller's identity |
 | Calling stops without credit or on an opt-out spike | The dialler pauses the run and audits why |
 | Service campaigns also keep to 09:00–21:00 | A conservative default in the compliance windows |
+| A family dialled by one campaign rests `cross_campaign_gap_hours` before another campaign may call | `eligibility.py` (`CALLED_ELSEWHERE_RECENTLY`) |
+| After `give_up_after_unanswered` unanswered dials in a row, across campaigns, the number is left alone unless the family asked for a callback | `eligibility.py` (`NEVER_ANSWERS`) |
+| A dead number (Sarvam's invalid flag, SIP 404, 484 or 604) is never dialled again | `services/calls.py` closes the contact as `invalid_number` |
+| Voicemail and network messages are not charged or analysed | `domain/calls/machine.py`, applied in `services/agent_calls.py` |
+| WhatsApp-first campaigns call only people who did not reply; `call_only_if_asked` calls only people who tapped "call me", which records their consent | `services/dialler.py` (`queue_first_touch`) and the conversation's call-back checks |
+| Adding known people to a campaign never adds opted-out, invalid or already-present people, and they still pass every calling rule before a dial | `services/reactivation.py`, then `eligibility.py` |
 
 ## The agent and the models
 
@@ -35,6 +41,7 @@ Each legal, compliance, safety and data rule ReachLoop guarantees, and the code 
 | WhatsApp only with an opt-in, an approved template and no opt-out | `send_blocks` in `domain/followups.py`, checked again just before each send |
 | WhatsApp messages go out 09:00–21:00 IST, at most 3 to a contact in 24 hours | `domain/followups.py`; a message outside the window waits for the next one |
 | Webhooks come from the provider | `X-Hub-Signature-256` is checked with the app secret before anything is stored |
+| Website leads need the source's own token | `POST /v1/leads` checks a `rllead_` token against its SHA-256 hash; a disabled source gets `401`. Meta lead notices are signature-checked, and the lead is read with the source's encrypted page token |
 
 ## Data
 
@@ -44,6 +51,7 @@ Each legal, compliance, safety and data rule ReachLoop guarantees, and the code 
 | Phone numbers are encrypted; lookups use a keyed hash | `security/crypto.py`. Uploads, transcripts and webhook bodies are encrypted before storage. The platform's WhatsApp token lives only in the server's settings. A workspace's own token is encrypted with the workspace's key and erased when the number is disconnected |
 | Every transcript read and export is audited | `GET /v1/calls/{id}/transcript`, `GET /v1/campaigns/{id}/export.csv`, `GET /v1/contacts/{id}/conversation` |
 | Published versions, audit events, tool logs and the credit ledger cannot change | The application role has no UPDATE or DELETE grant on them; triggers also guard versions, audit events and tool logs |
+| Attendance is marked only once a slot has started; admission stages cannot be dated in the future; a withdrawn admission record is kept, voided | `services/admissions.py` |
 | Credit is added only after payment | Only the operator's `top-up` command adds credit; no API key can add credit to its own workspace |
 
 ## Sharing data with a workspace's own systems

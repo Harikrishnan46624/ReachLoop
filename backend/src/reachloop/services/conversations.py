@@ -68,6 +68,7 @@ from reachloop.services.agent_calls import SLOT_LEAD_TIME
 from reachloop.services.calls import load_spec
 from reachloop.services.common import Actor, audit
 from reachloop.services.contact_memory import contents_kind, contents_text, record_turn
+from reachloop.services.lead_scores import rescore
 
 logger = logging.getLogger("reachloop.whatsapp")
 
@@ -76,6 +77,11 @@ MAX_LISTED_SLOTS = 10  # a WhatsApp list holds ten rows
 ACK_EVERY = timedelta(hours=12)  # free text is acknowledged at most this often per person
 BOOKING_TASK_DUE = timedelta(minutes=15)
 REPLY_TASK_DUE = timedelta(hours=1)
+FEEDBACK_RATING = {
+    Intent.FEEDBACK_GREAT: "great",
+    Intent.FEEDBACK_OKAY: "okay",
+    Intent.FEEDBACK_POOR: "poor",
+}
 PROFILE_KEY = "whatsapp_profile"
 
 OPT_OUT_HINT = "Reply STOP to stop messages"
@@ -455,6 +461,7 @@ class Conversation:
             done = await self._ask(session, talk, reply.ask)
         else:
             return {"answer": "none"}
+        await rescore(session, workspace_id, contact.id, now)
         if done is None or not done.contents:
             return {"answer": "none", **(done.note if done else {})}
         await self._queue(session, talk, done)
@@ -514,7 +521,9 @@ class Conversation:
 
     async def run_intent(self, session: AsyncSession, talk: Talk, intent: Intent) -> Answer:
         """The rule-based answer to an intent the assistant chose, as if the person had tapped it."""
-        return await self._ask(session, talk, Ask(intent))
+        answer = await self._ask(session, talk, Ask(intent))
+        await rescore(session, talk.workspace_id, talk.contact.id, talk.now)
+        return answer
 
     async def _queue(self, session: AsyncSession, talk: Talk, answer: _Answer) -> None:
         await self.queue(session, talk, answer, key=f"wa-reply:{talk.ref}")
@@ -612,9 +621,12 @@ class Conversation:
             booking, slot = visit
             return _Answer("my_visit", [your_visit(inst, slot, booking.visitors)], {})
         if intent is Intent.CONFIRM_VISIT:
-            visit = await self._upcoming(session, talk)
+            visit = await self._upcoming(session, talk, for_update=True)
             if visit is None:
                 return _Answer("visit_confirm", [NO_VISIT], {})
+            if visit[0].confirmed_at is None:
+                # "I'll be there": a confirmed visit is far less likely to be missed.
+                visit[0].confirmed_at = talk.now
             body = f"Wonderful, see you on {long_time(visit[1].starts_at)}! 👋 Please bring a photo ID."
             return _Answer("visit_confirm", [TextReply(body=body), *directions(inst, profile)], {})
         if intent is Intent.CANCEL_VISIT:
@@ -651,7 +663,7 @@ class Conversation:
             return self._enquiry(session, talk, ask)
         if intent is Intent.NOT_INTERESTED:
             return await self._not_interested(session, talk)
-        return self._feedback(session, talk, intent)
+        return await self._feedback(session, talk, intent)
 
     async def _offer_times(self, session: AsyncSession, talk: Talk, intent: Intent) -> _Answer:
         visit = await self._upcoming(session, talk)
@@ -847,7 +859,21 @@ class Conversation:
         )
         return _Answer("not_interested", [TextReply(body=body)], {"stopped_calls": True})
 
-    def _feedback(self, session: AsyncSession, talk: Talk, intent: Intent) -> _Answer:
+    async def _feedback(self, session: AsyncSession, talk: Talk, intent: Intent) -> _Answer:
+        visited = await session.scalar(
+            select(VisitBooking)
+            .join(VisitSlot, VisitSlot.id == VisitBooking.slot_id)
+            .where(
+                VisitBooking.contact_id == talk.contact.id,
+                VisitBooking.status.in_(("booked", "attended")),
+                VisitSlot.starts_at <= talk.now,
+            )
+            .order_by(VisitSlot.starts_at.desc())
+            .limit(1)
+            .with_for_update(of=VisitBooking)
+        )
+        if visited is not None:
+            visited.feedback = FEEDBACK_RATING[intent]
         if intent is Intent.FEEDBACK_GREAT:
             self._task(
                 session,

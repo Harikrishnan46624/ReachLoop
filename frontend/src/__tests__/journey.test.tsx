@@ -14,7 +14,15 @@ const ROW: JourneyRow = {
   name: "Ramesh Nair",
   phone_masked: "******0001",
   language: "en-IN",
+  enquiry_at: "2026-12-06T00:00:00Z",
+  enquiry_source: "Website",
+  fields: {},
   opted_out: false,
+  lead_score: 75,
+  lead_tier: "hot",
+  admission_stage: null,
+  counsellor_id: "k1",
+  counsellor_name: "Priya",
   campaign_id: "c1",
   campaign_name: "2027-28 intake",
   status: "done",
@@ -51,6 +59,14 @@ const JOURNEY: ContactJourney = {
     opted_out_at: null,
     invalid_reason: null,
     created_at: "2026-12-07T04:00:00Z",
+    lead_score: 75,
+    lead_tier: "hot",
+    lead_score_reasons: [{ points: 35, reason: "Hot lead on the last call" }],
+    lead_scored_at: "2026-12-08T06:00:00Z",
+    admission_stage: null,
+    admission_stage_on: null,
+    counsellor_id: "k1",
+    counsellor_name: "Priya",
   },
   costs: {
     total_inr: "12.62",
@@ -351,6 +367,31 @@ describe("People screen", () => {
     expect(within(steps).getByRole("button", { name: /Called\s*1/ })).toHaveAttribute("aria-pressed", "true");
     expect(requested.some((r) => r.includes("stage=called"))).toBe(true);
     expect(await axeViolations(container)).toEqual([]);
+  });
+
+  it("lists one funnel group from a campaign's results, and can show everyone again", async () => {
+    const user = userEvent.setup();
+    const requested = serve({
+      "GET /v1/contacts": () => PAGE,
+      "GET /v1/campaigns": () => [{ id: "c1", name: "Admissions 2027" }],
+    });
+    const { container } = renderPeople("/people?campaign=c1&funnel=missed_visit");
+
+    expect(await screen.findByText("Missed the visit, not rebooked")).toBeTruthy();
+    expect(await screen.findByText("From the results of Admissions 2027")).toBeTruthy();
+    expect(requested.some((r) => r.includes("campaign_id=c1") && r.includes("funnel_group=missed_visit"))).toBe(true);
+    expect(await axeViolations(container)).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Show everyone" }));
+    expect(screen.queryByText("Missed the visit, not rebooked")).toBeNull();
+    expect(requested.at(-1)).not.toContain("funnel_group");
+  });
+
+  it("ignores a funnel group it does not know, or one without its campaign", async () => {
+    const requested = serve({ "GET /v1/contacts": () => PAGE, "GET /v1/campaigns": () => [] });
+    renderPeople("/people?funnel=missed_visit");
+    expect(await screen.findByText("Ramesh Nair")).toBeTruthy();
+    expect(requested.some((r) => r.includes("funnel_group"))).toBe(false);
   });
 
   it("opens a journey: steps, calls, the WhatsApp chat and a transcript on request", async () => {

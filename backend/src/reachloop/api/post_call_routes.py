@@ -18,9 +18,9 @@ from reachloop.api.deps import (
 )
 from reachloop.api.schemas import CallOut, OutcomeOut, ReviewIn, ReviewItem, TaskOut
 from reachloop.db.models import CallAttempt, Outcome
-from reachloop.services import reviews
+from reachloop.services import counsellors, reviews
 from reachloop.services.calls import has_transcript
-from reachloop.services.common import audit, not_found
+from reachloop.services.common import audit, conflict, not_found
 
 router = APIRouter(prefix="/v1")
 
@@ -113,9 +113,27 @@ async def get_tasks(
     ctx: TaskWorker,
     status: Literal["open", "acknowledged", "done", "cancelled"] | None = "open",
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    counsellor_id: UUID | None = None,
+    assigned: Annotated[
+        Literal["mine", "unassigned"] | None,
+        Query(description="mine: the counsellor linked to this key; unassigned: no counsellor yet"),
+    ] = None,
 ):
     async with ctx.session() as session:
-        tasks = await reviews.list_tasks(session, status=status, limit=limit)
+        if assigned == "mine":
+            me = await counsellors.for_key(session, ctx.principal.api_key_id)
+            if me is None:
+                raise conflict(
+                    "no_counsellor", "No counsellor is linked to this key; ask an admin to link it."
+                )
+            counsellor_id = me.id
+        tasks = await reviews.list_tasks(
+            session,
+            status=status,
+            limit=limit,
+            counsellor_id=counsellor_id,
+            unassigned=assigned == "unassigned",
+        )
         return await reviews.task_views(session, tasks)
 
 

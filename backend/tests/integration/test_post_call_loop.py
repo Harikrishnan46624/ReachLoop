@@ -45,7 +45,15 @@ Suresh Kumar,9810000003,Diya,LKG,Website form,07/12/2026,Hindi,Aluva,
 Fathima Rahim,9810000004,Ayaan,Grade 9,Facebook ad,05/12/2026,,Kaloor,
 Joseph Thomas,9810000005,Maria,Grade 4,Website form,07/12/2026,English,Vyttila,
 """
-TEMPLATES = ("visit_confirmation", "visit_reminder", "brochure_and_fees", "thank_you", "call_me_back")
+TEMPLATES = (
+    "visit_confirmation",
+    "visit_reminder",
+    "brochure_and_fees",
+    "thank_you",
+    "call_me_back",
+    "visit_today",
+    "visit_missed",
+)
 
 
 class Clock:
@@ -243,9 +251,11 @@ async def test_a_hot_lead_gets_a_confirmation_a_counsellor_task_and_a_reminder(
         ("brochure_and_fees", "skipped"),
         (None, "done"),
         ("visit_reminder", "scheduled"),
+        ("visit_today", "scheduled"),
     ]
     assert steps[1].result == {"skipped": "condition_not_met"}
-    assert steps[-1].run_at == datetime.fromisoformat(VISIT) - timedelta(days=1)
+    assert steps[3].run_at == datetime.fromisoformat(VISIT) - timedelta(days=1)
+    assert steps[4].run_at == datetime.fromisoformat(VISIT) - timedelta(hours=3)
     usage = await rows(app_container, workspace_id, UsageRecord, order=UsageRecord.kind)
     assert [u.kind for u in usage] == ["llm:call_analysis", "whatsapp:utility"]
 

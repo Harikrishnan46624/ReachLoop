@@ -72,7 +72,7 @@ export function MeterList({ data }: { data: MeterDatum[] }) {
               </span>
               <span className="tabular-nums">
                 <span className="font-medium text-ink">{formatCount(d.value)}</span>
-                <span className="ml-1.5 text-xs text-muted">{d.of ? formatPercent(ratio) : "—"}</span>
+                <span className="ml-1.5 text-xs text-muted">{d.of ? formatPercent(ratio) : "None"}</span>
               </span>
             </div>
             <div className="h-2.5 rounded-sm bg-paper-3" role="img" aria-label={description}>

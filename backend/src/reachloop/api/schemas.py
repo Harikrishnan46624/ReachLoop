@@ -275,6 +275,7 @@ class TaskOut(_Out):
     contact_phone_masked: str | None = Field(None, description="Their phone, last 4 digits shown.")
     campaign_id: UUID | None
     outcome_id: UUID | None
+    counsellor_id: UUID | None
     kind: str
     reason: str
     status: str
