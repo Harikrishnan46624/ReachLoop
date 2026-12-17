@@ -718,6 +718,10 @@ export interface JourneyRow {
   name: string | null;
   phone_masked: string;
   language: string | null;
+  enquiry_at: Timestamp | null;
+  enquiry_source: string | null;
+  /** The campaign fields beyond the core ones (student name, course, …), as imported. */
+  fields: Record<string, unknown>;
   opted_out: boolean;
   lead_score: number | null;
   lead_tier: LeadTier | null;

@@ -227,6 +227,10 @@ def _journeys(campaign_id: uuid.UUID | None, q: str | None, now: datetime) -> Se
             Contact.name,
             Contact.phone_last4,
             Contact.language,
+            # What the upload or typed entry gave for the person, shown on the campaign's Contacts tab.
+            Contact.enquiry_at,
+            Contact.enquiry_source,
+            Contact.fields,
             Contact.opted_out_at,
             Contact.lead_score,
             Contact.lead_tier,

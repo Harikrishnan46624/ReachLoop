@@ -55,6 +55,8 @@ function AddPeopleDialog({
     onSuccess: (r) => {
       toast(`${formatCount(r.added)} people added to ${campaign.name}.`);
       queryClient.invalidateQueries({ queryKey: keys.campaign(campaign.id) });
+      queryClient.invalidateQueries({ queryKey: keys.contactLists });
+      queryClient.invalidateQueries({ queryKey: keys.campaignImports(campaign.id) });
       onClose();
     },
   });

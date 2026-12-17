@@ -7,6 +7,8 @@
 /* Hallmark · dismissed F25 · the first table column is sticky under 40rem, so the row's name stays in view while the other columns scroll */
 /* Hallmark · dismissed 70 · "booked of capacity" on Visits is the slot's live count from the API, and "Sent as a button" describes a template's reply buttons; neither is a success message */
 /* Hallmark · reworded "140 · promotional" to "140 (promotional)", "1600 · service" to "1600 (service)", "— Leave empty —" to "Leave empty", "—" to "None", "50% of contacts · 1.8 min connected" to a comma · 19 and 63 name them */
+/* Hallmark · redesign: full · campaign Setup tab (2026-12-17) · one section at a time behind a rail that shows each part's saved value and any unsaved edits; ruled groups instead of a card per section; a save bar that stays in reach · reworded the playbook trigger "Lead · Hot" to "Lead, hot" · 63 names it */
+/* Hallmark · dismissed kept · the band-start onChange in CampaignSetup is unchanged, only wrapped onto two lines by the formatter */
 @import "tailwindcss";
 @import "./tokens.css";
 @import "./base.css" layer(base);

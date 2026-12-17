@@ -54,6 +54,10 @@ class JourneyOut(BaseModel):
     name: str | None
     phone_masked: str
     language: str | None
+    enquiry_at: datetime | None
+    enquiry_source: str | None
+    # The campaign fields beyond the core ones (student name, course, …), as imported.
+    fields: dict[str, Any]
     opted_out: bool
     lead_score: int | None
     lead_tier: LeadTier | None

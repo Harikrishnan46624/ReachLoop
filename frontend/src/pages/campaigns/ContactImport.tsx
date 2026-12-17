@@ -34,6 +34,7 @@ import { downloadText } from "../../lib/download";
 import { daysBetween, formatCount, formatDate, formatDateTime, humanize, istToday } from "../../lib/format";
 import { IMPORT_COUNTS, LANGUAGE_CODES, LANGUAGES } from "../../lib/labels";
 import { buildTypedImport, isBlankRow, missingRequired, type TypedRow } from "../../lib/typedContacts";
+import { CampaignContactList } from "./CampaignContactList";
 
 const ACCEPT = ".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -824,6 +825,7 @@ export function ContactImport({ campaign }: { campaign: CampaignDetail }) {
 
   function committed(done: Import) {
     queryClient.invalidateQueries({ queryKey: keys.campaign(campaign.id) });
+    queryClient.invalidateQueries({ queryKey: keys.contactLists });
     toast(`${formatCount(Number(done.report?.added_to_campaign ?? 0))} contacts added.`);
     show(done);
   }
@@ -903,6 +905,7 @@ export function ContactImport({ campaign }: { campaign: CampaignDetail }) {
         )}
 
         {history.data && <ImportHistory data={history.data} onOpen={open} />}
+        <CampaignContactList campaign={campaign} />
       </div>
     );
   }
