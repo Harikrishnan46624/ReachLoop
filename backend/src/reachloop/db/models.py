@@ -459,6 +459,9 @@ class CampaignContact(Base):
     next_eligible_at: Mapped[datetime | None]
     # A time the person asked to be called at. Band rotation does not apply to it.
     callback_at: Mapped[datetime | None]
+    # When someone on the team asked for one more call after an unanswered one (Calls page,
+    # Retry). That call may go past the campaign's attempt limit; every legal check still applies.
+    retry_requested_at: Mapped[datetime | None]
     final_outcome: Mapped[str | None] = mapped_column(String(40))
     # When the campaign's WhatsApp first touch was queued (spec.first_touch), before any call.
     first_touch_at: Mapped[datetime | None]

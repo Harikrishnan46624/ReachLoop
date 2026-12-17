@@ -522,7 +522,9 @@ class Dialler:
                         touched,
                     )
                     .order_by(
+                        # Times people asked for, then retries the team asked for, then the rest.
                         CampaignContact.callback_at.is_(None),
+                        CampaignContact.retry_requested_at.is_(None),
                         Contact.enquiry_at.desc().nulls_last(),
                         CampaignContact.created_at,
                     )
@@ -583,10 +585,11 @@ class Dialler:
                 elif decision.permanently_blocked:
                     link.status = "stopped" if facts[contact.id].opted_out else "done"
                     link.final_outcome = f"blocked_{decision.blocks[0].value}"[:40]
-                    link.next_eligible_at = None
+                    link.next_eligible_at = link.retry_requested_at = None
                     report.closed_contacts += 1
                 else:
-                    exclude = () if contact.id in requested else link.tried_bands
+                    asked = contact.id in requested or link.retry_requested_at is not None
+                    exclude = () if asked else link.tried_bands
                     later = next_band_start(now + timedelta(minutes=1), spec.calling, exclude=exclude)
                     link.next_eligible_at = later or now + RETRY_BLOCKED_AFTER
         return jobs

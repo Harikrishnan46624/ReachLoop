@@ -136,7 +136,7 @@ export function Overview() {
         />
         <Stat
           label="Waiting for review"
-          value={review.error ? "—" : formatCount(review.data?.length ?? 0)}
+          value={review.error ? "Not loaded" : formatCount(review.data?.length ?? 0)}
           hint={
             <Link to="/review" className="hover:underline">
               Follow-ups wait until reviewed
@@ -146,13 +146,13 @@ export function Overview() {
         />
         <Stat
           label="Open tasks"
-          value={tasks.error ? "—" : formatCount(tasks.data?.length ?? 0)}
+          value={tasks.error ? "Not loaded" : formatCount(tasks.data?.length ?? 0)}
           hint={overdue ? `${overdue} overdue` : "None overdue"}
           tone={overdue ? "bad" : "default"}
         />
         <Stat
           label="Credit balance"
-          value={credits.data ? formatInr(credits.data.balance_inr) : "—"}
+          value={credits.data ? formatInr(credits.data.balance_inr) : "Not loaded"}
           hint={credits.data ? `${formatInr(credits.data.voice_rate_inr_per_minute)} per minute` : undefined}
           tone={credits.data && balance <= 0 ? "bad" : "default"}
         />

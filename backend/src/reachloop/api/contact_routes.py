@@ -12,14 +12,16 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
-from reachloop.api.deps import READ_TRANSCRIPTS, RequestContext, require
-from reachloop.services import analytics, contact_views
+from reachloop.api.deps import READ_TRANSCRIPTS, WORK_TASKS, RequestContext, require
+from reachloop.services import analytics, calls, contact_views
 from reachloop.services.common import audit, invalid
 
 router = APIRouter(prefix="/v1")
 
 # Names are shown to the roles that already read what people said; a viewer sees only totals.
 PeopleReader = Annotated[RequestContext, Depends(require(*READ_TRANSCRIPTS))]
+# Asking for one more call is follow-up work: the roles that work tasks.
+FollowUpWorker = Annotated[RequestContext, Depends(require(*WORK_TASKS))]
 
 Stage = Literal["new", "called", "reached", "messaged", "replied", "visit_booked"]
 LeadTier = Literal["hot", "warm", "cold"]
@@ -257,6 +259,10 @@ class CallRow(BaseModel):
     outcome_sub_label: str | None
     outcome_summary: str | None
     outcome_status: str | None
+    # The latest call to the person in its campaign, not answered, and they may be called again.
+    can_retry: bool
+    # A retry was asked for after this call and has not been placed yet.
+    retry_queued: bool
 
 
 class CallPage(BaseModel):
@@ -368,3 +374,30 @@ async def get_calls(
             offset=offset,
         )
     return CallPage(items=[CallRow.model_validate(i) for i in page.items], total=page.total)
+
+
+class RetryOut(BaseModel):
+    call_id: UUID
+    campaign_id: UUID
+    contact_id: UUID
+    queued_at: datetime
+    # The dialler calls only while the campaign runs; otherwise the call waits for its next run.
+    campaign_running: bool
+
+
+@router.post(
+    "/calls/{call_id}/retry",
+    response_model=RetryOut,
+    tags=["calls"],
+    summary="Call the person again after an unanswered call: next in the campaign's queue; audited",
+)
+async def retry_call(call_id: UUID, ctx: FollowUpWorker) -> RetryOut:
+    async with ctx.session() as session:
+        queued = await calls.request_retry(session, ctx.actor, ctx.workspace_id, call_id, now=ctx.now())
+    return RetryOut(
+        call_id=queued.call_id,
+        campaign_id=queued.campaign_id,
+        contact_id=queued.contact_id,
+        queued_at=queued.queued_at,
+        campaign_running=queued.campaign_running,
+    )

@@ -499,7 +499,9 @@ function Deliveries({ endpointId }: { endpointId: string }) {
                 <StatusBadge status={d.status === "delivered" ? "done" : d.status} label={d.status} />
               </td>
               <td className="tabular-nums">{d.attempts}</td>
-              <td className="text-sm">{d.last_error ?? (d.last_status_code ? `HTTP ${d.last_status_code}` : "—")}</td>
+              <td className="text-sm">
+                {d.last_error ?? (d.last_status_code ? `HTTP ${d.last_status_code}` : "None")}
+              </td>
               <td className="text-sm whitespace-nowrap">
                 {d.delivered_at
                   ? formatDateTime(d.delivered_at)
@@ -557,10 +559,10 @@ function EndpointRow({ endpoint }: { endpoint: WebhookEndpoint }) {
           </div>
           {endpoint.description && <p className="mt-0.5 text-sm text-ink-2">{endpoint.description}</p>}
           <p className="mt-1 text-xs text-muted">
-            {endpoint.event_types.includes("*") ? "Every event" : endpoint.event_types.join(", ")} · Added by{" "}
-            {actorName(endpoint.created_by)} · Last success{" "}
+            {endpoint.event_types.includes("*") ? "Every event" : endpoint.event_types.join(", ")}. Added by{" "}
+            {actorName(endpoint.created_by)}. Last success{" "}
             {endpoint.last_success_at ? formatRelative(endpoint.last_success_at) : "never"}
-            {endpoint.consecutive_failures > 0 && ` · ${endpoint.consecutive_failures} failures in a row`}
+            {endpoint.consecutive_failures > 0 && `. ${endpoint.consecutive_failures} failures in a row`}
           </p>
           {endpoint.disabled_reason && <p className="mt-1 text-xs text-error">{endpoint.disabled_reason}</p>}
           {endpoint.secret_rotating_until && (

@@ -214,43 +214,62 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
             </option>
           ))}
         </Select>
-        <div className="grid grid-cols-3 gap-2">
-          <Select
-            aria-label="Lead"
-            value={leadTier ?? ""}
-            onChange={(e) => set({ tier: e.target.value || undefined, from: undefined })}
-          >
-            <option value="">Any lead</option>
-            <option value="hot">Hot</option>
-            <option value="warm">Warm</option>
-            <option value="cold">Cold</option>
-          </Select>
-          <Select
-            aria-label="Admission"
-            value={admissionStage ?? ""}
-            onChange={(e) => set({ admission: e.target.value || undefined, from: undefined })}
-          >
-            <option value="">Any stage</option>
-            <option value="none">No stage yet</option>
-            {Object.entries(STAGE_LABELS).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </Select>
-          <Select
-            aria-label="Counsellor"
-            value={counsellorId ?? ""}
-            onChange={(e) => set({ counsellor: e.target.value || undefined, from: undefined })}
-          >
-            <option value="">Anyone</option>
-            {counsellors.data?.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </Select>
-        </div>
+        <details
+          open={leadTier || admissionStage || counsellorId ? true : undefined}
+          className="group rounded-control [&[open]>summary]:mb-2"
+        >
+          <summary className="flex h-8 cursor-pointer list-none items-center gap-1.5 rounded-control text-sm font-medium text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              className="size-4 group-open:rotate-90 motion-safe:transition-transform motion-safe:duration-(--dur-micro)"
+              aria-hidden
+            />
+            More filters
+            {[leadTier, admissionStage, counsellorId].filter(Boolean).length > 0 && (
+              <span className="rounded-tag bg-accent-soft px-1.5 text-xs leading-5 text-accent-strong tabular-nums">
+                {[leadTier, admissionStage, counsellorId].filter(Boolean).length}
+                <span className="sr-only"> set</span>
+              </span>
+            )}
+          </summary>
+          <div className="grid grid-cols-2 gap-2">
+            <Select
+              aria-label="Lead"
+              value={leadTier ?? ""}
+              onChange={(e) => set({ tier: e.target.value || undefined, from: undefined })}
+            >
+              <option value="">Any lead</option>
+              <option value="hot">Hot</option>
+              <option value="warm">Warm</option>
+              <option value="cold">Cold</option>
+            </Select>
+            <Select
+              aria-label="Admission"
+              value={admissionStage ?? ""}
+              onChange={(e) => set({ admission: e.target.value || undefined, from: undefined })}
+            >
+              <option value="">Any stage</option>
+              <option value="none">No stage yet</option>
+              {Object.entries(STAGE_LABELS).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+            <Select
+              aria-label="Counsellor"
+              className="col-span-2"
+              value={counsellorId ?? ""}
+              onChange={(e) => set({ counsellor: e.target.value || undefined, from: undefined })}
+            >
+              <option value="">Any counsellor</option>
+              {counsellors.data?.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </details>
         <div role="group" aria-label="Step reached" className="flex flex-wrap gap-1.5">
           <StageChip
             label="All"
@@ -322,7 +341,7 @@ function PeopleList({ selectedId }: { selectedId: string | undefined }) {
       {data && data.total > PAGE && (
         <div className="flex items-center justify-between border-t border-rule px-4 py-2 text-xs text-muted">
           <span className="tabular-nums">
-            {formatCount(offset + 1)}–{formatCount(Math.min(offset + PAGE, data.total))} of {formatCount(data.total)}
+            {formatCount(offset + 1)} to {formatCount(Math.min(offset + PAGE, data.total))} of {formatCount(data.total)}
           </span>
           <span className="flex gap-1">
             <PageButton
@@ -394,7 +413,7 @@ function StageChip({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "inline-flex h-7 items-center gap-1.5 rounded-pill px-2.5 text-xs font-medium",
+        "inline-flex h-8 items-center gap-1.5 rounded-pill px-3 text-xs font-medium",
         "ring-1 ring-inset transition-colors duration-(--dur-micro)",
         active
           ? "bg-accent text-accent-ink ring-accent"

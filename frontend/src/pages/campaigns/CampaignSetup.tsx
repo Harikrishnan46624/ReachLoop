@@ -945,7 +945,7 @@ function describeStep(step: PlaybookStep): string {
       block_contact: "Block the number on every channel",
     }[step.action] ?? humanize(step.action);
   const when = (step.only_if ?? []).map(describeCondition).join(" and ");
-  const only = when ? ` — only if ${when}` : "";
+  const only = when ? `, only if ${when}` : "";
   if (step.anchor === "visit_slot") {
     if (step.offset_minutes < 0) return `${what}, ${formatMinutes(step.offset_minutes)} before the visit${only}`;
     if (step.offset_minutes > 0) return `${what}, ${formatMinutes(step.offset_minutes)} after the visit${only}`;

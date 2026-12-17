@@ -14,7 +14,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { NavLink, Outlet, ScrollRestoration, useLocation, useNavigate, useNavigation } from "react-router";
 import { useReviewQueue, useTasks, useWorkspace } from "../api/queries";
 import { useSession } from "../auth/session";
@@ -57,12 +57,46 @@ export function NavItem({
       </span>
       <span className="flex-1">{label}</span>
       {count !== undefined && count > 0 && (
-        <span className="min-w-5 rounded-tag bg-paper px-1.5 py-0.5 text-center text-xs leading-4 font-medium text-ink tabular-nums ring-1 ring-rule ring-inset">
+        <span className="min-w-5 rounded-tag px-1.5 py-0.5 text-center text-xs leading-4 font-medium text-ink-2 tabular-nums">
           {count > 99 ? "99+" : count}
           <span className="sr-only"> waiting</span>
         </span>
       )}
     </NavLink>
+  );
+}
+
+/** A labelled run of destinations in the sidebar. */
+export function NavGroup({ label, children }: { label?: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <div role="group" aria-labelledby={label ? id : undefined} className="space-y-0.5 pt-5 first:pt-0">
+      {label && (
+        <div id={id} className="px-3 pb-1.5 text-xs font-medium text-muted">
+          {label}
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
+
+/** The signed-in workspace or admin at the foot of the sidebar: an initial, the name, a line below. */
+export function SidebarAccount({ name, detail, action }: { name?: string; detail: ReactNode; action: ReactNode }) {
+  return (
+    <div className="flex items-center gap-3 border-t border-rule px-4 py-3.5">
+      <span
+        className="grid size-8 shrink-0 place-items-center rounded-control bg-accent-soft text-sm font-semibold text-accent-strong"
+        aria-hidden
+      >
+        {name ? name.trim().charAt(0).toUpperCase() : ""}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-medium text-ink">{name ?? "…"}</div>
+        <div className="truncate text-xs text-muted">{detail}</div>
+      </div>
+      {action}
+    </div>
   );
 }
 
@@ -79,43 +113,63 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       <div className="flex h-16 items-center px-5">
         <Logo />
       </div>
-      <nav className="flex-1 space-y-0.5 px-3 pt-2" aria-label="Main">
-        <NavItem to="/" icon={<LayoutDashboard />} label="Overview" {...item} />
-        <NavItem to="/campaigns" icon={<Megaphone />} label="Campaigns" {...item} />
-        <NavItem to="/people" icon={<Users />} label="People" {...item} />
-        <NavItem to="/calls" icon={<PhoneCall />} label="Calls" {...item} />
-        <NavItem to="/review" icon={<ClipboardCheck />} label="Review queue" count={review.data?.length} {...item} />
-        <NavItem to="/tasks" icon={<ListTodo />} label="Tasks" count={tasks.data?.length} {...item} />
-        <NavItem to="/knowledge" icon={<BookOpen />} label="Knowledge" {...item} />
-        <NavItem to="/visits" icon={<CalendarDays />} label="Visits" {...item} />
-        <NavItem to="/insights" icon={<ChartNoAxesColumn />} label="Insights" {...item} />
-        <NavItem to="/settings" icon={<Settings />} label="Settings" {...item} />
+      <nav className="flex-1 overflow-y-auto px-3 pt-2 pb-4" aria-label="Main">
+        <NavGroup>
+          <NavItem to="/" icon={<LayoutDashboard />} label="Overview" {...item} />
+        </NavGroup>
+        <NavGroup label="Follow-up">
+          <NavItem to="/review" icon={<ClipboardCheck />} label="Review queue" count={review.data?.length} {...item} />
+          <NavItem to="/tasks" icon={<ListTodo />} label="Tasks" count={tasks.data?.length} {...item} />
+        </NavGroup>
+        <NavGroup label="Outreach">
+          <NavItem to="/campaigns" icon={<Megaphone />} label="Campaigns" {...item} />
+          <NavItem to="/people" icon={<Users />} label="People" {...item} />
+          <NavItem to="/calls" icon={<PhoneCall />} label="Calls" {...item} />
+          <NavItem to="/visits" icon={<CalendarDays />} label="Visits" {...item} />
+        </NavGroup>
+        <NavGroup label="Workspace">
+          <NavItem to="/knowledge" icon={<BookOpen />} label="Knowledge" {...item} />
+          <NavItem to="/insights" icon={<ChartNoAxesColumn />} label="Insights" {...item} />
+          <NavItem to="/settings" icon={<Settings />} label="Settings" {...item} />
+        </NavGroup>
       </nav>
-      <div className="flex items-end justify-between gap-3 border-t border-rule px-5 py-4">
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-ink">{workspace.data?.name ?? "…"}</div>
-          <div className="text-xs text-muted capitalize">{workspace.data ? `${workspace.data.plan} plan` : ""}</div>
-        </div>
-        <SidebarButton
-          onClick={() => {
-            if (!support) return signOut();
-            const workspaceId = support.workspaceId;
-            void leaveWorkspace().then(() => navigate(`/platform/workspaces/${workspaceId}`));
-          }}
-        >
-          <LogOut className="size-3.5" aria-hidden /> {support ? "Leave" : "Sign out"}
-        </SidebarButton>
-      </div>
+      <SidebarAccount
+        name={workspace.data?.name}
+        detail={workspace.data ? <span className="capitalize">{workspace.data.plan} plan</span> : ""}
+        action={
+          <SidebarButton
+            label={support ? "Leave the workspace" : "Sign out"}
+            onClick={() => {
+              if (!support) return signOut();
+              const workspaceId = support.workspaceId;
+              void leaveWorkspace().then(() => navigate(`/platform/workspaces/${workspaceId}`));
+            }}
+          >
+            <LogOut aria-hidden />
+          </SidebarButton>
+        }
+      />
     </div>
   );
 }
 
-export function SidebarButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+/** An icon button at the foot of the sidebar; its label is read out and shown on hover. */
+export function SidebarButton({
+  onClick,
+  label,
+  children,
+}: {
+  onClick: () => void;
+  label: string;
+  children: ReactNode;
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="relative -mr-2 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control px-2 text-xs font-medium text-ink-2 transition-colors duration-(--dur-micro) before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-[''] hover:bg-paper-3 hover:text-ink active:bg-paper-3"
+      aria-label={label}
+      title={label}
+      className="relative -mr-1 inline-flex size-9 shrink-0 items-center justify-center rounded-control text-ink-2 transition-colors duration-(--dur-micro) before:absolute before:-inset-1 before:content-[''] hover:bg-paper-3 hover:text-ink active:bg-paper-3 [&>svg]:size-4"
     >
       {children}
     </button>
@@ -174,7 +228,7 @@ function MobileNav({ open, onClose, children }: { open: boolean; onClose: () => 
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
-      className="m-0 h-full max-h-none w-64 max-w-[85%] border-r border-rule bg-paper-2 p-0 lg:hidden"
+      className="drawer m-0 h-full max-h-none w-64 max-w-[85%] border-r border-rule bg-paper-2 p-0 lg:hidden"
     >
       {open && (
         <div className="relative h-full">

@@ -15,9 +15,9 @@ function scalar(v: unknown): string {
 }
 
 function value(v: unknown): string {
-  if (v === null || v === undefined || v === "") return "—";
+  if (v === null || v === undefined || v === "") return "None";
   if (typeof v === "boolean") return v ? "Yes" : "No";
-  if (Array.isArray(v)) return v.length ? v.map((x) => humanize(scalar(x))).join(", ") : "—";
+  if (Array.isArray(v)) return v.length ? v.map((x) => humanize(scalar(x))).join(", ") : "None";
   if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T/.test(v)) return formatDateTime(v);
   return scalar(v);
 }

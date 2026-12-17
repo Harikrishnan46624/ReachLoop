@@ -24,8 +24,9 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, Subquery, and_, case, false, func, literal, or_, select
+from sqlalchemy import ColumnElement, Select, Subquery, and_, case, exists, false, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from reachloop.db.models import (
     CallAttempt,
@@ -43,7 +44,7 @@ from reachloop.db.models import (
 )
 from reachloop.domain.heavy_use import WINDOWS, Activity, over_limits
 from reachloop.services.billing import PAISA
-from reachloop.services.calls import masked_from_last4
+from reachloop.services.calls import RETRYABLE, masked_from_last4
 from reachloop.services.common import not_found
 
 STAGES = ("new", "called", "reached", "messaged", "replied", "visit_booked")
@@ -588,6 +589,30 @@ async def list_calls(
     if matched is not None:
         where.append(matched)
 
+    # The Retry button: the latest call to the person in its campaign, made by the agent, nobody
+    # spoke, and the person may still be called there (request_retry checks it all again).
+    newer = aliased(CallAttempt)
+    latest = ~exists().where(
+        newer.campaign_id == CallAttempt.campaign_id,
+        newer.contact_id == CallAttempt.contact_id,
+        newer.created_at > CallAttempt.created_at,
+    )
+    retry_queued = and_(
+        latest,
+        CampaignContact.status == "pending",
+        CampaignContact.retry_requested_at.is_not(None),
+    )
+    can_retry = and_(
+        latest,
+        CallAttempt.direction == "outbound",
+        CallAttempt.system_outcome.in_([o.value for o in RETRYABLE]),
+        Contact.invalid_reason.is_(None),
+        Contact.opted_out_at.is_(None),
+        Campaign.status != "archived",
+        CampaignContact.status.not_in(("stopped", "in_progress")),
+        ~retry_queued,
+    )
+
     base = (
         select(
             CallAttempt.id,
@@ -610,10 +635,19 @@ async def list_calls(
             Outcome.sub_label.label("outcome_sub_label"),
             Outcome.summary.label("outcome_summary"),
             Outcome.validation_status.label("outcome_status"),
+            func.coalesce(can_retry, false()).label("can_retry"),
+            func.coalesce(retry_queued, false()).label("retry_queued"),
         )
         .select_from(CallAttempt)
         .join(Contact, Contact.id == CallAttempt.contact_id)
         .join(Campaign, Campaign.id == CallAttempt.campaign_id)
+        .outerjoin(
+            CampaignContact,
+            and_(
+                CampaignContact.campaign_id == CallAttempt.campaign_id,
+                CampaignContact.contact_id == CallAttempt.contact_id,
+            ),
+        )
         .outerjoin(CallTranscript, CallTranscript.call_attempt_id == CallAttempt.id)
         .outerjoin(Outcome, Outcome.call_attempt_id == CallAttempt.id)
         .where(*where)

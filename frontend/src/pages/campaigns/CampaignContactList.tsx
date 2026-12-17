@@ -20,16 +20,16 @@ function fieldValue(field: ContactField, row: JourneyRow): string {
     case "phone":
       return row.phone_masked;
     case "contact_name":
-      return row.name ?? "—";
+      return row.name ?? "None";
     case "enquiry_date":
       return formatDate(row.enquiry_at);
     case "enquiry_source":
-      return row.enquiry_source ?? "—";
+      return row.enquiry_source ?? "None";
     case "preferred_language":
       return languageName(row.language);
   }
   const value = row.fields[field.key];
-  if (value === null || value === undefined || value === "") return "—";
+  if (value === null || value === undefined || value === "") return "None";
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (field.type === "date" && typeof value === "string") return formatDate(value);
   if (typeof value === "string" || typeof value === "number") return String(value);
@@ -141,7 +141,7 @@ export function CampaignContactList({ campaign, total }: { campaign: CampaignDet
                           <Link
                             to={{ pathname: `/people/${row.contact_id}`, search: `?campaign=${campaign.id}` }}
                             className="font-medium text-ink underline-offset-4 hover:text-accent-strong hover:underline"
-                            aria-label={`Open ${value === "—" ? row.phone_masked : value}`}
+                            aria-label={`Open ${value === "None" ? row.phone_masked : value}`}
                             title={value.length > 40 ? value : undefined}
                           >
                             {value}

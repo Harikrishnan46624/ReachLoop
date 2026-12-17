@@ -110,7 +110,7 @@ function TestCallCard({ campaign }: { campaign: CampaignDetail }) {
 function LineState({ line, campaign }: { line: InboundLine; campaign: CampaignDetail }) {
   if (!line.enabled) return <Badge>Not answering</Badge>;
   if (line.source_campaign_id === campaign.id) {
-    return <Badge tone="green">Answering with this campaign{line.version ? ` · snapshot v${line.version}` : ""}</Badge>;
+    return <Badge tone="green">Answering with this campaign{line.version ? `, snapshot v${line.version}` : ""}</Badge>;
   }
   return <Badge tone="blue">Answered by “{line.source_campaign_name}”</Badge>;
 }

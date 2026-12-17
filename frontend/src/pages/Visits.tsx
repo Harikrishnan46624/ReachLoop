@@ -510,7 +510,7 @@ export function Visits() {
                         </td>
                         <td className="whitespace-nowrap">
                           {b.status === "cancelled" ? (
-                            "—"
+                            "None"
                           ) : started ? (
                             <AttendanceButtons booking={b} />
                           ) : (
@@ -526,7 +526,7 @@ export function Visits() {
                               Open
                             </Link>
                           ) : (
-                            "—"
+                            "None"
                           )}
                         </td>
                       </tr>

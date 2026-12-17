@@ -161,6 +161,7 @@ async def load_dial_facts(
             attempts_made=link.attempts,
             tried_bands=frozenset(link.tried_bands),
             is_requested_callback=contact.id in requested_callbacks,
+            is_manual_retry=link.retry_requested_at is not None,
             called_elsewhere_at=max(
                 (at for campaign, at in elsewhere.get(contact.id, ()) if campaign != link.campaign_id),
                 default=None,

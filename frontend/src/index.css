@@ -13,6 +13,10 @@
 /* Hallmark · dropped the "Upload a file" and "Type in contacts" panel headings (the pressed switch names the open one) and the separate "Open" link column (the name in the first column is now that same link, so it stays in view however many fields the campaign has) */
 /* Hallmark · dropped "People from earlier campaigns" above the import report and the column matching · it now lives in the Add contacts panel, which those two screens replace · dismissed kept #_r_3_ · a useId id on the "Keep these columns" checkbox, still there under a new generated id · dismissed 26a 26b 70 on the Contacts tab · focus, active and disabled states live in base.css and index.css, and the "contacts added" toast follows the commit request's answer */
 /* Hallmark · finish review (fix, 7 findings): unfinished uploads now warn at the top of the tab with their Finish action; the people table shades the edge it scrolls toward; on phones the upload record keeps source, status and action in view, the date under the source; the report's note keeps its width; the switch marks its selection in teal; an empty campaign hides the search and the zero count (the "field with no name" kept finding) · dismissed: the drop well and the hairline side column are a tinted well and a rule, which design.md allows inside a panel */
+/* Hallmark · redesign: full · the whole console (2026-12-17), system kept with two recorded changes in design.md · section titles lifted out of their panels, open figure strips, a grouped sidebar with the account at its foot, soft badges, skeleton loaders, dialogs, drawer and toasts easing in · reworded "—" placeholders to "None" (and "No name", "Not loaded"), "1–50 of" to "1 to 50 of", and the meta lines joined by " · " on Calls, the call page, the paused notice, the phone tab, webhooks, the fact sheet and the platform workspace to commas, full stops or a list · 19 and 63 name them */
+/* Hallmark · pre-emit critique: P4 H4 E4 S3 R4 V3 · weakest: S, a console's furniture is shared by every tool; the screens now lead with the work that is waiting (review, tasks, visits) and the sidebar is grouped by that work, not alphabetised */
+/* Hallmark · dismissed kept #_r_0_ #_r_1_ · useId ids on the People search and campaign fields, still there under new generated ids since the sidebar's group labels take ids first · dismissed kept figures · the preview's sample times are set relative to the moment it renders · dismissed 72 on /people · the list column scrolls inside its sticky frame, so rows below its edge are scrolled, not clipped · dismissed 64 on Growth settings · "leadgen" is the literal field Meta sends, shown as code */
+/* Hallmark · dismissed 39b on /review · the queue's rows are selectable list items (buttons holding a summary), not controls · dismissed 26a on single-file runs · focus rings live in base.css and here */
 @import "tailwindcss";
 @import "./tokens.css";
 @import "./base.css" layer(base);
@@ -100,12 +104,18 @@
   }
   .table th {
     border-bottom: 1px solid var(--color-rule);
-    background: var(--color-paper-2);
-    padding: var(--space-xs) var(--space-md);
+    padding: var(--space-sm) var(--space-md) var(--space-xs);
     font-size: var(--text-xs);
     font-weight: 500;
     color: var(--color-muted);
     white-space: nowrap;
+  }
+  /* A row that opens something answers the pointer; rows that only report stay still. */
+  .table tbody tr:has(a[href]) td {
+    transition: background-color var(--dur-micro) var(--ease-out);
+  }
+  .table tbody tr:has(a[href]):hover td {
+    background: var(--color-paper-2);
   }
   .table td {
     border-bottom: 1px solid var(--color-rule);
@@ -119,6 +129,7 @@
   @media (max-width: 40rem) {
     .table th:first-child,
     .table td:first-child {
+      background: var(--color-paper);
       position: sticky;
       left: 0;
       z-index: var(--z-raised);
@@ -126,8 +137,44 @@
       max-width: 12rem;
       box-shadow: inset -1px 0 0 var(--color-rule);
     }
-    .table td:first-child {
-      background: var(--color-paper);
-    }
+  }
+
+  /* A section title that is not the frame's first child stays inside it, padded like the body. */
+  .card-frame > [data-card-header] {
+    margin: 0;
+    padding: var(--space-md) calc(var(--space-md) + var(--space-2xs)) 0;
+  }
+}
+
+/* Motion is state: what opens eases in, nothing moves on its own. Reduced motion ends it at once (base.css). */
+@layer components {
+  .dialog[open] {
+    animation: rise-in var(--dur-short) var(--ease-out);
+  }
+  .dialog[open]::backdrop,
+  .drawer[open]::backdrop {
+    animation: fade-in var(--dur-short) var(--ease-out);
+  }
+  .drawer[open] {
+    animation: drawer-in var(--dur-short) var(--ease-out);
+  }
+  .toast {
+    animation: rise-in var(--dur-short) var(--ease-out);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+@keyframes drawer-in {
+  from {
+    transform: translateX(-100%);
   }
 }

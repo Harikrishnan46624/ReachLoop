@@ -68,7 +68,7 @@ function Value({ days }: { days: number }) {
         />
         <Stat
           label="Cost per admission"
-          value={r.results.cost_per_admission_inr ? formatInr(r.results.cost_per_admission_inr) : "—"}
+          value={r.results.cost_per_admission_inr ? formatInr(r.results.cost_per_admission_inr) : "None"}
           hint={
             r.results.baseline_cost_per_admission_inr
               ? `${formatInr(r.results.baseline_cost_per_admission_inr)} before`
@@ -304,7 +304,7 @@ function Counsellors({ days }: { days: number }) {
                   {formatCount(c.tasks_overdue)}
                 </td>
                 <td className="text-right tabular-nums">
-                  {c.median_hours_to_done === null ? "—" : `${c.median_hours_to_done} h`}
+                  {c.median_hours_to_done === null ? "None" : `${c.median_hours_to_done} h`}
                 </td>
                 <td className="text-right tabular-nums">{formatCount(c.visits_attended)}</td>
                 <td className="text-right tabular-nums">

@@ -283,7 +283,7 @@ function CallerIds() {
                       <Badge tone="amber">Not declared</Badge>
                     )}
                   </td>
-                  <td className="text-ink-2">{c.trunk_ref ?? "—"}</td>
+                  <td className="text-ink-2">{c.trunk_ref ?? "None"}</td>
                   <td>
                     <StatusBadge status={c.status} />
                   </td>
@@ -854,7 +854,7 @@ function Credits() {
                     <tr key={i}>
                       <td className="text-ink-2">{formatDateTime(e.created_at)}</td>
                       <td>{humanize(e.reason)}</td>
-                      <td className="font-mono text-xs text-muted">{e.ref ?? "—"}</td>
+                      <td className="font-mono text-xs text-muted">{e.ref ?? "None"}</td>
                       <td className={`text-right font-medium tabular-nums ${delta > 0 ? "text-success" : "text-ink"}`}>
                         {delta > 0 ? "+" : ""}
                         {formatInr(e.delta_inr)}

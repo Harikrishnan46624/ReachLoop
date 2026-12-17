@@ -2,7 +2,9 @@
 
 import { Loader2 } from "lucide-react";
 import {
+  Children,
   createContext,
+  isValidElement,
   useContext,
   useEffect,
   useId,
@@ -111,16 +113,29 @@ export function PageHeader({
             {eyebrow}
           </nav>
         )}
-        <h1 className="text-2xl leading-tight font-semibold tracking-[-0.015em] text-ink">{title}</h1>
-        {description && <p className="mt-1.5 max-w-[68ch] text-sm text-ink-2">{description}</p>}
+        <h1 className="text-2xl leading-tight font-semibold tracking-[-0.02em] text-ink">{title}</h1>
+        {description && <p className="mt-2 max-w-[68ch] text-[15px] leading-relaxed text-ink-2">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </header>
   );
 }
 
+/**
+ * A section of a screen: its title and actions sit on the page, its content in one ruled frame.
+ * A CardHeader given as the first child is lifted out of the frame.
+ */
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <section className={cn("min-w-0 rounded-card border border-rule bg-paper", className)}>{children}</section>;
+  const items = Children.toArray(children);
+  const first = items[0];
+  const header = isValidElement(first) && first.type === CardHeader ? first : null;
+  const body = header ? items.slice(1) : items;
+  return (
+    <section className={cn("min-w-0", className)}>
+      {header}
+      {body.length > 0 && <div className="card-frame min-w-0 rounded-card border border-rule bg-paper">{body}</div>}
+    </section>
+  );
 }
 
 export function CardHeader({
@@ -133,9 +148,9 @@ export function CardHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-rule px-5 py-3.5">
+    <div data-card-header className="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
       <div className="min-w-0">
-        <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
+        <h2 className="text-lg leading-snug font-semibold text-ink">{title}</h2>
         {description && <p className="mt-0.5 max-w-[68ch] text-sm text-muted">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -161,22 +176,27 @@ export function Stat({
   const color =
     tone === "good" ? "text-success" : tone === "warn" ? "text-warning" : tone === "bad" ? "text-error" : "text-ink";
   return (
-    <div className="min-w-0 px-5 py-4">
+    <div className="min-w-0 py-5 pr-5 pl-5">
       <div className="truncate text-sm text-muted">{label}</div>
-      <div className={cn("mt-1 text-2xl leading-tight font-semibold tabular-nums", color)}>{value}</div>
-      {hint && <div className="mt-1 text-xs text-muted">{hint}</div>}
+      <div className={cn("mt-2 text-3xl leading-none font-semibold tracking-[-0.02em] tabular-nums", color)}>
+        {value}
+      </div>
+      {hint && <div className="mt-2 text-xs text-muted">{hint}</div>}
     </div>
   );
 }
 
-/** Sibling figures in one ruled strip: hairlines between them, never a box around each. */
+/**
+ * Sibling figures in one open strip: a hairline above and below, a hairline between, never a box
+ * around each. The first figure in each row sits flush with the page edge.
+ */
 export function StatRow({ className, children }: { className?: string; children: ReactNode }) {
   return (
     <div
       className={cn(
-        "grid grid-cols-2 rounded-card border border-rule bg-paper lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none",
+        "grid grid-cols-2 border-y border-rule lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none",
         "[&>*]:border-rule max-lg:[&>*:nth-child(n+3)]:border-t max-lg:[&>*:nth-child(even)]:border-l",
-        "lg:[&>*+*]:border-l",
+        "max-lg:[&>*:nth-child(odd)]:pl-0 lg:[&>*+*]:border-l lg:[&>*:first-child]:pl-0",
         className,
       )}
     >
@@ -190,13 +210,13 @@ export function StatRow({ className, children }: { className?: string; children:
 export type Tone = "gray" | "green" | "amber" | "red" | "blue" | "teal" | "violet";
 
 const TONES: Record<Tone, string> = {
-  gray: "bg-paper-3 text-ink-2 ring-ink/10",
-  green: "bg-success-soft text-success ring-success/20",
-  amber: "bg-warning-soft text-warning ring-warning/25",
-  red: "bg-error-soft text-error ring-error/20",
-  blue: "bg-info-soft text-info ring-info/20",
-  teal: "bg-accent-soft text-accent-strong ring-accent/20",
-  violet: "bg-note-soft text-note ring-note/20",
+  gray: "bg-paper-3 text-ink-2",
+  green: "bg-success-soft text-success",
+  amber: "bg-warning-soft text-warning",
+  red: "bg-error-soft text-error",
+  blue: "bg-info-soft text-info",
+  teal: "bg-accent-soft text-accent-strong",
+  violet: "bg-note-soft text-note",
 };
 
 export function Badge({
@@ -211,7 +231,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-tag px-1.5 py-0.5 text-xs leading-4 font-medium whitespace-nowrap ring-1 ring-inset",
+        "inline-flex items-center gap-1 rounded-tag px-1.5 py-0.5 text-xs leading-4 font-medium whitespace-nowrap",
         TONES[tone],
         className,
       )}
@@ -359,11 +379,14 @@ export function Checkbox({
 
 // --- Feedback -------------------------------------------------------------------------------
 
+/** A region that is loading: quiet bars in the rough shape of rows, and the label for screen readers. */
 export function Spinner({ label = "Loading" }: { label?: string }) {
   return (
-    <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted" role="status">
-      <Loader2 className="keep-motion size-4 animate-spin" aria-hidden />
-      {label}…
+    <div className="space-y-3 px-5 py-6" role="status">
+      <span className="sr-only">{label}…</span>
+      {["w-full", "w-5/6", "w-3/5"].map((width) => (
+        <div key={width} className={cn("h-3 rounded-tag bg-paper-3 motion-safe:animate-pulse", width)} aria-hidden />
+      ))}
     </div>
   );
 }
@@ -381,8 +404,12 @@ export function EmptyState({
 }) {
   return (
     <div className="flex flex-col items-start px-5 py-10">
-      {icon && <div className="mb-3 text-muted [&>svg]:size-6">{icon}</div>}
-      <h3 className="text-sm font-semibold text-ink">{title}</h3>
+      {icon && (
+        <div className="mb-4 grid size-10 place-items-center rounded-pill bg-paper-3 text-ink-2 [&>svg]:size-5">
+          {icon}
+        </div>
+      )}
+      <h3 className="text-base font-semibold text-ink">{title}</h3>
       {children && <div className="mt-1 max-w-[60ch] text-sm text-ink-2">{children}</div>}
       {action && <div className="mt-4">{action}</div>}
     </div>
@@ -460,7 +487,7 @@ export function Dialog({
         onClose();
       }}
       className={cn(
-        "m-auto w-[calc(100%-2rem)] rounded-card border border-rule bg-paper p-0 text-ink shadow-[0_12px_32px_-8px_var(--color-scrim)]",
+        "dialog m-auto w-[calc(100%-2rem)] rounded-card bg-paper p-0 text-ink shadow-[0_16px_40px_-12px_var(--color-scrim)]",
         wide ? "max-w-3xl" : "max-w-lg",
       )}
     >
@@ -571,7 +598,7 @@ export function Tabs<T extends string>({
 
   return (
     <>
-      <div className="mb-8 border-b border-rule">
+      <div className="mb-6 border-b border-rule">
         <div ref={listRef} role="tablist" aria-label={label} className="-mb-px flex gap-1 overflow-x-auto">
           {tabs.map((tab) => {
             const selected = tab.key === value;

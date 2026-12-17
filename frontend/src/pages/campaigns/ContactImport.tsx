@@ -146,7 +146,8 @@ function TypedEntryStep({
 
   const missing = missingRequired(row, fields);
   const full = rows.length >= MAX_TYPED_ROWS;
-  const name = (r: TypedRow) => r.student_name || r.contact_name || fields.map((f) => r[f.key]).find(Boolean) || "—";
+  const name = (r: TypedRow) =>
+    r.student_name || r.contact_name || fields.map((f) => r[f.key]).find(Boolean) || "No name";
   const dateField = fields.find((f) => f.key === "enquiry_date");
   const sourceField = fields.find((f) => f.key === "enquiry_source");
 
@@ -361,7 +362,7 @@ function ImportHistory({ data, onOpen }: { data: CampaignContacts; onOpen: (impo
                   </td>
                   <td className="text-right tabular-nums max-sm:hidden">{formatCount(i.row_count)}</td>
                   <td className="text-right tabular-nums max-sm:hidden">
-                    {i.added_to_campaign === null ? "—" : formatCount(i.added_to_campaign)}
+                    {i.added_to_campaign === null ? "None" : formatCount(i.added_to_campaign)}
                   </td>
                   <td className="max-sm:hidden">{status(i)}</td>
                   <td className="text-right">
@@ -752,7 +753,7 @@ function ReportStep({
                   {issues.map((issue, i) => (
                     <tr key={i}>
                       <td className="tabular-nums">{issue.row}</td>
-                      <td className="text-ink-2">{issue.field ? humanize(issue.field) : "—"}</td>
+                      <td className="text-ink-2">{issue.field ? humanize(issue.field) : "None"}</td>
                       <td>
                         <Badge
                           tone={issue.severity === "error" ? "red" : issue.severity === "duplicate" ? "gray" : "amber"}

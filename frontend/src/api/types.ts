@@ -973,6 +973,20 @@ export interface CallRow {
   outcome_sub_label: string | null;
   outcome_summary: string | null;
   outcome_status: Outcome["validation_status"] | null;
+  /** The latest call to the person in its campaign, not answered, and they may be called again. */
+  can_retry: boolean;
+  /** A retry was asked for after this call and has not been placed yet. */
+  retry_queued: boolean;
+}
+
+/** A retry asked for from the Calls page: the person is next in the campaign's queue. */
+export interface RetryQueued {
+  call_id: UUID;
+  campaign_id: UUID;
+  contact_id: UUID;
+  queued_at: Timestamp;
+  /** The dialler calls only while the campaign runs; otherwise the call waits for its next run. */
+  campaign_running: boolean;
 }
 
 export interface CallPage {

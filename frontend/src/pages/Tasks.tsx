@@ -74,8 +74,8 @@ function TaskRow({
   const person = task.contact_name || task.contact_phone_masked || `Contact ${shortId(task.contact_id)}`;
 
   return (
-    <tr className={cn(overdue && "bg-error-soft/50")}>
-      <td className="max-w-md">
+    <tr>
+      <td className={cn("max-w-md", overdue && "shadow-[inset_2px_0_0_var(--color-error)]")}>
         <Badge tone={KIND_TONES[task.kind] ?? "gray"}>{TASK_KINDS[task.kind] ?? humanize(task.kind)}</Badge>
         <p className="mt-1.5 font-medium text-ink">{task.reason}</p>
         {active && TASK_KIND_HELP[task.kind] && (
@@ -124,13 +124,14 @@ function TaskRow({
             <div>since {formatRelative(task.acknowledged_at, now)}</div>
           </>
         ) : (
-          <Badge tone="amber">Nobody yet</Badge>
+          <span className="text-ink-2">Nobody yet</span>
         )}
       </td>
       <td className="text-right whitespace-nowrap">
         {task.status === "open" && (
           <Button
             size="sm"
+            variant="ghost"
             title="Mark this task as yours so no one else does it twice"
             onClick={() => act.mutate("acknowledge")}
             loading={act.isPending && act.variables === "acknowledge"}
@@ -141,7 +142,6 @@ function TaskRow({
         {active && (
           <Button
             size="sm"
-            variant="primary"
             className="ml-2"
             title="You have finished this task: take it off the list"
             icon={<Check className="size-3.5" />}

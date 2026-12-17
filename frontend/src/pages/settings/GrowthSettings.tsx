@@ -159,7 +159,7 @@ export function CounsellorsCard() {
                   <td className="text-right tabular-nums">{formatCount(c.open_tasks)}</td>
                   <td>
                     {isForbidden(keys.error) ? (
-                      (keyName(c.api_key_id) ?? (c.api_key_id ? "Linked" : "—"))
+                      (keyName(c.api_key_id) ?? (c.api_key_id ? "Linked" : "None"))
                     ) : (
                       <Select
                         aria-label={`Console key for ${c.name}`}
@@ -578,7 +578,7 @@ export function LeadSources() {
                     </td>
                     <td>{campaignName(s.campaign_id)}</td>
                     <td className="text-right tabular-nums">{formatCount(s.lead_count)}</td>
-                    <td className="text-muted">{s.last_lead_at ? formatRelative(s.last_lead_at) : "—"}</td>
+                    <td className="text-muted">{s.last_lead_at ? formatRelative(s.last_lead_at) : "None"}</td>
                     <td>
                       <StatusBadge status={s.status} label={s.status === "active" ? "On" : "Off"} />
                     </td>

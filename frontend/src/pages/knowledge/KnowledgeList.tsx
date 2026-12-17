@@ -89,7 +89,7 @@ export function KnowledgeList() {
                           </div>
                         </>
                       ) : (
-                        "—"
+                        "None"
                       )}
                     </td>
                     <td className="text-muted">{formatDate(set.created_at)}</td>

@@ -213,7 +213,7 @@ function FamilyFunnelTable({ f, campaignId, actions }: { f: Funnel; campaignId: 
                     </td>
                     <td className="text-right align-top tabular-nums">
                       {of === null ? (
-                        <span className="text-muted">—</span>
+                        <span className="text-muted">None</span>
                       ) : (
                         <>
                           <div className={step.trusted ? "font-medium text-ink" : "text-muted"}>
@@ -229,7 +229,7 @@ function FamilyFunnelTable({ f, campaignId, actions }: { f: Funnel; campaignId: 
                       {notes.length ? (
                         <StuckList notes={notes} campaignId={campaignId} />
                       ) : (
-                        <span className="text-muted">—</span>
+                        <span className="text-muted">None</span>
                       )}
                     </td>
                     <td className="text-right align-top text-ink-2 tabular-nums max-md:hidden">
@@ -432,20 +432,20 @@ export function CampaignResults({ campaign, live }: { campaign: CampaignDetail; 
       {f.experiment ? <ExperimentCard result={f.experiment} /> : null}
       <Savings f={f} />
 
-      <details className="group rounded-card border border-rule bg-paper">
-        <summary className="flex cursor-pointer list-none items-start gap-2 px-5 py-3.5 [&::-webkit-details-marker]:hidden">
+      <details className="group border-t border-rule">
+        <summary className="flex cursor-pointer list-none items-start gap-2 rounded-control py-4 [&::-webkit-details-marker]:hidden">
           <ChevronRight
-            className="mt-0.5 size-4 shrink-0 text-muted transition-transform group-open:rotate-90"
+            className="mt-0.5 size-4 shrink-0 text-muted group-open:rotate-90 motion-safe:transition-transform"
             aria-hidden
           />
           <span className="min-w-0">
-            <span className="block text-[15px] font-semibold text-ink">How the campaign is running</span>
+            <span className="block text-lg leading-snug font-semibold text-ink">How the campaign is running</span>
             <span className="mt-0.5 block text-sm text-muted">
               Who can be called now, call and message results, contact status and spend by channel.
             </span>
           </span>
         </summary>
-        <div className="space-y-6 border-t border-rule p-5">
+        <div className="space-y-6 pt-2 pb-2">
           <Card>
             <CardHeader title="Callable right now" description="The dial checks run for every open contact." />
             <CardBody>

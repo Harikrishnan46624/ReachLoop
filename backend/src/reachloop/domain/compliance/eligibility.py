@@ -77,6 +77,9 @@ class DialFacts:
     attempts_made: int
     tried_bands: frozenset[str]
     is_requested_callback: bool = False  # the person named this time; band rotation does not apply
+    # Someone on the team asked for one more call after an unanswered one: like a callback, it may
+    # go past the attempt limit and any time band; the legal, consent and DND checks still apply.
+    is_manual_retry: bool = False
     caller_id_any_series: bool = False  # the number may call whatever its series
     # The last dial to this person from another of the workspace's campaigns.
     called_elsewhere_at: datetime | None = None
@@ -133,10 +136,12 @@ def _standing_blocks(facts: DialFacts, now: datetime) -> list[Block]:
             blocks.append(Block.DND_NOT_CHECKED)
         elif dnd_blocks(facts.dnd_categories, facts.sector):
             blocks.append(Block.DND_REGISTERED)
-    # A time the person asked for is honoured even after the last unanswered retry.
-    if facts.attempts_made >= facts.calling.max_attempts and not facts.is_requested_callback:
+    # A time the person asked for, or a retry the team asked for, is honoured even after the last
+    # unanswered retry.
+    asked = facts.is_requested_callback or facts.is_manual_retry
+    if facts.attempts_made >= facts.calling.max_attempts and not asked:
         blocks.append(Block.NO_ATTEMPTS_LEFT)
-    if facts.unanswered_streak >= facts.calling.give_up_after_unanswered and not facts.is_requested_callback:
+    if facts.unanswered_streak >= facts.calling.give_up_after_unanswered and not asked:
         blocks.append(Block.NEVER_ANSWERS)
     return blocks
 
@@ -167,6 +172,7 @@ def evaluate_dial(facts: DialFacts, now: datetime) -> DialDecision:
         all_bands_tried = len(facts.tried_bands) >= len(facts.calling.bands)
         if (
             not facts.is_requested_callback
+            and not facts.is_manual_retry
             and band is not None
             and band in facts.tried_bands
             and not all_bands_tried

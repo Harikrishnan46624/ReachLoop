@@ -154,6 +154,25 @@ def test_band_rotation_and_requested_callbacks():
     assert evaluate_dial(dial_facts(tried_bands=tried, is_requested_callback=True), NOW).allowed
 
 
+def test_a_retry_the_team_asked_for_passes_the_attempt_limit_but_no_legal_check():
+    spent = dict(attempts_made=3, unanswered_streak=10, tried_bands=frozenset({"morning"}))
+    assert set(evaluate_dial(dial_facts(**spent), NOW).blocks) == {
+        Block.NO_ATTEMPTS_LEFT,
+        Block.NEVER_ANSWERS,
+        Block.BAND_ALREADY_TRIED,
+    }
+    assert evaluate_dial(dial_facts(**spent, is_manual_retry=True), NOW).allowed
+    # Opt-outs, DND, consent and calling hours still stop it.
+    for changes in (
+        {"opted_out": True},
+        {"dnd_categories": frozenset({"all"})},
+        {"consent_bases": frozenset()},
+    ):
+        assert not evaluate_dial(dial_facts(**spent, **changes, is_manual_retry=True), NOW).allowed
+    evening = evaluate_dial(dial_facts(**spent, is_manual_retry=True), ist(2026, 12, 8, 20, 0))
+    assert evening.blocks == (Block.OUTSIDE_CAMPAIGN_WINDOW,)
+
+
 def test_every_block_is_reported_at_once():
     facts = dial_facts(opted_out=True, caller_id_declared=False, attempts_made=3)
     blocks = set(evaluate_dial(facts, ist(2026, 12, 8, 22, 0)).blocks)
