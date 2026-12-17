@@ -9,6 +9,10 @@
 /* Hallmark · reworded "140 · promotional" to "140 (promotional)", "1600 · service" to "1600 (service)", "— Leave empty —" to "Leave empty", "—" to "None", "50% of contacts · 1.8 min connected" to a comma · 19 and 63 name them */
 /* Hallmark · redesign: full · campaign Setup tab (2026-12-17) · one section at a time behind a rail that shows each part's saved value and any unsaved edits; ruled groups instead of a card per section; a save bar that stays in reach · reworded the playbook trigger "Lead · Hot" to "Lead, hot" · 63 names it */
 /* Hallmark · dismissed kept · the band-start onChange in CampaignSetup is unchanged, only wrapped onto two lines by the formatter */
+/* Hallmark · redesign: full · campaign Contacts tab (2026-12-17) · one Add contacts panel (upload or type in as a segmented switch, earlier campaigns as its side column), then the people led by the student's name as the link, then the record of uploads; the counts move beside their panels' titles; the report's action sits beside its result · reworded "1–50 of 128" to "1 to 50 of 128" · 19 names it · reworded "file.xlsx · 40 rows" to "file.xlsx, 40 rows" and "Boolean · a “yes” is recorded…" to "Boolean. A “yes” is recorded…" · 63 names them · reworded "Download the template above" to "Download the template", the button now sits beside the line */
+/* Hallmark · dropped the "Upload a file" and "Type in contacts" panel headings (the pressed switch names the open one) and the separate "Open" link column (the name in the first column is now that same link, so it stays in view however many fields the campaign has) */
+/* Hallmark · dropped "People from earlier campaigns" above the import report and the column matching · it now lives in the Add contacts panel, which those two screens replace · dismissed kept #_r_3_ · a useId id on the "Keep these columns" checkbox, still there under a new generated id · dismissed 26a 26b 70 on the Contacts tab · focus, active and disabled states live in base.css and index.css, and the "contacts added" toast follows the commit request's answer */
+/* Hallmark · finish review (fix, 7 findings): unfinished uploads now warn at the top of the tab with their Finish action; the people table shades the edge it scrolls toward; on phones the upload record keeps source, status and action in view, the date under the source; the report's note keeps its width; the switch marks its selection in teal; an empty campaign hides the search and the zero count (the "field with no name" kept finding) · dismissed: the drop well and the hairline side column are a tinted well and a rule, which design.md allows inside a panel */
 @import "tailwindcss";
 @import "./tokens.css";
 @import "./base.css" layer(base);
@@ -78,6 +82,14 @@
   }
 
   /* Tables: sentence-case heads, horizontal rules only, figures in tabular numerals. */
+  /* A wide table's scroll box: a soft shade at an edge while there is more to scroll that way. */
+  .scroll-edge {
+    background:
+      linear-gradient(to right, var(--color-paper) 40%, transparent) left / 2.5rem 100% no-repeat local,
+      linear-gradient(to left, var(--color-paper) 40%, transparent) right / 2.5rem 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, var(--color-rule), transparent) left / 0.75rem 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, var(--color-rule), transparent) right / 0.75rem 100% no-repeat scroll;
+  }
   .table {
     /* Holds the screen-reader-only text in its cells inside the table's own scroll box. */
     position: relative;

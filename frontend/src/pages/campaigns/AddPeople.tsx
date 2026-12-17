@@ -17,18 +17,7 @@ import {
 import { keys, useCampaigns } from "../../api/queries";
 import type { AdmissionStage, CampaignDetail, LeadTier } from "../../api/types";
 import { ErrorBox, useToast } from "../../components/feedback";
-import {
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  Checkbox,
-  Dialog,
-  Field,
-  Input,
-  Notice,
-  Select,
-} from "../../components/ui";
+import { Button, Checkbox, Dialog, Field, Input, Notice, Select } from "../../components/ui";
 import { formatCount } from "../../lib/format";
 
 function toggle<T>(list: T[] | undefined, value: T, on: boolean): T[] {
@@ -181,22 +170,18 @@ export function AddPeople({ campaign }: { campaign: CampaignDetail }) {
   const [open, setOpen] = useState(false);
   if (campaign.status === "completed" || campaign.status === "archived") return null;
   return (
-    <Card>
-      <CardHeader
-        title="People from earlier campaigns"
-        description="Bring back warm leads, families lost on fees, or everyone who never visited, without uploading a sheet."
-        actions={
-          <Button size="sm" icon={<UserPlus className="size-3.5" />} onClick={() => setOpen(true)}>
-            Add people
-          </Button>
-        }
-      />
-      <CardBody>
-        <p className="text-sm text-ink-2">
-          Each person keeps one journey, so the earlier calls, chats and visits stay in view.
-        </p>
-      </CardBody>
+    <div>
+      <h3 className="text-sm font-semibold text-ink">People from earlier campaigns</h3>
+      <p className="mt-1 text-sm text-ink-2">
+        Bring back warm leads, families lost on fees, or everyone who never visited, without uploading a sheet.
+      </p>
+      <p className="mt-2 text-sm text-muted">
+        Each person keeps one journey, so the earlier calls, chats and visits stay in view.
+      </p>
+      <Button className="mt-4" size="sm" icon={<UserPlus className="size-3.5" />} onClick={() => setOpen(true)}>
+        Add people
+      </Button>
       <AddPeopleDialog key={String(open)} campaign={campaign} open={open} onClose={() => setOpen(false)} />
-    </Card>
+    </div>
   );
 }
