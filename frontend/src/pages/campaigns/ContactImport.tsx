@@ -875,7 +875,8 @@ export function ContactImport({ campaign }: { campaign: CampaignDetail }) {
   function committed(done: Import) {
     queryClient.invalidateQueries({ queryKey: keys.campaign(campaign.id) });
     queryClient.invalidateQueries({ queryKey: keys.contactLists });
-    toast(`${formatCount(Number(done.report?.added_to_campaign ?? 0))} contacts added.`);
+    const added = Number(done.report?.added_to_campaign ?? 0);
+    toast(`${formatCount(added)} ${added === 1 ? "contact" : "contacts"} added.`);
     show(done);
   }
 

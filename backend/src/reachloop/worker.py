@@ -103,7 +103,17 @@ async def maintain_app_logs(db: Database, retention_days: int) -> None:
         logger.exception("log partition upkeep failed", extra={"event": "logs.maintain_error"})
         return
     if done.get("created") or done.get("dropped") or done.get("pruned_default_rows"):
-        logger.info("log partitions: %s", done, extra={"event": "logs.maintained", **done})
+        # Prefixed: "created" is a LogRecord attribute, and logging refuses to overwrite one.
+        logger.info(
+            "log partitions: %s",
+            done,
+            extra={
+                "event": "logs.maintained",
+                "partitions_created": done.get("created", []),
+                "partitions_dropped": done.get("dropped", []),
+                "pruned_default_rows": done.get("pruned_default_rows", 0),
+            },
+        )
 
 
 async def serve(settings: Settings, stop: asyncio.Event) -> None:
