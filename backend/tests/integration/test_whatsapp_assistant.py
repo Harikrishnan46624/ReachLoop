@@ -184,6 +184,18 @@ async def test_a_typed_question_gets_a_grounded_answer_and_an_action(chat, clien
     assert usage.contact_id == chat.contacts[RAMESH] and usage.journey_job_id is not None
 
 
+async def test_an_unsourced_figure_is_rewritten_before_anything_is_replaced(chat):
+    provider = chat.model(
+        said("Hostel fees are 95,000 a year. Shall I send the brochure?"),
+        said("A counsellor will confirm the hostel fee for you.", "handoff", handoff_reason="Hostel fee"),
+    )
+    [text] = await chat.writes(RAMESH, "What are the hostel fees?")
+    # The model was told which figure had no source, and its rewrite went out as written.
+    assert text.body == "A counsellor will confirm the hostel fee for you."
+    assert len(provider.requests) == 2
+    assert "states 95,000, which no source gives" in provider.requests[1][1][-1].content
+
+
 async def test_call_me_after_six_books_the_call_and_the_next_turn_remembers(chat):
     chat.model(
         said(

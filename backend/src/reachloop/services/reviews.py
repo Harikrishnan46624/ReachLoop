@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from reachloop.analysis.call_analyser import UNANALYSED
@@ -79,6 +79,16 @@ async def submit_review(
     outcome.reviewed_by = actor.ref
     outcome.reviewed_at = now
     outcome.validation_status = "reviewed"
+    # The review the call's task asked for is done.
+    await session.execute(
+        update(Task)
+        .where(
+            Task.outcome_id == outcome.id,
+            Task.kind == "review",
+            Task.status.in_(("open", "acknowledged")),
+        )
+        .values(status="done", completed_at=now, completed_by=actor.ref[:100])
+    )
 
     actioned = outcome.actioned_at is None
     if actioned:

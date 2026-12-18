@@ -6,7 +6,8 @@ layers before anything is sent or changed:
 1. the JSON Schema (strict structured output, so a well-behaved model always passes it);
 2. business rules: an action's arguments make sense for the event, a requested call time is in the
    next 14 days, a hand-off says why;
-3. grounding: each sentence of the reply that states a figure no source gives is replaced with
+3. grounding: a reply that states a figure no source gives goes back to the model once to be
+   rewritten; whatever is still unsourced after that is replaced, sentence by sentence, with
    "a counsellor will confirm" (domain/grounding.py, the same check the voice agent's replies get).
 
 An answer that fails layer 1 or 2 goes back to the model once with the problems listed. The
@@ -28,7 +29,14 @@ from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from reachloop.domain.compliance.rules import IST
-from reachloop.domain.grounding import GroundedText, allowed_figures, ground
+from reachloop.domain.grounding import (
+    GroundedText,
+    allowed_figures,
+    figure_label,
+    ground,
+    split_sentences,
+    unsupported,
+)
 from reachloop.domain.languages import Language
 from reachloop.domain.memory import Memory, memory_json_schema
 
@@ -200,6 +208,13 @@ def check_answer(
             errors.append(f"call_at: {asked} is in the past (now is {now.astimezone(IST):%Y-%m-%d %H:%M}).")
         elif moment > now + CALL_AHEAD:
             errors.append("call_at: more than 14 days ahead; ask the person for an earlier time.")
+    if answer.action is Action.SCHEDULE_CALL and "?" in answer.reply:
+        # Seen live (16 December 2026): "When would you prefer to be called?" sent together with a
+        # booked call at a time the person never named.
+        errors.append(
+            "action: schedule_call books the call now, but the reply asks the person a question. "
+            "If they named a time or asked to be called, book it and ask nothing; otherwise use none."
+        )
     if answer.action is Action.HANDOFF and not (answer.handoff_reason or "").strip():
         errors.append("handoff_reason: say why a counsellor is needed.")
     if trigger == "call" and answer.action in MESSAGE_ONLY:
@@ -215,6 +230,36 @@ def grounded_reply(answer: Answer, sources: Iterable[str]) -> GroundedText:
         language = Language.ENGLISH
     allowed: frozenset[Decimal] = allowed_figures(sources)
     return ground(answer.reply, allowed, language)
+
+
+def unsourced_problem(grounded: GroundedText, allowed_sources: Iterable[str]) -> str:
+    """The repair note for a reply that stated figures no source gives."""
+    allowed = allowed_figures(allowed_sources)
+    found = sorted({v for sentence in grounded.replaced for v in unsupported(sentence, allowed)})
+    named = ", ".join(figure_label(v) for v in found[:5])
+    return (
+        f"reply: states {named}, which no source gives (knowledge pack, passages, On record, Now). "
+        "Write the reply again without it: leave the figure out, or say a counsellor will confirm "
+        "it and choose handoff. Never copy a figure from the memory or the timeline."
+    )
+
+
+def _plain(text: str) -> str:
+    return " ".join("".join(ch for ch in text.casefold() if ch.isalnum() or ch.isspace()).split())
+
+
+def repeats(reply: str, earlier: Iterable[str], *, share: float = 0.6, min_chars: int = 20) -> bool:
+    """True when most of `reply` was already sent in one of the `earlier` messages. Seen live
+    (16 December 2026): after a call, the assistant sent its previous message again, word for word."""
+    sentences = [_plain(part) for part in split_sentences(reply)]
+    total = sum(len(part) for part in sentences)
+    if total < min_chars:
+        return False
+    for text in earlier:
+        before = _plain(text)
+        if before and sum(len(part) for part in sentences if part and part in before) / total >= share:
+            return True
+    return False
 
 
 def calling_hours(days: Sequence[str], start: dt.time, end: dt.time) -> str:

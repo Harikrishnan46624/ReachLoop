@@ -59,6 +59,8 @@ from reachloop.domain.assistant import (
     calling_hours,
     check_answer,
     grounded_reply,
+    repeats,
+    unsourced_problem,
 )
 from reachloop.domain.campaigns.spec import CampaignSpec, PlaybookAction
 from reachloop.domain.compliance.eligibility import Block, callback_blocks
@@ -314,7 +316,12 @@ class WhatsAppAssistant:
             values["now"],
             values["contact"],
             values["on_record"],
+            values["calling_hours"],
             *(p.content for p in passages),
+            # What we already sent on WhatsApp: grounded when it went, or the system's own
+            # confirmations ("We will call you on ..."). Never the person's words, the memory or a
+            # call summary: those may hold figures no source gives.
+            *_sent_by_us(history),
         ]
         return Prepared(
             trigger=trigger,
@@ -468,6 +475,9 @@ class WhatsAppAssistant:
         model: str | None = None
         errors: tuple[str, ...] = ()
         answer: Answer | None = None
+        # The last answer that passed every check, kept in case the rewrite asked for an unsourced
+        # figure comes back worse.
+        passed: tuple[Answer, dict[str, Any] | None, str | None] | None = None
         round_number = 0
         with tracing.observe(
             "ask-assistant",
@@ -484,6 +494,11 @@ class WhatsAppAssistant:
                     result = await self._gateway.structured(PURPOSE, messages, response_format, attribution)
                 except ModelError as exc:
                     calls.extend(exc.calls)
+                    if passed is not None:
+                        # Only the rewrite failed: the first answer stands, its unsourced
+                        # sentences replaced.
+                        errors = ()
+                        break
                     step.update(
                         level="ERROR",
                         status_message=f"{type(exc).__name__}: {exc}",
@@ -508,14 +523,25 @@ class WhatsAppAssistant:
                     written=" ".join(entry.text for entry in prepared.pending),
                 )
                 answer, errors = checked.answer, checked.errors
-                if not errors:
-                    break
+                problems = list(errors)
+                if not errors and answer is not None:
+                    passed = (answer, payload, model)
+                    unsourced = grounded_reply(answer, prepared.sources)
+                    if not unsourced.changed or round_number == MAX_ROUNDS:
+                        break
+                    # A reply with an unsourced figure is rewritten once rather than patched: a
+                    # patched sentence can leave the rest of the reply not making sense.
+                    problems = [unsourced_problem(unsourced, prepared.sources)]
                 if round_number < MAX_ROUNDS:
                     messages = [
                         *messages,
                         ChatMessage("assistant", json.dumps(payload, ensure_ascii=False)),
-                        self.prompt.render_repair(list(errors)),
+                        self.prompt.render_repair(problems),
                     ]
+            if errors and passed is not None:
+                # The rewrite came back invalid: keep the answer that passed.
+                answer, payload, model = passed
+                errors = ()
             if errors or answer is None:
                 step.update(
                     level="WARNING",
@@ -577,6 +603,9 @@ class WhatsAppAssistant:
         contents: list[SessionContent] = []
         note: dict[str, Any] = {}
         reply = asked.reply.strip()
+        if reply and _repeated(reply, prepared, now):
+            note["repeat_dropped"] = True
+            reply = ""
         if reply:
             contents.append(TextReply(body=clip(reply, 4096)))
         action = answer.action
@@ -845,7 +874,11 @@ class WhatsAppAssistant:
                 "source": "whatsapp_assistant",
             },
         )
-        who = "We" if running else f"A counsellor from {talk.institution}"
+        # The dialler's call comes from the AI assistant, not a counsellor; the person must not
+        # expect a counsellor (seen live, 16 December 2026, after a reply offered "a counsellor call").
+        who = (
+            f"{spec.persona.name}, our AI assistant," if running else f"A counsellor from {talk.institution}"
+        )
         body = f"Done! 📞 {who} will call you on {long_time(when)}."
         if moved:
             body += f"\n\nWe call {_hours(spec, short=True)}, so that is the earliest time we can."
@@ -868,6 +901,29 @@ class WhatsAppAssistant:
                 created_at=talk.now,
             )
         )
+
+
+# How far back a reply counts as already sent. After a call the assistant once sent its message
+# from 4 minutes earlier again, word for word.
+REPEAT_WINDOW = timedelta(hours=24)
+
+
+def _sent_by_us(history: list[TimelineEntry]) -> list[str]:
+    return [e.text for e in history if e.channel == "whatsapp" and e.speaker in ("assistant", "system")]
+
+
+def _repeated(reply: str, prepared: Prepared, now: datetime) -> bool:
+    """After a call, a reply that repeats anything we sent in the last day; after a message, one
+    that repeats our last message. A person who asks the same question twice may get the same
+    answer twice, but not a copy of what they just read."""
+    ours = [
+        e
+        for e in prepared.history
+        if e.channel == "whatsapp" and e.speaker in ("assistant", "system") and e.at >= now - REPEAT_WINDOW
+    ]
+    if prepared.trigger == "message":
+        ours = ours[-1:]
+    return repeats(reply, [e.text for e in ours])
 
 
 def record_usage(session: AsyncSession, job: JourneyJob, calls: tuple[ModelCall, ...]) -> None:

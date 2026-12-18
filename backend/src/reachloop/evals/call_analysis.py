@@ -281,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", type=Path, default=EVAL_DIR / "dataset.jsonl")
     parser.add_argument("--gate", type=Path, default=EVAL_DIR / "gate.yaml")
     parser.add_argument("--baseline", type=Path, default=EVAL_DIR / "baseline.json")
-    parser.add_argument("--prompt-version", default="1.0.0")
+    parser.add_argument("--prompt-version", default="1.2.0")
     parser.add_argument(
         "--oracle", action="store_true", help="Answer with the expected labels; no model calls"
     )

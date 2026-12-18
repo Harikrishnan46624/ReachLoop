@@ -116,11 +116,13 @@ Typed messages are answered by a model that works inside rules (`services/assist
 3. **Validation.** Code checks the answer in three passes:
    - against the schema;
    - against the rules: a call time in the next 14 days, and a reason for every handoff;
-   - every sentence's figures against the sources. A sentence with an unsourced figure is replaced.
+   - against the rules: a `schedule_call` answer whose reply still asks a question (asking for a time and booking one at once) is sent back;
+   - every sentence's figures against the sources: the knowledge pack, the passages, what is on record, the current time, the calling hours and the messages we already sent. Never the person's own figures, the notes or a call summary.
 
-   An answer that breaks a rule goes back to the model once, with the errors.
+   An answer that breaks a rule goes back to the model once, with the errors. A reply with an unsourced figure also goes back once, naming the figure, so the model can rewrite it. Only if the rewrite still has one, or the rewrite call fails, is that sentence replaced: with "A counsellor will confirm the exact figure for you" for an amount, and "A counsellor will confirm the details with you" for a date, time or count.
+   - **No repeats.** A reply that mostly repeats something we already sent is dropped: after a call, anything sent in the last day; after a message, our last message.
 4. **Actions.** The chosen action runs through the same code as the buttons.
-   - **Calls.** A call is booked after the same checks as "call me back": consent is kept for 7 days, a time outside calling hours moves to the next calling time, and fixed text confirms the time actually booked.
+   - **Calls.** A call is booked after the same checks as "call me back": consent is kept for 7 days, a time outside calling hours moves to the next calling time, and fixed text confirms the time actually booked. While calling is running, the confirmation says the AI assistant will call, not a counsellor; a person who wants a counsellor gets a handoff.
    - **Visits, brochure, directions.** These are the rules' own answers.
    - **Stopping.** Stopping calls or messages is only offered as buttons for the person to confirm.
 5. **Fallback.** The assistant hands over to a person when the model is still failing after a retry 15 seconds later, gives no usable answer, or is less than 40% sure of its reply. A counsellor then gets a task and the person gets the usual thank-you.
@@ -128,7 +130,7 @@ Typed messages are answered by a model that works inside rules (`services/assist
 ### One memory per person
 
 - **Timeline.** Every message in and out, and each call's outcome and summary, is a row in `conversation_turns`.
-- **Notes.** The assistant keeps short notes in `contact_memories`: a summary, facts, what the person asked about, open items and the next step. Both tables are encrypted with the workspace's key.
+- **Notes.** The assistant keeps short notes in `contact_memories`: a summary, facts, what the person asked about, open items and the next step. Both tables are encrypted with the workspace's key. From prompt 1.5.0 the notes hold only what the person said and what the system did, dates exactly as given, and a promise stays an open item until the record shows it done.
 - **Into the call.** The voice agent's call context carries the notes and recent turns, so a call can open with "You asked about hostel fees on WhatsApp".
 - **After the call.** After an analysed call, the assistant runs again. It updates the notes and, if the person wrote in the last 24 hours, sends what the call promised, without repeating the playbook's templates.
 - **Documents sent.** Every document sent on WhatsApp is kept on record, whether the assistant sent it or a counsellor did. This includes the brochure and anything from the document library. Both the assistant and the voice agent are told what was sent and when, even after those messages have scrolled out of the recent timeline, so they do not send it again unless asked.

@@ -70,7 +70,7 @@ from reachloop.db.models import (
     VisitBooking,
     VisitSlot,
 )
-from reachloop.domain.calls.machine import machine_answered
+from reachloop.domain.calls.machine import machine_answered, nobody_spoke
 from reachloop.domain.calls.results import SystemOutcome
 from reachloop.domain.calls.transcript import Speaker, ToolCall, Transcript
 from reachloop.domain.campaigns.spec import CampaignSpec, ToolName
@@ -145,6 +145,42 @@ class CallMaterial:
 
 class ToolRefused(Exception):
     """The arguments are valid but the request cannot be met; the message goes to the model."""
+
+
+def _offered_slot_id(reference: str, offered: list[dict[str, Any]]) -> str:
+    """The slot a book_visit argument means, among those this call's list_visit_slots returned.
+
+    Only an offered slot can be booked. The agent's model copies a long slot_id badly: on live calls
+    it wrote "2026-12-21_10:30", "slot_20261219_1030" and "slot_12345". So a reference is accepted
+    when it is an offered slot_id; or when its digits spell the start of exactly one offered slot
+    (date and time, in any punctuation); or when only one slot was offered and the reference names
+    no date and time, which is the slot the person was asked about. Anything else is refused, with the
+    open slots.
+    """
+    ids = {str(slot["slot_id"]): slot for slot in offered}
+    if reference in ids:
+        return reference
+    starts: dict[str, list[str]] = {}
+    for slot_id, slot in ids.items():
+        local = datetime.fromisoformat(str(slot["starts_at"])).astimezone(IST)
+        for key in (local.isoformat(), local.strftime("%Y%m%d%H%M")):
+            starts.setdefault(key, []).append(slot_id)
+    digits = "".join(ch for ch in reference if ch.isdigit())
+    matches = starts.get(reference.strip()) or starts.get(digits) or []
+    if len(matches) == 1:
+        return matches[0]
+    if not offered:
+        raise ToolRefused(
+            "Nothing is booked. Call list_visit_slots first, wait for its answer, then book one of its slots."
+        )
+    if len(ids) == 1 and len(digits) < 12:  # a made-up id, not another date and time
+        return next(iter(ids))
+    open_slots = "; ".join(f"slot_id {slot['slot_id']} = {slot['spoken']}" for slot in offered)
+    raise ToolRefused(
+        f"Nothing is booked: {reference!r} is not a slot_id from list_visit_slots. Book one of these, "
+        f"using its slot_id exactly: {open_slots}. Do not tell the person a visit is booked "
+        "unless book_visit succeeds."
+    )
 
 
 def spoken_time(moment: datetime) -> str:
@@ -414,7 +450,8 @@ class AgentCallService:
             ]
         }
 
-    async def _offered_slots(self, session: AsyncSession, attempt: CallAttempt) -> set[str]:
+    async def _offered_slots(self, session: AsyncSession, attempt: CallAttempt) -> list[dict[str, Any]]:
+        """The slots of this call's latest successful list_visit_slots, as it returned them."""
         last = await session.scalar(
             select(ToolInvocation.result)
             .where(
@@ -425,7 +462,7 @@ class AgentCallService:
             .order_by(ToolInvocation.id.desc())
             .limit(1)
         )
-        return {str(s["slot_id"]) for s in (last or {}).get("slots", [])}
+        return [dict(slot) for slot in (last or {}).get("slots", [])]
 
     async def _book_visit(
         self,
@@ -444,10 +481,9 @@ class AgentCallService:
             if str(existing.slot_id) != args.slot_id:
                 raise ToolRefused("A visit is already booked on this call; a counsellor can change it.")
             return self._booking_result(slot, existing.visitors)
-        if args.slot_id not in await self._offered_slots(session, attempt):
-            raise ToolRefused("Book only a slot_id from the last list_visit_slots result.")
+        slot_id = _offered_slot_id(args.slot_id, await self._offered_slots(session, attempt))
         slot = await session.scalar(
-            select(VisitSlot).where(VisitSlot.id == uuid.UUID(args.slot_id)).with_for_update()
+            select(VisitSlot).where(VisitSlot.id == uuid.UUID(slot_id)).with_for_update()
         )
         if slot is None or slot.status != "open" or slot.starts_at < now + SLOT_LEAD_TIME:
             raise ToolRefused("That slot is no longer available; list the slots again.")
@@ -714,6 +750,7 @@ class AgentCallService:
         outcome = system_outcome_for_status(payload.status, payload.failure_reason)
         answered_at = transcript = callback_at = None
         spec_stop: int | None = None
+        silent = False
         if outcome is SystemOutcome.CONNECTED:
             answered_at = now - timedelta(seconds=payload.duration or 0)
             tool_calls = await self._tool_calls(session, attempt.id)
@@ -740,6 +777,9 @@ class AgentCallService:
             # retried in another band, not analysed, and not charged.
             if outcome is SystemOutcome.CONNECTED and machine_answered(transcript.turns, tool_calls):
                 outcome = SystemOutcome.VOICEMAIL
+            elif outcome is SystemOutcome.CONNECTED and nobody_spoke(transcript.turns, tool_calls):
+                # Picked up, then silence: nobody to analyse, so it counts as unanswered.
+                outcome, silent = SystemOutcome.NO_ANSWER, True
 
         # Only the Sarvam app's "Max call length" ends a call; the campaign's hard stop cannot be sent
         # with it. A longer call means that dashboard setting is missing or too long, and every
@@ -785,7 +825,7 @@ class AgentCallService:
             system_outcome=outcome,
             ended_at=now,
             answered_at=answered_at,
-            amd_result="transcript" if outcome is SystemOutcome.VOICEMAIL else None,
+            amd_result="silent" if silent else ("transcript" if outcome is SystemOutcome.VOICEMAIL else None),
             transcript=transcript,
             callback_at=callback_at,
             usage=UsageReport(),  # priced per connected minute: see _record_usage

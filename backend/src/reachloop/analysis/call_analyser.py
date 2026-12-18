@@ -21,7 +21,7 @@ from typing import Any, Literal
 
 from reachloop.domain.calls.analysis import combined_confidence, conflicts, describe_rules, rule_errors
 from reachloop.domain.calls.transcript import Transcript
-from reachloop.domain.campaigns.outcome_schema import outcome_json_schema, validate_outcome
+from reachloop.domain.campaigns.outcome_schema import model_json_schema, validate_outcome
 from reachloop.domain.campaigns.spec import NO_SUB_LABEL, CampaignSpec
 from reachloop.llm.gateway import ModelGateway
 from reachloop.llm.types import (
@@ -129,9 +129,51 @@ def _transcript(transcript: Transcript) -> str:
     return "\n".join(lines)
 
 
+def _type_names(schema: Mapping[str, Any]) -> str:
+    kinds = schema.get("type", "string")
+    kinds = kinds if isinstance(kinds, list) else [kinds]
+    return " or ".join(str(kind) for kind in kinds)
+
+
+def field_guide(spec: CampaignSpec) -> str:
+    """One line per outcome field: its type, its options and the campaign's description of it."""
+    lines = []
+    for name, schema in spec.outcome.fields_schema.get("properties", {}).items():
+        options = schema.get("enum") or (schema.get("items") or {}).get("enum")
+        line = f"- {name} ({_type_names(schema)})"
+        if options:
+            line += ": one of " + ", ".join("null" if o is None else str(o) for o in options)
+        description = " ".join(str(schema.get("description") or "").split())
+        if description:
+            line += f". {description}"
+        lines.append(line)
+    return "\n".join(lines) or "- none"
+
+
+def tidy_fields(payload: dict[str, Any], spec: CampaignSpec) -> dict[str, Any]:
+    """Each list field without repeats and within its maxItems. A model can repeat one item until
+    its token limit (seen live, 16 December 2026: "fees" about 400 times), which is no answer."""
+    fields = payload.get("fields")
+    if not isinstance(fields, dict):
+        return payload
+    properties = spec.outcome.fields_schema.get("properties", {})
+    tidied = dict(fields)
+    for name, value in fields.items():
+        if not isinstance(value, list):
+            continue
+        unique: list[Any] = []
+        for item in value:
+            if item not in unique:
+                unique.append(item)
+        limit = (properties.get(name) or {}).get("maxItems")
+        tidied[name] = unique[:limit] if isinstance(limit, int) else unique
+    return {**payload, "fields": tidied}
+
+
 def prompt_values(spec: CampaignSpec, transcript: Transcript, contact: Mapping[str, Any]) -> dict[str, Any]:
     fields = prompt_fields(spec, contact)
     return {
+        "field_guide": field_guide(spec),
         "institution_name": spec.institution_name or "the institution",
         "label_definitions": _labels(spec),
         "evidence_rules": describe_rules(spec),
@@ -215,8 +257,12 @@ class CallAnalyser:
         contact: Mapping[str, Any],
         attribution: Attribution,
     ) -> Analysis:
-        messages: list[ChatMessage] = self.prompt.render(**prompt_values(spec, transcript, contact))
-        response_format = JsonSchemaFormat(SCHEMA_NAME, outcome_json_schema(spec.outcome))
+        values = prompt_values(spec, transcript, contact)
+        # Each prompt version takes its own variables; an older one has no field guide.
+        messages: list[ChatMessage] = self.prompt.render(
+            **{name: values[name] for name in self.prompt.variables}
+        )
+        response_format = JsonSchemaFormat(SCHEMA_NAME, model_json_schema(spec.outcome))
         calls: list[ModelCall] = []
         payload: dict[str, Any] | None = None
         model: str | None = None
@@ -239,7 +285,7 @@ class CallAnalyser:
                     retryable=not isinstance(exc, BudgetExceeded),
                 )
             calls.extend(result.calls)
-            payload, model = result.data, result.model
+            payload, model = tidy_fields(result.data, spec), result.model
             errors = validate_outcome(payload, spec.outcome)
             schema_valid = not errors
             if schema_valid:

@@ -34,6 +34,26 @@ def outcome_json_schema(outcome: OutcomeSpec) -> dict[str, Any]:
     }
 
 
+# Keywords the model's structured output refuses: Sarvam answers a schema with uniqueItems with an
+# error (HTTP 500 wrapping a 400, checked 18 December 2026). They stay in the schema the answer is
+# validated against; the analyser removes repeats itself (tidy_fields) before validating.
+MODEL_UNSUPPORTED_KEYWORDS = frozenset({"uniqueItems"})
+
+
+def model_json_schema(outcome: OutcomeSpec) -> dict[str, Any]:
+    """The outcome schema as sent to the model: outcome_json_schema without the keywords its
+    structured output refuses."""
+    return _without(outcome_json_schema(outcome), MODEL_UNSUPPORTED_KEYWORDS)
+
+
+def _without(schema: Any, keywords: frozenset[str]) -> Any:
+    if isinstance(schema, dict):
+        return {k: _without(v, keywords) for k, v in schema.items() if k not in keywords}
+    if isinstance(schema, list):
+        return [_without(v, keywords) for v in schema]
+    return schema
+
+
 def blank_fields(outcome: OutcomeSpec) -> dict[str, Any]:
     """Details that say nothing: null, an empty list or false, wherever the schema allows it.
 

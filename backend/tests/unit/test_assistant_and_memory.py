@@ -25,6 +25,8 @@ from reachloop.domain.assistant import (
     calling_hours,
     check_answer,
     grounded_reply,
+    repeats,
+    unsourced_problem,
 )
 from reachloop.domain.memory import (
     Fact,
@@ -258,6 +260,65 @@ def test_the_fallback_line_follows_the_reply_language():
     )
     assert checked.answer is not None
     assert grounded_reply(checked.answer, []).text == "सटीक जानकारी हमारे काउंसलर आपको बताएंगे।"
+
+
+def test_a_date_or_time_without_a_source_gets_a_neutral_line():
+    """Live (16 December 2026): "Perfect. A counsellor will confirm the exact figure for you." in
+    place of a sentence about a visit time, which read as nonsense."""
+    checked = check_answer(
+        payload(reply="Perfect. Your visit is on 21 December at 10 AM. The brochure follows."),
+        LANGUAGES,
+        trigger="message",
+        now=NOW,
+    )
+    assert checked.answer is not None
+    grounded = grounded_reply(checked.answer, [])
+    assert grounded.text == "Perfect. A counsellor will confirm the details with you. The brochure follows."
+    # An amount keeps "the exact figure", with or without a money word.
+    for reply in ("The bus is 12,000 extra.", "Fees are Rs 40 per form."):
+        amount = check_answer(payload(reply=reply), LANGUAGES, trigger="message", now=NOW).answer
+        assert grounded_reply(amount, []).text == "A counsellor will confirm the exact figure for you."
+
+
+def test_an_unsourced_figure_is_named_for_the_rewrite():
+    checked = check_answer(
+        payload(reply="The hostel fee is 95,000 a year."), LANGUAGES, trigger="message", now=NOW
+    )
+    sources = ["Hostel: 85,000 a year including meals."]
+    problem = unsourced_problem(grounded_reply(checked.answer, sources), sources)
+    assert problem.startswith("reply: states 95,000, which no source gives")
+
+
+def test_schedule_call_cannot_also_ask_for_a_time():
+    """Live: "When would you prefer to be called?" sent with a call already booked for 4:25 PM."""
+    asked = check_answer(
+        payload(reply="When would you like us to call?", action="schedule_call", call_at="2026-12-08 18:00"),
+        LANGUAGES,
+        trigger="message",
+        now=NOW,
+    )
+    assert asked.errors and asked.errors[0].startswith("action: schedule_call books the call now")
+    booked = check_answer(
+        payload(reply="Sure.", action="schedule_call", call_at="2026-12-08 18:00"),
+        LANGUAGES,
+        trigger="message",
+        now=NOW,
+    )
+    assert booked.errors == ()
+
+
+def test_a_reply_that_repeats_one_already_sent_is_found():
+    sent = (
+        "I am a virtual assistant, so I cannot place a call directly, but I can arrange a call for you. "
+        "When would you prefer to be called?\nDone! We will call you on Wednesday 16 December, 4:25 PM."
+    )
+    again = (
+        "I am a virtual assistant, so I cannot place a call directly, but I can arrange a call for you. "
+        "When would you prefer to be called? Done! A counsellor will confirm the details with you."
+    )
+    assert repeats(again, ["Hello there.", sent])
+    assert not repeats("Okay.", [sent])  # too short to count
+    assert not repeats("The campus is at Manisseri, Ottapalam. Directions follow.", [sent])
 
 
 def test_calling_hours_read_naturally():

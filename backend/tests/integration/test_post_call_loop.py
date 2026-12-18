@@ -33,7 +33,7 @@ from reachloop.services.calls import FAILURE_RETRY_DELAY, CallReport
 from reachloop.services.common import SYSTEM
 from reachloop.services.journeys import ANALYSIS_ATTEMPTS
 from reachloop.worker import build_runner
-from tests.factories import NOW, VISIT, answer, ist, make_transcript, outage, scripted_gateway
+from tests.factories import NOW, VISIT, answer, ist, make_transcript, outage, scripted_gateway, turn
 from tests.integration.conftest import auth
 
 pytestmark = pytest.mark.integration
@@ -214,7 +214,7 @@ async def test_a_hot_lead_gets_a_confirmation_a_counsellor_task_and_a_reminder(
     recorded_at = clock.now
     [outcome] = await rows(app_container, workspace_id, Outcome)
     assert (outcome.label, outcome.sub_label, outcome.validation_status) == ("lead", "hot", "valid")
-    assert outcome.prompt_version == "call_analyser@1.0.0" and outcome.actioned_at == recorded_at
+    assert outcome.prompt_version == "call_analyser@1.2.0" and outcome.actioned_at == recorded_at
     # The model saw only the fields the script uses, never the phone number.
     prompt = "".join(m.content for m in provider.requests[0][1])
     assert "Ananya" in prompt and "9810000001" not in prompt and "Website form" not in prompt
@@ -323,6 +323,13 @@ async def test_a_low_confidence_call_waits_for_a_reviewer_before_any_follow_up(
         None,
     )
     assert sender.sent == []
+    # A reviewer is asked within the hour; the agent promised nothing, so it is not urgent.
+    [review] = await rows(app_container, workspace_id, Task)
+    assert (review.kind, review.due_at, review.outcome_id) == (
+        "review",
+        clock.now + timedelta(hours=1),
+        outcome.id,
+    )
     queue = (await client.get("/v1/review-queue", headers=h)).json()
     assert [item["outcome"]["id"] for item in queue] == [str(outcome.id)]
     assert (await link_of(app_container, workspace_id, leela)).status == "in_progress"
@@ -351,6 +358,9 @@ async def test_a_low_confidence_call_waits_for_a_reviewer_before_any_follow_up(
         await client.post(f"/v1/outcomes/{outcome.id}/review", json=body["review"], headers=h)
     ).status_code == 409
     assert (await client.get("/v1/review-queue", headers=h)).json() == []
+    # Reviewing the call closes its review task.
+    [review] = await rows(app_container, workspace_id, Task)
+    assert (review.status, review.completed_at) == ("done", NOW)
 
     # The brochure goes 30 minutes after the review, which came through the API (the API clock, NOW).
     assert await runner.run_until_idle() == 0
@@ -365,6 +375,75 @@ async def test_a_low_confidence_call_waits_for_a_reviewer_before_any_follow_up(
     assert await runner.run_until_idle() == 1
     link = await link_of(app_container, workspace_id, leela)
     assert (link.status, link.next_eligible_at) == ("pending", clock.now)
+
+
+async def test_a_counsellor_request_and_an_unrecorded_promise_each_get_a_task(
+    campaign, app_container, make_runner
+):
+    """Seen live (17 December 2026): a parent asked for a counsellor "right now" and was told a
+    visit was booked, though no tool booked it. Both reach a person whatever the playbook does."""
+    workspace_id, _, campaign_id, contacts = campaign
+    fathima = contacts["Fathima Rahim"]
+    clock = Clock(NOW + timedelta(minutes=3))
+    wants_a_person = answer(
+        sub_label="warm",
+        next_action="counsellor_callback",
+        fields={"visit_slot": None, "visitors": None, "counsellor_requested": True},
+    )
+    runner, _, _ = make_runner(wants_a_person, clock=clock)
+
+    attempt_id = await dial(app_container, workspace_id, campaign_id, fathima, NOW)
+    said = [
+        turn("agent", "Hello, I'm Asha from Greenfield Academy. Is now a good time?"),
+        turn("caller", "Can a counsellor call me right now? And book a visit for Monday."),
+        turn("agent", "Your visit has been booked for Monday at 10 AM. A counsellor will call you shortly."),
+    ]
+    await report(
+        app_container, workspace_id, attempt_id, connected(attempt_id, turns=said, tool_calls=[]), clock.now
+    )
+    await runner.run_until_idle()
+
+    [outcome] = await rows(app_container, workspace_id, Outcome)
+    assert (outcome.validation_status, outcome.next_action) == ("valid", "counsellor_callback")
+    tasks = sorted(await rows(app_container, workspace_id, Task), key=lambda t: t.due_at)
+    assert [(t.kind, t.due_at, t.outcome_id) for t in tasks] == [
+        ("follow_up", clock.now, outcome.id),
+        ("follow_up", clock.now + timedelta(minutes=15), outcome.id),
+    ]
+    assert tasks[0].reason == (
+        "Call the family back: they asked to speak to a counsellor. "
+        "The agent told them a counsellor would call."
+    )
+    assert tasks[1].reason.startswith("Confirm with the family: the agent promised a booked visit")
+
+
+async def test_a_doubtful_call_with_an_unrecorded_promise_is_reviewed_within_minutes(
+    campaign, app_container, make_runner
+):
+    workspace_id, _, campaign_id, contacts = campaign
+    joseph = contacts["Joseph Thomas"]
+    clock = Clock(NOW + timedelta(minutes=3))
+    unsure = answer(sub_label="warm", next_action="send_brochure", confidence=0.5)
+    runner, sender, _ = make_runner(unsure, clock=clock)
+
+    attempt_id = await dial(app_container, workspace_id, campaign_id, joseph, NOW)
+    said = [
+        turn("agent", "Hello, I'm Asha from Greenfield Academy. Is now a good time?"),
+        turn("caller", "Yes. Saturday is fine."),
+        turn("agent", "I've booked it for Saturday at 10:30."),
+    ]
+    await report(
+        app_container, workspace_id, attempt_id, connected(attempt_id, turns=said, tool_calls=[]), clock.now
+    )
+    assert await runner.run_until_idle() == 1
+
+    [review] = await rows(app_container, workspace_id, Task)
+    assert (review.kind, review.due_at) == ("review", clock.now + timedelta(minutes=15))
+    assert review.reason == (
+        "Review the call: no follow-up starts until it is reviewed. "
+        "The agent promised a booked visit, but nothing was recorded."
+    )
+    assert sender.sent == []
 
 
 async def test_an_unreached_contact_is_retried_in_new_bands_then_messaged(

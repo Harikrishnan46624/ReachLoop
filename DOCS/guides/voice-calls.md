@@ -60,6 +60,8 @@ These settings shape how natural a call sounds as much as the prompt does, and n
 
 A pause before a reply is the clearest sign that a machine is on the line, so keep tool calls fast.
 
+Sarvam has no setting to wait for the person to speak before the first message: the opening line is always spoken as soon as the call connects. People often say "Hello?" over it, so admissions 1.8.0 keeps the opening to about 20 words, and from `voice_agent` 1.5.0 the agent answers "Hello?" or "Who is this?" by saying who it is in a few words and asking its question again.
+
 ### The calling number series waiver
 
 The number bought so far, +91 80642 71393, is an ordinary 080 landline, not a 140- or 1600-series number. `REACHLOOP_PLATFORM_CALLER_ANY_SERIES=true` lets it call for every campaign type; the operator decided this on 12 December 2026. The waiver applies only to the platform's number, and the number must still be declared. `REACHLOOP_PLATFORM_CALLER_DECLARATION_REF` holds a placeholder for development. Before any real enquiry is called, get legal advice on the waiver and replace the placeholder with the real DLT declaration reference.
@@ -152,6 +154,8 @@ Sarvam's result carries the status (connected, no answer, busy or failed), the c
 - **Outcome.** A connected call's outcome comes from its logged tool calls. Do-not-call wins. Otherwise a callback is the outcome, unless a visit was booked. Otherwise the analyser decides.
 - **Retries.** When a call fails for a reason on Sarvam's or the carrier's side, it is retried without using up one of the contact's attempts. Any other failure uses one. Failed calls are retried after 2 minutes; unanswered calls wait for the next time band.
 - **Figure check.** Every figure the agent spoke is checked against what it was given: the knowledge pack, the call context, the opening, the campaign's own text, the tool results and the person's own words. A counsellor gets a review task for any figure without a source.
+- **Silent pickups.** A connected call in which the person said nothing, and no tool call shows they took part, is recorded as unanswered with `amd_result` `silent`. It is retried in another band, not analysed and not charged.
+- **Promises.** After analysis, a counsellor gets a task when the family asked for a counsellor, or when the agent said a visit or call-back was booked and no tool call booked it. See [Campaigns](campaigns.md).
 - **Billing.** Connected seconds are charged at ₹5 a minute, billed per second and rounded up to the paisa. The Sarvam agent and line costs are recorded per connected minute. A charge is keyed on the attempt, so a repeated delivery never charges twice.
 
 ### Known limits of this path

@@ -67,6 +67,26 @@ COUNSELLOR_WILL_CONFIRM: dict[Language, str] = {
     Language.HINDI: "सटीक जानकारी हमारे काउंसलर आपको बताएंगे।",
     Language.MALAYALAM: "കൃത്യമായ വിവരം ഞങ്ങളുടെ കൗൺസിലർ അറിയിക്കും.",
 }
+# In place of a sentence whose figure is not an amount (a date, a time, a count). "The exact
+# figure" read as nonsense there (live WhatsApp replies, 16 December 2026). The Hindi and Malayalam
+# lines above already say "the exact information", so they serve both.
+COUNSELLOR_WILL_CONFIRM_DETAILS: dict[Language, str] = {
+    **COUNSELLOR_WILL_CONFIRM,
+    Language.ENGLISH: "A counsellor will confirm the details with you.",
+}
+# A sentence about money: its replacement may speak of "the exact figure".
+_MONEY = re.compile(
+    r"[₹%]|\b(?:rs\.?|inr|rupees?|fees?|lakhs?|lacs?|crores?|amount|cost|price|percent|per cent"
+    r"|scholarships?|discount|concession|instal+ments?|deposit)(?!\w)|रुपये|रुपए|फीस|രൂപ|ഫീസ്",
+    re.IGNORECASE,
+)
+
+
+def is_about_money(sentence: str, figures_in_it: Iterable[Decimal] = ()) -> bool:
+    """A money word, or a figure of 1,000 or more that is not a year ("The bus is 12,000 extra")."""
+    if _MONEY.search(sentence):
+        return True
+    return any(v >= 1000 and not (1900 <= v <= 2100 and v == v.to_integral_value()) for v in figures_in_it)
 
 
 def _digit_values(text: str, *, bare: bool) -> set[Decimal]:
@@ -149,16 +169,25 @@ class GroundedText:
         return bool(self.replaced)
 
 
+def confirm_line(sentence: str, language: Language, missing: Iterable[Decimal] = ()) -> str:
+    """What replaces `sentence`: "the exact figure" for money, "the details" for anything else."""
+    money = is_about_money(sentence, missing)
+    table = COUNSELLOR_WILL_CONFIRM if money else COUNSELLOR_WILL_CONFIRM_DETAILS
+    return table.get(language, table[Language.ENGLISH])
+
+
 def ground(text: str, allowed: frozenset[Decimal], language: Language) -> GroundedText:
-    """Replace each sentence that states an unsupported figure. Consecutive replacements merge."""
-    fallback = COUNSELLOR_WILL_CONFIRM.get(language, COUNSELLOR_WILL_CONFIRM[Language.ENGLISH])
+    """Replace each sentence that states an unsupported figure, and only those sentences. A run
+    of replaced sentences becomes one line."""
+    fallbacks = {*COUNSELLOR_WILL_CONFIRM.values(), *COUNSELLOR_WILL_CONFIRM_DETAILS.values()}
     kept: list[str] = []
     replaced: list[str] = []
     for sentence in split_sentences(text):
-        if unsupported(sentence, allowed):
+        missing = unsupported(sentence, allowed)
+        if missing:
             replaced.append(sentence)
-            if not kept or kept[-1] != fallback:
-                kept.append(fallback)
+            if not kept or kept[-1] not in fallbacks:
+                kept.append(confirm_line(sentence, language, missing))
         else:
             kept.append(sentence.strip())
     return GroundedText(" ".join(kept), tuple(replaced))

@@ -45,6 +45,13 @@ The scenarios cover a visit booking, a fee in the knowledge pack, a fee not in i
 
 The first full live runs were on 16 December 2026. Every suite passes in offline mode.
 
+On 18 December 2026, after the first live calls and chats:
+
+- **Conversations.** `voice_agent` 1.4.0 scored 85% and failed the gate. Its agent kept asking "anything else?" after the goal was met. 1.5.0 scored 100% across all three languages and passed (one run).
+- **WhatsApp assistant.** 1.4.0 scored 89%. 1.5.0, which adds memory rules, scored 89% and 95% over two runs. The 89% run passed the gate. The 95% run missed it on one call time chosen when the person named none.
+- **Analyser.** Five cases from the live calls were added to the dataset (`en-live-*`): a counsellor request, a repeated question, topics only the agent raised, "after the results" as a decision time and not an objection, and a visit the agent called booked when the tool failed. On the 23 cases, prompt 1.2.0 scored 91% label accuracy with every field matched and every answer valid, passing the gate. 1.0.0 scored 87% with one answer that never validated. Both still label a call a child answered as "not a lead". On the failed booking, both said "hot": the evidence rule sends that call to review, with a task due in 15 minutes.
+- **Schema keywords.** Sarvam's structured output rejects `uniqueItems`: every request fails. The analyser leaves it out of the schema it sends (`model_json_schema`) and still validates against it.
+
 | Suite | Live result | What it means |
 | --- | --- | --- |
 | Conversations | `voice_agent` 1.4.0 passed the gate in one of two runs, with 96% of scenarios passing in both. 1.3.0 passed no run: 2–7% of its replies used stock phrases. 1.4.0 is now the default | Both versions once repeated the caller's injected figure while refusing it ("I don't have a 40 percent discount"). The scorer counts that as an unsourced figure |

@@ -170,7 +170,8 @@ def test_prompt_files_declare_exactly_the_placeholders_they_use():
     prompt = prompt_registry().get("call_analyser", "1.0.0")
     with pytest.raises(ValueError, match="missing"):
         prompt.render(goal="x")
-    messages = prompt.render(**prompt_values(SPEC, make_transcript(), CONTACT))
+    values = prompt_values(SPEC, make_transcript(), CONTACT)
+    messages = prompt.render(**{name: values[name] for name in prompt.variables})
     assert [m.role for m in messages] == ["system", "user"]
     assert isinstance(messages[0], ChatMessage) and "Greenfield Academy" in messages[0].content
     with pytest.raises(LookupError):

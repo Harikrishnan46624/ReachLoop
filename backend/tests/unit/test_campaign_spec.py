@@ -27,6 +27,7 @@ SAMPLE_OUTCOME = {
         "questions": ["fees", "transport"],
         "objection": None,
         "application_requested": False,
+        "counsellor_requested": False,
         "objection_category": None,
         "competitor": None,
     },
@@ -44,9 +45,14 @@ def spec_dict() -> dict:
 
 def test_admissions_template_is_registered():
     template = template_registry().get("admissions")
-    assert template.meta.version == "1.7.0"
-    assert template_registry().get("admissions", "1.7.0") is template
+    assert template.meta.version == "1.8.0"
+    assert template_registry().get("admissions", "1.8.0") is template
     assert "objection_category" in template.spec.outcome.fields_schema["properties"]
+    assert "counsellor_callback" in template.spec.outcome.next_actions
+    questions = template.spec.outcome.fields_schema["properties"]["questions"]
+    assert questions["uniqueItems"] and questions["maxItems"] == len(questions["items"]["enum"])
+    # Short enough to be heard before people start saying "Hello?" over it.
+    assert len(template.spec.disclosure.opening["en-IN"].split()) <= 22
     assert (
         "virtual assistant" in template_registry().get("admissions", "1.3.0").spec.disclosure.opening["en-IN"]
     )
@@ -68,7 +74,7 @@ def test_latest_templates_are_listed_by_key_whatever_the_load_order():
         [shipped.get("reactivation"), shipped.get("admissions", "1.0.0"), shipped.get("admissions")]
     )
     assert [(t.meta.key, t.meta.version) for t in loaded_backwards.latest()] == [
-        ("admissions", "1.7.0"),
+        ("admissions", "1.8.0"),
         ("reactivation", shipped.get("reactivation").meta.version),
     ]
     assert [t.meta.key for t in shipped.latest()] == sorted(t.meta.key for t in shipped.latest())

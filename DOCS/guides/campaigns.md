@@ -58,15 +58,22 @@ A workspace can bring its own numbers or use the platform's. Calls and WhatsApp 
 ## After a call
 
 1. **Analysis.** A connected call queues an `analyse_call` job. The worker:
-   - fills in the prompt `call_analyser@1.0.0`;
+   - fills in the prompt `call_analyser@1.2.0`, which lists each outcome field with its options and the campaign's description of it, and says when a field is null;
    - asks the model for JSON in the campaign's outcome schema;
+   - drops repeated items from list fields and cuts them to their `maxItems`;
    - checks the answer against the schema, then against the template's evidence rules;
    - asks for one repair if either check fails.
+
+   A call that was picked up but where nobody said anything never reaches the analyser. It is recorded as unanswered (`amd_result` `silent`), retried in another band and not charged.
 2. **Routing.** An outcome that is valid and at or above the template's confidence threshold starts the playbook. Any other outcome goes to the review queue (`/v1/review-queue`), and its follow-ups wait for a person. Reviewers are held to the outcome schema but not to the evidence rules, because a person may know something the transcript does not show.
-3. **Playbook.** Each playbook step is a row in `journey_jobs` with its own idempotency key. A step can send a WhatsApp template, create a counsellor task, schedule a recall or stop calling.
+3. **Tasks from the call itself.** Whatever the playbook does, the analysed call adds:
+   - a call-back task, due at once, when the family asked for a counsellor (`counsellor_requested`, the `counsellor_callback` next step, or the agent saying a counsellor will call);
+   - for an outcome sent to review, a review task due in an hour, or in 15 minutes if the agent promised something no tool recorded. Submitting the review closes the task;
+   - for a trusted outcome, a task due in 15 minutes to confirm with the family any visit or call-back the agent said was booked when no tool call booked it (`domain/calls/promises.py`).
+4. **Playbook.** Each playbook step is a row in `journey_jobs` with its own idempotency key. A step can send a WhatsApp template, create a counsellor task, schedule a recall or stop calling.
    - **Delays and conditions.** A step can wait after the call (`offset_minutes`) and can depend on what the person said (`only_if`, tested on the fields the analyser extracted with `is_set`, `equals` or `includes`).
    - **Skipped steps.** A step whose test fails is kept as `skipped` with `condition_not_met`.
-4. **The Admissions template (1.7.0).**
+5. **The Admissions template (1.8.0).** 1.8.0 has a shorter opening, asks one thing at a time, adds the `counsellor_requested` field and the `counsellor_callback` next step, and lists each question topic once.
 
    | Outcome | Follow-up |
    | --- | --- |
@@ -79,5 +86,5 @@ A workspace can bring its own numbers or use the platform's. Calls and WhatsApp 
    | Marked as a no-show | A message offering a new time after an hour, and a call the next day unless the family replied |
 
    Every send still waits for message hours.
-5. **WhatsApp.** Follow-ups are sent from the workspace's own number, or from the platform's. See [WhatsApp](whatsapp.md) for routing, replies and the assistant.
-6. **Model outages.** An analysis that fails after 5 attempts is stored as `unanalysed` and sent to review. A model outage delays follow-ups but never loses a call.
+6. **WhatsApp.** Follow-ups are sent from the workspace's own number, or from the platform's. See [WhatsApp](whatsapp.md) for routing, replies and the assistant.
+7. **Model outages.** An analysis that fails after 5 attempts is stored as `unanalysed` and sent to review. A model outage delays follow-ups but never loses a call.

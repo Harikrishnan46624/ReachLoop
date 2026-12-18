@@ -58,6 +58,20 @@ def _said(turns: Sequence[Turn]) -> list[str]:
     ]
 
 
+def nobody_spoke(turns: Sequence[Turn], tool_calls: Sequence[ToolCall]) -> bool:
+    """True when the line was picked up but the far side said nothing at all, and no tool call
+    shows a person took part. Recorded as unanswered: retried in another band, not analysed (an
+    analyser given only the agent's opening invents an outcome) and not charged. Seen live on
+    17 December 2026: a 19-second silent pickup was labelled "mark invalid"."""
+    if any(call.ok and call.name not in _AGENT_ONLY_TOOLS for call in tool_calls):
+        return False
+    return not _said(turns)
+
+
+# Tools the agent uses on its own, without anything said by a person.
+_AGENT_ONLY_TOOLS = (ToolName.END_CALL, ToolName.LOOKUP_KNOWLEDGE, ToolName.SWITCH_LANGUAGE)
+
+
 def machine_answered(turns: Sequence[Turn], tool_calls: Sequence[ToolCall]) -> bool:
     """True when a voicemail or network message answered the call, not a person."""
     if any(
@@ -65,10 +79,7 @@ def machine_answered(turns: Sequence[Turn], tool_calls: Sequence[ToolCall]) -> b
     ):
         return True
     # A person who booked, asked for a callback or opted out was there, whatever else was said.
-    if any(
-        call.ok and call.name not in (ToolName.END_CALL, ToolName.LOOKUP_KNOWLEDGE, ToolName.SWITCH_LANGUAGE)
-        for call in tool_calls
-    ):
+    if any(call.ok and call.name not in _AGENT_ONLY_TOOLS for call in tool_calls):
         return False
     said = _said(turns)
     if not said:

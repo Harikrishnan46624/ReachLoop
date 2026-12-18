@@ -130,6 +130,31 @@ async def test_voicemail_is_found_from_the_transcript_and_a_dead_number_is_dropp
     marked = await rows(admin_db, workspace_id, AuditEvent, AuditEvent.action == "contact.number_invalid")
     assert len(marked) == 1
 
+    # Suresh picked up and said nothing: unanswered, retried, not analysed and not charged.
+    suresh = by_contact[contacts["Suresh Kumar"]]
+    silent = _result(suresh, "connected", duration=19)
+    silent["interaction_transcript"] = [
+        {"role": "agent", "en_text": "Hello, I'm Asha from Greenfield Academy. Is now a good time?"},
+        {"role": "agent", "en_text": "Hello? Can you hear me?"},
+    ]
+    reported = await client.post("/v1/webhooks/sarvam/calls", json=silent)
+    assert reported.status_code == 200, reported.text
+    assert reported.json()["system_outcome"] == "no_answer"
+    [attempt] = await rows(admin_db, workspace_id, CallAttempt, CallAttempt.id == suresh.attempt_id)
+    assert (attempt.amd_result, attempt.cost_inr or 0) == ("silent", 0)
+    [link] = await rows(
+        admin_db, workspace_id, CampaignContact, CampaignContact.contact_id == contacts["Suresh Kumar"]
+    )
+    assert link.status == "pending" and link.final_outcome is None
+    analyses = await rows(
+        admin_db,
+        workspace_id,
+        JourneyJob,
+        JourneyJob.kind == "analyse_call",
+        JourneyJob.call_attempt_id == suresh.attempt_id,
+    )
+    assert analyses == []
+
     funnel = (await client.get(f"/v1/campaigns/{campaign_id}/analytics", headers=h)).json()
     assert funnel["savings"]["voicemail_calls_not_charged"] == 1
     assert funnel["savings"]["dead_numbers_stopped"] == 1

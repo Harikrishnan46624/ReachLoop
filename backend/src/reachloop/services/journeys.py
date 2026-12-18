@@ -78,6 +78,8 @@ from reachloop.db.models import (
     WhatsAppTemplateRecord,
 )
 from reachloop.db.session import Database
+from reachloop.domain.calls.promises import Promise, promises_made, unbacked_promises
+from reachloop.domain.calls.transcript import Transcript
 from reachloop.domain.campaigns.spec import NO_SUB_LABEL, CampaignSpec, PlaybookAction
 from reachloop.domain.compliance.rules import IST
 from reachloop.domain.compliance.windows import best_next_band
@@ -117,6 +119,12 @@ def _since(started: float) -> int:
 
 # Free-form replies are allowed for 24 hours after the person's last message.
 SERVICE_WINDOW = timedelta(hours=24)
+# A call waiting for review starts no follow-up, so someone must look at it: within the hour, or
+# within 15 minutes when the agent promised the family something no tool recorded.
+REVIEW_DUE = timedelta(hours=1)
+PROMISE_DUE = timedelta(minutes=15)
+# The next action that means a person must call the family. It may be any label's.
+COUNSELLOR_CALLBACK = "counsellor_callback"
 INBOUND_REF = "wa-in:"  # a person's WhatsApp message on the timeline: "wa-in:<provider id>"
 # A playbook step goes out free only while the window has at least this long left, so a slow
 # send never lands just after it closed.
@@ -365,6 +373,7 @@ class JourneyRunner:
                 return
             values = _outcome_values(analysis)
             await self._remember_call(session, job, attempt, values, outcome_id, now)
+            _call_tasks(session, job, outcome_id, transcript, analysis, values, now)
             link = await campaign_link(session, job.campaign_id, job.contact_id, for_update=True)
             if values["outcome"] != UNANALYSED:
                 link.final_outcome = values["outcome"]
@@ -986,6 +995,59 @@ def _trace_metadata(job: JourneyJob, **extra: uuid.UUID | None) -> dict[str, Any
         "job_kind": job.kind,
         **extra,
     }
+
+
+def _call_tasks(
+    session: AsyncSession,
+    job: JourneyJob,
+    outcome_id: uuid.UUID,
+    transcript: Transcript,
+    analysis: Analysis,
+    values: dict[str, Any],
+    now: datetime,
+) -> None:
+    """The tasks an analysed call needs whatever its playbook does: a call back when the family
+    asked for a counsellor, a review when the analysis is not trusted, and a check when the agent
+    promised something no tool recorded (first live calls, 16-18 December 2026: a family told
+    their visit was booked, and a parent who asked for a counsellor "right now", both dropped)."""
+    made = promises_made(transcript)
+    unbacked = [p for p in unbacked_promises(transcript) if p is not Promise.COUNSELLOR]
+    fields = values.get("fields") or {}
+    wants_counsellor = (
+        Promise.COUNSELLOR in made
+        or values.get("next_action") == COUNSELLOR_CALLBACK
+        or fields.get("counsellor_requested") is True
+    )
+
+    def task(kind: str, reason: str, due: datetime) -> None:
+        session.add(
+            Task(
+                workspace_id=job.workspace_id,
+                contact_id=job.contact_id,
+                campaign_id=job.campaign_id,
+                outcome_id=outcome_id,
+                kind=kind,
+                reason=reason[:200],
+                due_at=due,
+                created_at=now,
+            )
+        )
+
+    promised = " and ".join(p.phrase for p in unbacked)
+    if wants_counsellor:
+        told = " The agent told them a counsellor would call." if Promise.COUNSELLOR in made else ""
+        task("follow_up", f"Call the family back: they asked to speak to a counsellor.{told}", now)
+    if analysis.status != "valid":
+        reason = "Review the call: no follow-up starts until it is reviewed."
+        if unbacked:
+            reason += f" The agent promised {promised}, but nothing was recorded."
+        task("review", reason, now + (PROMISE_DUE if unbacked else REVIEW_DUE))
+    elif unbacked:
+        task(
+            "follow_up",
+            f"Confirm with the family: the agent promised {promised} on the call, but nothing was recorded.",
+            now + PROMISE_DUE,
+        )
 
 
 def _outcome_values(analysis: Analysis) -> dict[str, Any]:
