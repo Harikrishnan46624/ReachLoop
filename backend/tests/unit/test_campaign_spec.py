@@ -6,7 +6,12 @@ from pydantic import ValidationError
 from reachloop.domain.campaigns.outcome_schema import outcome_json_schema, validate_outcome
 from reachloop.domain.campaigns.publish_checks import CallerIdInfo, PublishContext, run_publish_checks
 from reachloop.domain.campaigns.spec import CampaignSpec
-from reachloop.domain.campaigns.templates import TemplateNotFound, parse_template, template_registry
+from reachloop.domain.campaigns.templates import (
+    TemplateNotFound,
+    TemplateRegistry,
+    parse_template,
+    template_registry,
+)
 from tests.factories import admissions_spec
 
 # The sample output from the product document's worked example.
@@ -53,6 +58,20 @@ def test_admissions_template_is_registered():
         template_registry().get("admissions", "9.9.9")
     with pytest.raises(TemplateNotFound):
         template_registry().get("bakery")
+
+
+def test_latest_templates_are_listed_by_key_whatever_the_load_order():
+    # Directory order differs between filesystems (alphabetical on NTFS, hash order on ext4),
+    # so the listing must not depend on the order the files were read in.
+    shipped = template_registry()
+    loaded_backwards = TemplateRegistry(
+        [shipped.get("reactivation"), shipped.get("admissions", "1.0.0"), shipped.get("admissions")]
+    )
+    assert [(t.meta.key, t.meta.version) for t in loaded_backwards.latest()] == [
+        ("admissions", "1.7.0"),
+        ("reactivation", shipped.get("reactivation").meta.version),
+    ]
+    assert [t.meta.key for t in shipped.latest()] == sorted(t.meta.key for t in shipped.latest())
 
 
 def test_spec_survives_a_json_round_trip():
