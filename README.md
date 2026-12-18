@@ -269,7 +269,7 @@ Interactive OpenAPI documentation is served at `/docs`. Routes authenticate in o
 | Data sharing (workspace key) | `/v1/data-keys`, `/v1/webhook-endpoints` |
 | Data API (data key) | `/v1/data/contacts`, `/enrolments`, `/calls`, `/calls/{id}/transcript`, `/messages`, `/visits`, `/events`; [guide](DOCS/guides/data-api.md) |
 | Platform (platform key) | `/v1/platform/overview`, `/workspaces`, `/controls`, `/health`, `/admins`, `/audit`; [guide](DOCS/guides/platform-admin.md) |
-| Agent (per-call token) | `/v1/agent/attempts/{id}/context`, `/tools/{name}`, `/result` |
+| Agent (per-call token) | `/v1/agent/tools/{name}`; `/v1/agent/attempts/{id}/context`, `/tools/{name}`, `/result` |
 | Webhooks | `/v1/webhooks/whatsapp`; `/v1/webhooks/sarvam/calls`; `/v1/webhooks/sarvam/inbound/start` (inbound key); `/v1/webhooks/sarvam/inbound` |
 | Health | `/healthz`, `/readyz` |
 

@@ -15,6 +15,7 @@ python -m reachloop.cli whatsapp publish-flows [--dry-run]
 python -m reachloop.cli whatsapp check [--json]
 python -m reachloop.cli language-review export --out review.xlsx [--voices samples/]
 python -m reachloop.cli language-review check --file review.xlsx
+python -m reachloop.cli sarvam-tools [--format json] [--out tools.md]
 python -m reachloop.cli test-call --workspace <id> --campaign <id> --to 98XXXXXXXX [--name "Your name"]
 python -m reachloop.cli import-transcripts [--dry-run]
 python -m reachloop.cli cache ping
@@ -100,6 +101,19 @@ async def _data_api_spec(args: argparse.Namespace) -> None:
     from reachloop.api.data_spec import render  # noqa: PLC0415  only this command needs FastAPI's routes
 
     document = render()
+    if args.out is None:
+        print(document, end="")
+        return
+    args.out.write_text(document, encoding="utf-8", newline="\n")
+    print(f"wrote {args.out}")
+
+
+async def _sarvam_tools(args: argparse.Namespace) -> None:
+    """The API tools to set up in the Sarvam app's dashboard, from the schemas the API enforces."""
+    from reachloop.agent.dashboard_tools import render_json, render_markdown  # noqa: PLC0415
+
+    api_url = args.api_url or get_settings().public_api_url
+    document = render_json(api_url) if args.format == "json" else render_markdown(api_url)
     if args.out is None:
         print(document, end="")
         return
@@ -855,6 +869,14 @@ def main(argv: list[str] | None = None) -> None:
     spec = commands.add_parser("data-api-spec", help="Write the data API's OpenAPI document")
     spec.add_argument("--out", type=Path, help="File to write; prints it when left out")
     spec.set_defaults(run=_data_api_spec)
+
+    tools = commands.add_parser(
+        "sarvam-tools", help="Print the API tools to set up in the Sarvam app, with their exact settings"
+    )
+    tools.add_argument("--format", choices=("markdown", "json"), default="markdown")
+    tools.add_argument("--api-url", help="Public API address; REACHLOOP_PUBLIC_API_URL when left out")
+    tools.add_argument("--out", type=Path, help="File to write; prints it when left out")
+    tools.set_defaults(run=_sarvam_tools)
 
     dnd = commands.add_parser("set-dnd", help="Development only: record a number's DND categories")
     dnd.add_argument("--phone", required=True)

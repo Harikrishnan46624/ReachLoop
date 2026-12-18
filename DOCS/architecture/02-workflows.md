@@ -237,7 +237,7 @@ sequenceDiagram
         P->>S: speech
         S->>S: speech to text, model, text to speech
         opt Tool needed
-            S->>A: POST /v1/agent/attempts/{id}/tools/{name}<br/>Bearer per-attempt token
+            S->>A: POST /v1/agent/tools/{name}<br/>per-attempt token in X-ReachLoop-Token
             A->>A: verify token, validate arguments,<br/>apply rules
             A->>DB: log tool_invocation, apply effect
             A-->>S: result

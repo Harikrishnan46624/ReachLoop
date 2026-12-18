@@ -190,6 +190,29 @@ class AgentRequest:
         return self.container.clock()
 
 
+def agent_token_from_headers(authorization: str | None, x_reachloop_token: str | None) -> str | None:
+    """The call token a request carries: `Authorization: Bearer <token>`, or the bare token in
+    `X-ReachLoop-Token` or `Authorization`. Sarvam's dashboard API tools fill a header from an
+    agent variable, and may not let text sit in front of the variable, so the bare forms count too."""
+    for value in (x_reachloop_token, authorization):
+        token = (value or "").strip().removeprefix("Bearer ").strip()
+        if token:
+            return token
+    return None
+
+
+def agent_request(c: Container, token: str | None) -> AgentRequest:
+    """The request of the call attempt the token names. The token alone says which attempt."""
+    if not token:
+        raise _AGENT_UNAUTHORIZED
+    try:
+        claims = verify_agent_token(c.settings.agent_token_key_bytes, token, now=c.clock())
+    except InvalidAgentToken:
+        raise _AGENT_UNAUTHORIZED from None
+    bind(workspace_id=claims.workspace_id, attempt_id=claims.attempt_id, actor="agent")
+    return AgentRequest(claims, c)
+
+
 async def authenticate_agent(
     attempt_id: UUID,
     c: Annotated[Container, Depends(container)],
@@ -197,16 +220,10 @@ async def authenticate_agent(
 ) -> AgentRequest:
     if not authorization or not authorization.startswith("Bearer "):
         raise _AGENT_UNAUTHORIZED
-    try:
-        claims = verify_agent_token(
-            c.settings.agent_token_key_bytes, authorization.removeprefix("Bearer ").strip(), now=c.clock()
-        )
-    except InvalidAgentToken:
-        raise _AGENT_UNAUTHORIZED from None
-    if claims.attempt_id != attempt_id:
+    agent = agent_request(c, authorization.removeprefix("Bearer ").strip())
+    if agent.claims.attempt_id != attempt_id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This token is for another call attempt.")
-    bind(workspace_id=claims.workspace_id, attempt_id=claims.attempt_id, actor="agent")
-    return AgentRequest(claims, c)
+    return agent
 
 
 # --- The data API (/v1/data) --------------------------------------------------------------------

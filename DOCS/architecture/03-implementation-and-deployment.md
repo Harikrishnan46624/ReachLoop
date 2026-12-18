@@ -143,7 +143,7 @@ flowchart TB
 ### Network and access
 
 - Only the load balancer is public. Workloads and the database run in private subnets; egress goes through NAT with fixed IPs.
-- Public paths that need no staff authentication: `/v1/webhooks/whatsapp` (HMAC-signed); `/v1/webhooks/sarvam/calls`, `/v1/webhooks/sarvam/inbound` and `/v1/agent/attempts/{id}/...` (per-attempt token); `/v1/webhooks/sarvam/inbound/start` (the inbound key). Rate-limit them at the WAF.
+- Public paths that need no staff authentication: `/v1/webhooks/whatsapp` (HMAC-signed); `/v1/webhooks/sarvam/calls`, `/v1/webhooks/sarvam/inbound`, `/v1/agent/tools/{name}` and `/v1/agent/attempts/{id}/...` (per-attempt token); `/v1/webhooks/sarvam/inbound/start` (the inbound key). Rate-limit them at the WAF.
 - `/v1/data/*` is public for schools' servers, with scoped `rld_` keys and optional IP allowlists. Set `FORWARDED_ALLOW_IPS` to the load balancer's addresses, or every request appears to come from the balancer and allowlists and rate limits cannot tell clients apart.
 - Outbound webhooks to schools leave through NAT. Every resolved address is checked at each delivery and the request is pinned to it, so a receiver URL cannot reach the private subnets or the metadata service.
 - `/v1/platform/*` takes only platform keys (`rlp_`). Hold them to the operations team's IP ranges.

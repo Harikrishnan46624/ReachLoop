@@ -21,7 +21,16 @@ The voice agent is an app on Sarvam Voice Agents (apps.sarvam.ai). Set it up onc
    - Set the first message to `{{opening_line}}` and nothing else. That variable carries the campaign's approved opening, which says who is calling, from where and why.
    - Never leave Sarvam's default greeting ("Hi, I am … calling from Sarvam, how can I help you today?"). So far Sarvam has ignored the dialler's first-message override on every call and spoken the app's own greeting, so the opening has to come from this variable.
    - Set the prompt to `{{call_instructions}}` and nothing else. ReachLoop builds the instructions from the versioned prompt in `prompts/voice_agent/`, so prompt changes stay in the repository and go through the evaluations.
-4. **Tools.** Add each tool class in `backend/src/reachloop/agent/sarvam_tools.py`. Each one forwards its call to the agent API, which holds the rules.
+4. **Tools.** Every tool forwards its call to the agent API, which holds the rules. There are two ways to add them:
+   - **API tools in the dashboard** (the usual way). Run `python -m reachloop.cli sarvam-tools` and copy each tool from its sheet. The sheet is generated from the schemas the API checks arguments against, and gives each tool's name, description, URL (`POST {REACHLOOP_PUBLIC_API_URL}/v1/agent/tools/{name}`), header and body parameters. Three rules matter:
+     - Put the call token in the `X-ReachLoop-Token` header: type `@` and pick `reachloop_token`, with no other text in the value.
+     - Never put a variable in the URL. Sarvam fills variables only in headers, the query and the body, so a URL like `/v1/agent/attempts/{{reachloop_attempt_id}}/tools/...` arrives with the placeholder still in it. On the first live calls (16–18 December 2026) every tool call failed this way, and the agent told parents visits were booked when nothing was.
+     - Delete any tool the sheet does not list, such as `verify_identity` or `book_counselling_appointment`. A tool the code does not have is refused on every call.
+
+     Hanging up and switching language are Sarvam's built-in tools, not API tools: End call is always on, and turn on **Switch language during call** in the conversation settings. Without ReachLoop's own `end_call`, a call that reached voicemail is not marked as such by the agent; the call analyser labels it instead.
+   - **Code tools**, if Sarvam has enabled them for the account (on request). Upload `backend/src/reachloop/agent/sarvam_tools.py`. These tools also switch the call's language and hang up themselves.
+
+   Check the tools on a test call: the tool calls show in the call's transcript in the console and in the `tool_invocations` table. The API logs a warning with the event `agent.tool_misconfigured` when a tool sends an unfilled variable or a tool name the code does not have; `python -m reachloop.cli logs search --event agent.tool_misconfigured` lists them.
 5. **Settings.** Take the starting language from the call (the dialler sets it). Allow the campaign's languages and choose a voice for each that matches `agent/voices.yaml`. Then set the cost limits below.
 6. **Commit a version.** Put its number in `REACHLOOP_SARVAM_APP_VERSION`. Put the org, workspace and app ids and the Voice Agents API key in the other `REACHLOOP_SARVAM_*` settings.
 7. **Make the API reachable.** Set `REACHLOOP_PUBLIC_API_URL` to a public HTTPS address of the API. Sarvam calls it for every tool call and posts every result to `/v1/webhooks/sarvam/calls`. A tunnel to a development machine works for testing.
@@ -112,7 +121,7 @@ Sarvam's docs do not describe the on-start API's request and response, so check 
 
    The request is resent only when the connection was refused, so a contact is never dialled twice. Sarvam's agent holds no database credentials.
 3. **Open the call.** Once a person is on the line, the agent speaks the AI disclosure and the recording notice verbatim, then follows `{{call_instructions}}`.
-4. **Use tools.** Every tool call goes to `POST /v1/agent/attempts/{id}/tools/{name}` with the attempt's token. The API validates the arguments against a strict schema, applies the rules and logs the call.
+4. **Use tools.** Every tool call goes to `POST /v1/agent/tools/{name}` with the attempt's token in the `X-ReachLoop-Token` header (dashboard API tools), or to `POST /v1/agent/attempts/{id}/tools/{name}` with it as a bearer token (code tools). The token names the attempt. The API validates the arguments against a strict schema, applies the rules and logs the call.
 5. **Report the result.** When the call ends, Sarvam posts its result to `POST /v1/webhooks/sarvam/calls` (see [Call results and billing](#call-results-and-billing)).
 
 **Concurrency and sweeping.**
