@@ -62,7 +62,8 @@ class TemplateRegistry:
         raise TemplateNotFound(f"no template {key!r} at version {version}")
 
     def latest(self) -> list[Template]:
-        return [versions[-1] for versions in self._by_key.values()]
+        """The newest version of every template, ordered by key so listings are stable."""
+        return [self._by_key[key][-1] for key in sorted(self._by_key)]
 
 
 def parse_template(text: str) -> Template:
@@ -77,7 +78,8 @@ def parse_template(text: str) -> Template:
 
 def _yaml_files(root: Traversable) -> list[Traversable]:
     found: list[Traversable] = []
-    for entry in root.iterdir():
+    # iterdir() order depends on the filesystem (alphabetical on NTFS, hash order on ext4).
+    for entry in sorted(root.iterdir(), key=lambda e: e.name):
         if entry.is_dir():
             found.extend(_yaml_files(entry))
         elif entry.name.endswith(".yaml"):
